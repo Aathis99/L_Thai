@@ -1,3 +1,4 @@
+import {createTestSupplier} from './raw-clay-test-helpers.js';
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {randomUUID} from 'node:crypto';
@@ -5,24 +6,25 @@ import sharp from 'sharp';
 import {tileFixture} from './tile-test-helpers.js';
 test('raw clay commands protect revisions, evidence, anchors, permissions and concurrent stock',async t=>{
  const f=await tileFixture(t);const initial=await f.call('/raw-clay/state');assert.equal(initial.status,200);let revision=initial.body.revision;
+ const supplier=await createTestSupplier(f,revision,'Supplier');revision=supplier.revision;
  const clay=initial.body.clay_types.find((x:any)=>x.code==='WHITE').id;
  const emp=(await f.pool.query("INSERT INTO employees(code,first_name) VALUES('RC-QA','รับดิน') RETURNING id")).rows[0].id;
  const img=(await sharp({create:{width:400,height:200,channels:3,background:'white'}}).png().toBuffer()).toString('base64');
- const data={clayTypeId:clay,clayColorId:null,occurredAt:'2026-01-01T12:00:00+07:00',employeeId:emp,supplier:'Supplier',billNumber:'B1',documentDate:'2026-01-01',tradeName:'name1',netKg:'100',missingNote:'source missing'};
+ const data={clayTypeId:clay,supplierId:supplier.id,clayColorId:null,occurredAt:'2026-01-01T12:00:00+07:00',employeeId:emp,supplier:'Supplier',billNumber:'B1',documentDate:'2026-01-01',tradeName:'name1',netKg:'100',missingNote:'source missing'};
  async function cmd(action:string,payload:any){const r=await f.call('/raw-clay/action','POST',{requestId:randomUUID(),revision,action,payload});if(r.status===200)revision=r.body.revision;return r;}
  const draft=await cmd('save',{kind:'receipt',data});assert.equal(draft.status,200);const id=draft.body.document.id;assert.deepEqual((await f.call('/raw-clay/state')).body.stock,[]);
  assert.equal((await cmd('confirm',{id})).status,400);
  const confirmed=await cmd('confirm',{id,images:[{data:img,contentType:'image/png'}]});assert.equal(confirmed.status,200);const imageId=confirmed.body.document.imageIds[0];
  assert.equal((await f.call('/raw-clay/images/'+imageId,'GET',undefined,'')).status,401);
- const req={requestId:randomUUID(),revision,action:'save',payload:{kind:'issue',data:{clayTypeId:clay,employeeId:emp,occurredAt:'2026-01-02T12:00:00+07:00',quantityKg:'20'}}};
+ const req={requestId:randomUUID(),revision,action:'save',payload:{kind:'issue',data:{clayTypeId:clay,supplierId:supplier.id,employeeId:emp,occurredAt:'2026-01-02T12:00:00+07:00',quantityKg:'20'}}};
  const a=await f.call('/raw-clay/action','POST',req);assert.equal(a.status,200);revision=a.body.revision;assert.deepEqual((await f.call('/raw-clay/action','POST',req)).body,a.body);
  assert.equal((await f.call('/raw-clay/action','POST',{...req,payload:{kind:'issue'}})).status,409);
  assert.equal((await cmd('confirm',{id:a.body.document.id})).status,200);
- const count=await cmd('save',{kind:'adjustment',data:{clayTypeId:clay,employeeId:emp,countedKg:'50',reason:'count'}});assert.equal(count.status,200);assert.equal((await cmd('confirm',{id:count.body.document.id})).status,200);
+ const count=await cmd('save',{kind:'adjustment',data:{clayTypeId:clay,supplierId:supplier.id,employeeId:emp,countedKg:'50',reason:'count'}});assert.equal(count.status,200);assert.equal((await cmd('confirm',{id:count.body.document.id})).status,200);
  const corrected=await cmd('correct',{id,data:{...data,netKg:'120'},reason:'fix original'});assert.equal(corrected.status,200);assert.equal((await f.call('/raw-clay/state')).body.stock[0].balanceKg,'50.000');assert.equal((await f.call('/raw-clay/state')).body.stock[0].adjustmentKg,'-50.000');
  assert.equal((await cmd('correct',{id,data:{...data,netKg:'120'},images:[],reason:'bad evidence'})).status,400);
  const details=await f.call('/raw-clay/documents/'+id);assert.equal(details.body.history.length,3);assert.equal(details.body.history[1].document.imageIds[0],imageId);
- const issue1=await cmd('save',{kind:'issue',data:{clayTypeId:clay,employeeId:emp,occurredAt:'2027-01-01T12:00:00+07:00',quantityKg:'40'}});const issue2=await cmd('save',{kind:'issue',data:{clayTypeId:clay,employeeId:emp,occurredAt:'2027-01-01T12:00:00+07:00',quantityKg:'40'}});
+ const issue1=await cmd('save',{kind:'issue',data:{clayTypeId:clay,supplierId:supplier.id,employeeId:emp,occurredAt:'2027-01-01T12:00:00+07:00',quantityKg:'40'}});const issue2=await cmd('save',{kind:'issue',data:{clayTypeId:clay,supplierId:supplier.id,employeeId:emp,occurredAt:'2027-01-01T12:00:00+07:00',quantityKg:'40'}});
  const results=await Promise.all([issue1,issue2].map(r=>f.call('/raw-clay/action','POST',{requestId:randomUUID(),revision,action:'confirm',payload:{id:r.body.document.id}})));assert.deepEqual(results.map(r=>r.status).sort(),[200,409]);revision=results.find(r=>r.status===200)!.body.revision;
  assert.equal((await f.call('/raw-clay/state')).body.stock[0].balanceKg,'10.000');
  const beforeFailure=(await f.pool.query('SELECT count(*) FROM raw_clay_images')).rows[0].count;
