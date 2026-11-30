@@ -40,17 +40,18 @@ Controller owns plan/status/docs, private backup/QA compose/fixtures and integra
 - Existing state adds `suppliers: {id:number;name:string;accepting:boolean;mergedInto:number|null;version:number}[]`.
 - `ClayData` adds `supplierId?:number`; `supplier` remains immutable name snapshot on confirmed records. `Stock` and movements add `supplierId:number|null` (null only for retained unsplit legacy records).
 - GET `/raw-clay/state` accepts `supplierId` and returns supplier-aware stock/summary/doc filtering. Existing routes remain.
-- POST `/raw-clay/suppliers/action`: `{requestId,revision,action:'create'|'rename'|'set-accepting'|'delete'|'merge',payload:{id?,name?,accepting?,targetId?,reason?,allowSimilar?}}`; success `{revision,suppliers}`. Similar-name validation returns 422 with names in message; UI requires explicit `allowSimilar:true` acknowledgment. Exact duplicate always rejected.
+- POST `/raw-clay/suppliers/action`: `{requestId,revision,action:'create'|'rename'|'set-accepting'|'delete'|'merge',payload:{id?,name?,accepting?,targetId?,reason?,allowSimilar?,previewToken?}}`; success `{revision,suppliers}`. Merge requires `previewToken` from the displayed merge preview, which binds revision/source/target and the complete stock at the ordered merge boundary. Recheck under the write lock; changes from elapsed effective time require fresh review even without a revision change. Similar-name validation returns 422 with names in message; UI requires explicit `allowSimilar:true` acknowledgment. Exact duplicate always rejected.
 - Existing POST `/raw-clay/action` must require valid supplier identity for confirmed new documents; preserve opening allocations and historic snapshot metadata on corrections.
+- POST `/raw-clay/preview` accepts `{revision,id,data}` for an existing confirmed correction. Requires read+correct (+adjust for counts), rejects stale/invalid input and returns `{revision,before:Stock[],after:Stock[],movements:Movement[]}` without writes. Piles are the affected keys; movement rows include corrected document and changed count checkpoints. UI binds preview to exact data/revision before final correction submit.
 - Export `allocateOpening(db:Db,documentId:number,allocations:{supplierId:number;countedKg:string}[],sourceHash:string,actor:string):Promise<void>` from `apps/api/src/raw-clay/suppliers.ts` (or re-export there). QA/controller invokes inside transaction after verifying target. It attaches split to RA, preserves snapshot/revision, and is idempotent for identical allocation.
 - All writes share raw_clay_state lock/revision and transactional request idempotency. All ledger reads include merge events consistently, including detail and summaries.
 
 ### Task 1: Restore QA and baseline (controller)
 
-- [ ] Back up main using docs/docker.md; verify checksum and pg_restore archive.
-- [ ] Create role/database `lthai_clay_supplier_qa`, restore backup with that role owning restored objects, verify target before writes.
-- [ ] Save baseline row hashes outside Git and private connection env for localhost5434/Docker pg5432. Use QA services `supplier-api`/`supplier-web`, ports4180/3180, unique aliases.
-- [ ] Baseline `npm run check`, web/legacy tests, and API suite with explicit QA URL; expected no failures. No test writes to main.
+- [x] Back up main using docs/docker.md; verify checksum and pg_restore archive.
+- [x] Create role/database `lthai_clay_supplier_qa`, restore backup with that role owning restored objects, verify target before writes.
+- [x] Save baseline row hashes outside Git and private connection env for localhost5434/Docker pg5432. Use QA services `supplier-api`/`supplier-web`, ports4180/3180, unique aliases.
+- [x] Baseline `npm run check`, web79/legacy14 tests, and API159 pass9 skipped with explicit QA URL. Old QC fixture guard corrected after baseline RED; prototype flag enabled only in private test env. No test writes to main; baseline51 table hashes unchanged.
 
 ### Task 2: API supplier ledger and lifecycle
 
@@ -59,13 +60,13 @@ Controller owns plan/status/docs, private backup/QA compose/fixtures and integra
 **Consumes:** existing Db transaction/auth/revision ledger and restored isolated QA URL.
 **Produces:** contract above, supplier-aware replay and allocation helper.
 
-- [ ] Write tests before implementation. A100/B80, issue A30 => A70/B80; overdraw A71 rejects. Same type/seller trade names combine, distinct colors do not.
-- [ ] Run new tests and observe expected RED due to missing supplier grouping/management.
-- [ ] Implement normalized unique suppliers, history, read/record/admin permission checks, revision/idempotency transactions, status/lifecycle, similar warning and alias-aware duplicates.
-- [ ] Implement supplier checkpoints, time-ordered merges and retained original historical identities. Test A count50 at t2, B count30 at t3, merge at t4 =>80; issue10=>70. Correct pre-count receipt leaves count facts unchanged. Before-merge report stays split; later count60 remains60 on old corrections.
-- [ ] Implement `allocateOpening` and test original RA id/history/count retained, split totals must match, rerun unchanged succeeds, differing rerun rejects, no new receipt.
-- [ ] Integration tests: missing supplier/permissions/exact and similar duplicates/stopped receipt draft/continued issue and count/reopen/delete references/rename snapshot/stale revision/retry/merge preview and aliases. Update old tests for required new identity rather than allow unsourced new documents.
-- [ ] Run API tests against QA and `npm run typecheck --workspace=@lthai/api`; expected pass. Review code; commit only API paths.
+- [x] Write tests before implementation. A100/B80, issue A30 => A70/B80; overdraw A71 rejects. Same type/seller trade names combine, distinct colors do not.
+- [x] Run new tests and observe expected RED due to missing supplier grouping/management.
+- [x] Implement normalized unique suppliers, history, read/record/admin permission checks, revision/idempotency transactions, status/lifecycle, similar warning and alias-aware duplicates.
+- [x] Implement supplier checkpoints, time-ordered merges and retained original historical identities. Test A count50 at t2, B count30 at t3, merge at t4 =>80; issue10=>70. Correct pre-count receipt leaves count facts unchanged. Before-merge report stays split; later count60 remains60 on old corrections.
+- [x] Implement `allocateOpening` and test original RA id/history/count retained, split totals must match, rerun unchanged succeeds, differing rerun rejects, no new receipt.
+- [x] Integration tests: missing supplier/permissions/exact and similar duplicates/stopped receipt draft/continued issue and count/reopen/delete references/rename snapshot/stale revision/retry/merge preview and aliases. Update old tests for required new identity rather than allow unsourced new documents.
+- [x] Run API tests against QA and `npm run typecheck --workspace=@lthai/api`; expected pass. Review code; commit only API paths.
 
 ### Task 3: Supplier-grouped UI
 
@@ -74,21 +75,23 @@ Controller owns plan/status/docs, private backup/QA compose/fixtures and integra
 **Consumes:** Task2 contract and API typed state.
 **Produces:** existing module default stock view grouped by seller, dropdown-backed receipt/issue/count forms, supplier management.
 
-- [ ] Write behavior tests for supplier payload/grouping/prefill/status/permission and preview; run expected RED before implementation.
-- [ ] Extend typed state and payload, canonical duplicate checks, supplier filter; preserve all existing retry/reconciliation and evidence behavior.
-- [ ] Stock groups show seller with type/color balances, direct issue/count actions prefilled from selected group, before/after weight validation, default kg and existing tonne support. Responsive groups stack on narrow screens.
-- [ ] Add management create/rename/status/delete/merge with explicit human confirmation, reasons, permission controls, similar-name acknowledgment and API errors. Preserve unfinished receipt when adding supplier.
-- [ ] Record name snapshot vs current seller in history/details. Stopped sellers remain available for issue/count and existing receipt corrections, absent for new receipts.
-- [ ] Run web tests and typecheck; expected pass. Commit only web paths.
+- [x] Write behavior tests for supplier payload/grouping/prefill/status/permission and preview; run expected RED before implementation.
+- [x] Extend typed state and payload, canonical duplicate checks, supplier filter; preserve all existing retry/reconciliation and evidence behavior.
+- [x] Stock groups show seller with type/color balances, direct issue/count actions prefilled from selected group, before/after weight validation, default kg and existing tonne support. Responsive groups stack on narrow screens.
+- [x] Add management create/rename/status/delete/merge with explicit human confirmation, reasons, permission controls, similar-name acknowledgment and API errors. Preserve unfinished receipt when adding supplier.
+- [x] Record name snapshot vs current seller in history/details. Stopped sellers remain available for issue/count and existing receipt corrections, absent for new receipts.
+- [x] Run web tests and typecheck; expected pass. Commit only web paths.
 
 ### Task 4: QA allocation, runtime, review and handoff (controller)
 
-- [ ] Store exact approved three-supplier allocation manifest only in ignored QA directory. Create suppliers through API and allocate RA through helper within verified QA transaction; total66983 and no receipts.
-- [ ] Build and start only supplier-api/web. Verify health, schema target and main3001 still healthy; no Docker compose operation may recreate main services.
-- [ ] Exercise live receive→issue→count→correct→stop/reopen→merge, permissions, duplicate names and retry; use separate fixture records, then remove/cancel only this QA fixture's changes, retain approved opening stock.
-- [ ] Run full project test command with explicit QA URL and typecheck/build; preserve logs in private workspace. Verify baseline master hashes unchanged except approved permission/audit/migration effects.
-- [ ] Independent task/whole-branch reviews: provide diff files, plan/spec and evidence. Fix important findings with RED→GREEN tests; verify full suite again when changes warrant.
-- [ ] Document QA guide URL3180 and private review-account path, update CURRENT with actual deployment and next action. Keep QA for user acceptance; do not promote or remove QA before acceptance.
+**Additional API subtask 2.1 discovered at UI handoff:** after Task3 web implementation commits, API implementer adds authoritative correction preview under the contract above using the same correction preparation as write path. RED→GREEN: historical reassignment and count checkpoint changes, permission/stale/invalid/split rejection, no writes or sequence consumption. Scoped API review before final integration. This fills the spec's before-confirmation impact requirement; it does not change business scope. UI implementation may consume the fixed contract first; only one product implementer writes at a time.
+
+- [x] Store exact approved three-supplier allocation manifest only in ignored QA directory. Create suppliers through API and allocate RA through helper within verified QA transaction; total66983 and no receipts.
+- [x] Build and start only supplier-api/web. Verify health and schema target; main3001 was already stopped at resume and remains untouched; no Docker compose operation may recreate main services.
+- [x] Exercise live receive→issue→count→correct→stop/reopen→merge, permissions, duplicate names and retry; use separate fixture records, then remove/cancel only this QA fixture's changes, retain approved opening stock.
+- [x] Run full project test command with explicit QA URL and typecheck/build; preserve logs in private workspace. Verify baseline master hashes unchanged except approved permission/audit/migration effects.
+- [x] Independent task/whole-branch reviews: provide diff files, plan/spec and evidence. Fix important findings with RED→GREEN tests; verify full suite again when changes warrant.
+- [x] Document QA guide URL3180 and private review-account path, update CURRENT with actual deployment and next action. Keep QA for user acceptance; do not promote or remove QA before acceptance.
 
 ## Self-review and ledger
 
