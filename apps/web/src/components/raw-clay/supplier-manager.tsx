@@ -7,7 +7,7 @@ import {StockGroups,supplierStatus} from './stock';
 
 const actionLabels:Record<ClaySupplierAction,string>={create:'เพิ่มผู้ขาย',rename:'แก้ชื่อ', 'set-accepting':'เปลี่ยนสถานะรับเข้า',delete:'ลบผู้ขาย',merge:'รวมผู้ขาย'};
 type SupplierHistory={revision:number;action:ClaySupplierAction;supplierId:number;actor:string;at:string;reason:string;beforeValue:ClaySupplier|null;afterValue:ClaySupplier|null;stockBefore:ClayStock[]|null;stockAfter:ClayStock[]|null};
-type MergePreview={revision:number;source:ClaySupplier;target:ClaySupplier;stock:ClayStock[];documents:ClayDocument[];total:number};
+type MergePreview={revision:number;source:ClaySupplier;target:ClaySupplier;stock:ClayStock[];documents:ClayDocument[];total:number;previewToken:string};
 type Operation={action:ClaySupplierAction;supplier?:ClaySupplier};
 type SupplierRequest=ClaySupplierCommand&{requestId:string};
 const rejectedStatuses=[400,401,403,404,409,413,422];
@@ -67,6 +67,9 @@ export default function SupplierManager({api,state,revision,inline,canRecord,can
     if(status===409&&/ข้อมูลเปลี่ยนแล้ว/.test(message)){
      setPreview(null);setConfirmed(false);setSimilar(false);setStale(true);onStale();
     }
+    if(status===409&&body.action==='merge'&&/ยอดก่อนรวมเปลี่ยนแล้ว/.test(message)){
+     setPreview(null);setConfirmed(false);
+    }
    }else setUncertain(true);
    setError(message);
   }finally{inFlight.current=false;setBusy(false);}
@@ -82,7 +85,7 @@ export default function SupplierManager({api,state,revision,inline,canRecord,can
    if(similar)payload.allowSimilar=true;
   }
   if(action==='set-accepting')payload.accepting=!supplier?.accepting;
-  if(action==='merge'){payload.targetId=preview!.target.id;payload.reason=reason.trim();}
+  if(action==='merge'){payload.targetId=preview!.target.id;payload.reason=reason.trim();payload.previewToken=preview!.previewToken;}
   return send({revision:action==='merge'?preview!.revision:captured,action,payload});
  }
  function close(){if(!inFlight.current&&!pending.current)onClose();}

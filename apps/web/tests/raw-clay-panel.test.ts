@@ -414,18 +414,20 @@ test('supplier creation sends explicit similar-name acknowledgment and retries t
  assert.equal(saved[0][2].id,12);
 });
 
-test('merge must use the displayed preview revision with reason and acknowledgment, then reload on conflict',async()=>{
+test('merge uses the displayed preview token and asks for a new review after stock changes',async()=>{
  slots=[];
  const sent:any[]=[],requests:string[]=[];
  let previewRevision=4;
+ let previewToken='preview-4';
  const props={inline:false,canManage:true,onRefresh:async()=>({...masters,revision:5}),api:async(path:string,_method:string,body:any)=>{
   requests.push(path);
   if(body){
    sent.push(structuredClone(body));
    if(sent.length===1)throw Object.assign(Error('ข้อมูลเปลี่ยนแล้ว กรุณาโหลดข้อมูลล่าสุด'),{status:409});
+   if(sent.length===2)throw Object.assign(Error('ยอดก่อนรวมเปลี่ยนแล้ว กรุณาตรวจยอดและเอกสารก่อนรวมอีกครั้ง'),{status:409});
    return {revision:6,suppliers};
   }
-  return {revision:previewRevision,source:suppliers[0],target:suppliers[1],stock,total:1,documents:[{id:31,number:'RA-TEST',kind:'adjustment',status:'confirmed',data:{occurredAt:'2026-11-25T23:00:00+07:00'}}]};
+  return {revision:previewRevision,previewToken,source:suppliers[0],target:suppliers[1],stock,total:1,documents:[{id:31,number:'RA-TEST',kind:'adjustment',status:'confirmed',data:{occurredAt:'2026-11-25T23:00:00+07:00'}}]};
  }};
  button(renderManager(props),'รวมผู้ขาย').props.onClick();
  nodes(renderManager(props)).find(n=>n.props?.name==='targetId').props.onChange('9');
@@ -437,15 +439,26 @@ test('merge must use the displayed preview revision with reason and acknowledgme
  assert.equal(sent.length,0);
  acknowledge(renderManager(props));
  await submit(renderManager(props),{});
- assert.deepEqual(sent[0].payload,{id:7,targetId:9,reason:'ตรวจใบรับของทั้งสองชื่อแล้ว'});
+ assert.deepEqual(sent[0].payload,{id:7,targetId:9,reason:'ตรวจใบรับของทั้งสองชื่อแล้ว',previewToken:'preview-4'});
  assert.equal(sent[0].revision,4);
  await submit(renderManager(props),{});
  assert.equal(sent.length,1);
  await button(renderManager(props),'ตรวจทะเบียนล่าสุดก่อนส่งอีกครั้ง').props.onClick();
  previewRevision=5;
+ previewToken='preview-5';
  await button(renderManager(props),'ตรวจยอดและเอกสารก่อนรวม').props.onClick();
  assert.equal(nodes(renderManager(props)).find(n=>n.props?.label==='เหตุผลที่รวมผู้ขาย').props.value,'ตรวจใบรับของทั้งสองชื่อแล้ว');
  acknowledge(renderManager(props));
  await submit(renderManager(props),{});
  assert.equal(sent[1].revision,5);
+ assert.equal(sent[1].payload.previewToken,'preview-5');
+ await submit(renderManager(props),{});
+ assert.equal(sent.length,2);
+ previewToken='preview-5-fresh';
+ await button(renderManager(props),'ตรวจยอดและเอกสารก่อนรวม').props.onClick();
+ assert.equal(nodes(renderManager(props)).find(n=>n.props?.label==='เหตุผลที่รวมผู้ขาย').props.value,'ตรวจใบรับของทั้งสองชื่อแล้ว');
+ acknowledge(renderManager(props));
+ await submit(renderManager(props),{});
+ assert.equal(sent[2].revision,5);
+ assert.equal(sent[2].payload.previewToken,'preview-5-fresh');
 });

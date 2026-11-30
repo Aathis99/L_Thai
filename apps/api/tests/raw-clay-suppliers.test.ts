@@ -20,6 +20,12 @@ async function fixture(t:TestContext) {
   return r;
  }
  const supplier=(action:string,payload:any,cookie?:string)=>command(supplierPath,action,payload,cookie);
+ const mergePreview=(id:number,targetId:number)=>f.call('/raw-clay/suppliers/merge-preview?'+new URLSearchParams({id:String(id),targetId:String(targetId)}));
+ async function merge(id:number,targetId:number,reason:string){
+  const review=await mergePreview(id,targetId);
+  if(review.status!==200)return review;
+  return supplier('merge',{id,targetId,reason,previewToken:review.body.previewToken});
+ }
  const doc=(action:string,payload:any)=>command('/raw-clay/action',action,payload);
  const preview=(id:number,data:unknown,cookie?:string,at=revision)=>f.call('/raw-clay/preview','POST',{id,data,revision:at},cookie);
  async function add(name:string) {
@@ -37,7 +43,7 @@ async function fixture(t:TestContext) {
   return (await f.call('/login','POST',{username,password:'tile-test-password-only'})).cookie;
  }
  async function refreshRevision(){revision=(await f.call('/raw-clay/state')).body.revision;}
- return {...f,supplierPath,supplier,add,doc,preview,data,draft,loginWith,refreshRevision,revision:()=>revision};
+ return {...f,supplierPath,supplier,mergePreview,merge,add,doc,preview,data,draft,loginWith,refreshRevision,revision:()=>revision};
 }
 
 async function previewStorage(f:Awaited<ReturnType<typeof fixture>>){
@@ -179,7 +185,7 @@ test('new stock needs a supplier; stop, reopen, rename and merge preserve receip
  assert.equal((await f.supplier('delete',{id:a})).status,409);
  const preview=await f.call('/raw-clay/suppliers/merge-preview?id='+a+'&targetId='+b);
  assert.equal(preview.status,200);assert.equal(preview.body.stock.find((s:any)=>s.supplierId===a).balanceKg,'55.000');
- assert.equal((await f.supplier('merge',{id:a,targetId:b,reason:'duplicate company'})).status,200);
+ assert.equal((await f.merge(a,b,'duplicate company')).status,200);
  assert.equal((await f.supplier('merge',{id:b,targetId:a,reason:'cycle'})).status,409);
  const merged=await f.call('/raw-clay/state?supplierId='+b);assert.equal(merged.body.stock[0].balanceKg,'55.000');assert.ok(merged.body.documents.some((d:any)=>d.id===first));
  for(const seller of ['supplier=Cedar','supplier=River%20Clay','supplierId='+b]){
@@ -236,7 +242,7 @@ test('HTTP report and detail replay both supplier checkpoints through merge and 
  await confirm('receipt',{supplierId:b,netKg:'80'});
  setDay(2);const countA=await confirm('adjustment',{supplierId:a,countedKg:'50',reason:'A'});
  setDay(3);const countB=await confirm('adjustment',{supplierId:b,countedKg:'30',reason:'B'});
- setDay(4);assert.equal((await f.supplier('merge',{id:a,targetId:b,reason:'duplicate registrations'})).status,200);
+ setDay(4);assert.equal((await f.merge(a,b,'duplicate registrations')).status,200);
  const report=async(q='')=>(await f.call('/raw-clay/state'+q)).body;
  assert.deepEqual((await report('?to=2026-01-03')).summary.map((s:any)=>s.balanceKg),['50.000','30.000']);
  assert.equal((await report()).stock[0].balanceKg,'80.000');
@@ -282,7 +288,7 @@ test('merge refuses an already-confirmed future count that would change total st
  t.mock.timers.enable({apis:['Date'],now:new Date('2026-01-08T12:00:00+07:00')});
  for(const id of [a,b])assert.equal((await f.doc('confirm',{id:await f.draft('adjustment',{supplierId:id,countedKg:'10',reason:'future count'})})).status,200);
  t.mock.timers.setTime(Date.parse('2026-01-04T12:00:00+07:00'));
- assert.equal((await f.supplier('merge',{id:a,targetId:b,reason:'must keep totals'})).status,409);
+ assert.equal((await f.merge(a,b,'must keep totals')).status,409);
  assert.deepEqual((await f.call('/raw-clay/state')).body.stock.map((s:any)=>s.balanceKg),['10.000','10.000']);
 });
 test('document movement history records a correction that returns to the original pile and amount',async t=>{
@@ -372,15 +378,49 @@ test('merge rejects compensating future counts and uses the boundary stock for i
   at(day);counts.push(await confirm('adjustment',{supplierId:id,countedKg:amount,reason:'count'}));
  }
  at(2);
- const merge=()=>f.supplier('merge',{id:a,targetId:b,reason:'duplicate'});
+ const merge=()=>f.merge(a,b,'duplicate');
  assert.equal((await merge()).status,409);
  assert.deepEqual((await f.call('/raw-clay/state?to=2026-01-03')).body.summary.map((s:any)=>s.balanceKg),['40.000','20.000']);
  for(const id of counts)assert.equal((await f.doc('cancel',{id,reason:'remove recorded count'})).status,200);
- await confirm('receipt',{supplierId:a,netKg:'15',occurredAt:'2026-01-06T12:00:00+07:00'});
+ const future=await confirm('receipt',{supplierId:a,netKg:'15',occurredAt:'2026-01-06T12:00:00+07:00'});
+ const review=await f.mergePreview(a,b);
+ assert.equal(review.status,200);
+ assert.deepEqual(review.body.stock.map((s:any)=>s.balanceKg),['10.000','20.000']);
+ assert.ok(review.body.documents.some((d:any)=>d.id===future));
  assert.equal((await merge()).status,200);
  const log=(await f.call('/raw-clay/suppliers/'+a+'/history')).body.history.find((h:any)=>h.action==='merge');
+ assert.deepEqual(log.stockBefore,review.body.stock);
  assert.deepEqual(log.stockBefore.map((s:any)=>s.balanceKg),['10.000','20.000']);assert.deepEqual(log.stockAfter.map((s:any)=>s.balanceKg),['30.000']);
  assert.equal((await f.call('/raw-clay/state')).body.stock[0].balanceKg,'45.000');
+});
+
+test('merge needs a fresh approval when a scheduled receipt becomes effective at the same revision',async t=>{
+ const f=await fixture(t);const a=await f.add('Maple'),b=await f.add('Slate');
+ t.mock.timers.enable({apis:['Date'],now:new Date('2026-01-01T12:00:00+07:00')});
+ for(const [netKg,occurredAt] of [['100','2026-01-01T11:59:00+07:00'],['50','2026-01-01T12:01:00+07:00']]){
+  const id=await f.draft('receipt',{supplierId:a,netKg,occurredAt});
+  assert.equal((await f.doc('confirm',{id})).status,200);
+ }
+ const review=await f.mergePreview(a,b);
+ const requestId=randomUUID();
+ const payload={id:a,targetId:b,reason:'duplicate',previewToken:review.body.previewToken};
+ const merge=(data:typeof payload,request=requestId)=>f.call(f.supplierPath,'POST',{requestId:request,revision:review.body.revision,action:'merge',payload:data});
+ t.mock.timers.setTime(Date.parse('2026-01-01T12:01:00+07:00'));
+ const rejected=await merge(payload);
+ assert.equal(rejected.status,409);
+ assert.match(rejected.body.error,/ตรวจยอดและเอกสารก่อนรวมอีกครั้ง/);
+ assert.equal((await f.call('/raw-clay/state')).body.revision,review.body.revision);
+ const refreshed=await f.mergePreview(a,b);
+ assert.deepEqual(refreshed.body.stock.map((s:any)=>s.balanceKg),['150.000']);
+ assert.notEqual(refreshed.body.previewToken,review.body.previewToken);
+ assert.equal((await merge({...payload,previewToken:undefined},randomUUID())).status,409);
+ const approved={...payload,previewToken:refreshed.body.previewToken};
+ const saved=await merge(approved);assert.equal(saved.status,200,JSON.stringify(saved.body));
+ t.mock.timers.setTime(Date.parse('2026-01-01T12:02:00+07:00'));
+ assert.deepEqual((await merge(approved)).body,saved.body);
+ assert.equal((await merge(payload)).status,409);
+ const history=(await f.call('/raw-clay/suppliers/'+a+'/history')).body.history;
+ assert.deepEqual(history.find((h:any)=>h.action==='merge').stockBefore,refreshed.body.stock);
 });
 test('detail histories and balances share the revision even if another write commits between reads',async t=>{
  const f=await fixture(t);const a=await f.add('Maple');

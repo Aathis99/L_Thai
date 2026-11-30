@@ -17,12 +17,23 @@ function mergePair(snapshot:LedgerSnapshot,id:unknown,targetId:unknown){
  if(source.id===target.id||source.mergedInto||target.mergedInto)fail('กรุณาเลือกผู้ขายสองรายที่ยังไม่ถูกรวม',409);
  return {source,target};
 }
+function mergeBoundary(snapshot:LedgerSnapshot,sourceId:number,targetId:number){
+ const event={sourceId,targetId,occurredAt:new Date().toISOString(),sequence:snapshot.revision+1};
+ const beforeBoundary=(at:string,sequence:number)=>compareLedgerPosition(at,sequence,event.occurredAt,event.sequence)<0;
+ const priorDocs=snapshot.documents.filter(d=>beforeBoundary(d.data.occurredAt,d.sequence??d.id));
+ const priorMerges=snapshot.merges.filter(m=>beforeBoundary(m.occurredAt,m.sequence));
+ const affected=(s:Stock)=>s.supplierId===sourceId||s.supplierId===targetId;
+ const stock=calculateLedger(priorDocs,priorMerges).stock.filter(affected);
+ // Advancing time can change the reviewed balances independently of the global revision.
+ const previewToken=createHash('sha256').update(JSON.stringify([snapshot.revision,sourceId,targetId,stock])).digest('hex');
+ return {event,beforeBoundary,priorDocs,priorMerges,affected,stock,previewToken};
+}
 export async function mergePreview(db:Db,id:number,targetId:number){
  const snapshot=await readLedger(db);
  const {source,target}=mergePair(snapshot,id,targetId);
- const stock=calculateLedger(snapshot.documents,snapshot.merges).stock.filter(s=>s.supplierId===id||s.supplierId===targetId);
+ const {stock,previewToken}=mergeBoundary(snapshot,source.id,target.id);
  const documents=snapshot.documents.filter(d=>belongsTo(d,id,snapshot.merges)||belongsTo(d,targetId,snapshot.merges));
- return {revision:snapshot.revision,source,target,stock,documents,total:documents.length};
+ return {revision:snapshot.revision,source,target,stock,documents,total:documents.length,previewToken};
 }
 export async function supplierHistory(db:Db,id:number){
  const {rows:history}=await db.query(`SELECT revision,action,supplier_id AS "supplierId",actor,at,reason,
@@ -96,15 +107,12 @@ export async function supplierAction(db:Db,body:any,actor:Actor){
  }
  if(op==='merge'){
   const {source,target}=mergePair(snapshot,id,p.targetId);
-  const event={sourceId:source.id,targetId:target.id,occurredAt:new Date().toISOString(),sequence:revision};
-  const beforeBoundary=(at:string,sequence:number)=>compareLedgerPosition(at,sequence,event.occurredAt,event.sequence)<0;
-  const priorDocs=snapshot.documents.filter(d=>beforeBoundary(d.data.occurredAt,d.sequence??d.id));
+  const {event,beforeBoundary,priorDocs,priorMerges,affected,stock,previewToken}=mergeBoundary(snapshot,source.id,target.id);
+  if(p.previewToken!==previewToken)fail('ยอดก่อนรวมเปลี่ยนแล้ว กรุณาตรวจยอดและเอกสารก่อนรวมอีกครั้ง',409);
   const futureCount=snapshot.documents.some(d=>d.status==='confirmed'&&d.kind==='adjustment'&&!beforeBoundary(d.data.occurredAt,d.sequence??d.id)
    &&(belongsTo(d,source.id,snapshot.merges)||belongsTo(d,target.id,snapshot.merges)));
   if(futureCount)fail('พบการตรวจนับล่วงหน้าของผู้ขายที่จะรวม กรุณาตรวจสอบวันเวลารายการ',409);
-  const priorMerges=snapshot.merges.filter(m=>beforeBoundary(m.occurredAt,m.sequence));
-  const affected=(s:Stock)=>s.supplierId===source.id||s.supplierId===target.id;
-  stockBefore=calculateLedger(priorDocs,priorMerges).stock.filter(affected);
+  stockBefore=stock;
   stockAfter=calculateLedger(priorDocs,[...priorMerges,event]).stock.filter(affected);
   calculateLedger(snapshot.documents,[...snapshot.merges,event]); // Validate later receipts and issues, too.
   await db.query('INSERT INTO raw_clay_supplier_merges(source_id,target_id,occurred_at,sequence,actor,reason) VALUES($1,$2,$3,$4,$5,$6)',
