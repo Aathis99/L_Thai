@@ -13,9 +13,9 @@ type Order = { id: number; customer_reference: string; type_id: number; clay: st
   product_id?: number | null; product_code?: string | null; product_name?: string | null;
   requires_mesh?: boolean; allocated_pieces?: number; waiting_mesh_pieces?: number;
   customer_pieces: number; ready_pieces: number; missing_pieces: number };
-export type Issue = FinishingProduct & { id: number; type_id: number; clay: string; order_id: number; customer_reference: string; destination: "color" | "kiln";
-  color_name: string | null; finishing_ready: boolean; customer_pieces: number | null; net_pieces: number; unglazed_pieces: number };
-type Batch = FinishingProduct & { id: number; issue_id: number; worked_on: string; pieces: number; pressing_waste: number; glazing_waste: number;
+export type Issue = FinishingProduct & { id: number; type_id: number; clay: string; order_id: number; purpose?: "customer" | "stock"; customer_reference: string; destination: "color" | "kiln";
+  color_id?: number | null; color_name: string | null; finishing_ready: boolean; customer_pieces: number | null; net_pieces: number; unglazed_pieces: number };
+export type Batch = FinishingProduct & { id: number; issue_id: number; worked_on: string; pieces: number; pressing_waste: number; glazing_waste: number;
   good_pieces: number; pieces_per_sqm: number | null; workers: string[]; customer_reference: string; color_name: string };
 export type Source = { issue_id: number; batch_id: number | null; type_id: number; clay: string; customer_reference: string; color_name: string | null;
   clay_min: number | null; clay_max: number | null; color_min: number | null; color_max: number | null; ready_on: string;
@@ -60,8 +60,8 @@ export function action(label: string, onClick: () => void, intent: "primary" | "
 
 export const number = formInteger;
 
-export default function FinishingPage<K extends keyof Data>({ api, user, resources, children }: {
-  api: Api; user: SessionUser; resources: readonly K[];
+export default function FinishingPage<K extends keyof Data>({ api, user, resources, hideNavigation = false, children }: {
+  api: Api; user: SessionUser; resources: readonly K[]; hideNavigation?: boolean;
   children: (data: Pick<Data, K | Common>, actions: FinishingActions) => ReactNode;
 }) {
   const { toast } = useAlert();
@@ -111,9 +111,11 @@ export default function FinishingPage<K extends keyof Data>({ api, user, resourc
   };
 
   return <div className="pressing-panel">
-    <div className="pressing-navigation">
-      {action("โหลดรายการใหม่", () => void refresh(), "secondary")}
-    </div>
+    {!hideNavigation && (
+      <div className="pressing-navigation">
+        {action("โหลดรายการใหม่", () => void refresh(), "secondary")}
+      </div>
+    )}
     {error && <InlineAlert tone="error" {...splitAlertCopy(error, "โหลดข้อมูลงานผลิตไม่สำเร็จ")} />}
     {!data && !error && <p role="status">กำลังโหลดข้อมูลงานผลิต…</p>}
     {data && children(data, actions)}

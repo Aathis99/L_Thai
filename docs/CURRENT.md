@@ -2,6 +2,14 @@
 
 อัปเดต: 30 พฤศจิกายน 2026
 
+## พัฒนาและทดสอบใน QA แล้วบน branch `ag_fortest` — ปรับ UX/UI หน้างานชุบเคลือบ
+
+- ออกแบบและพัฒนาหน้า **งานชุบเคลือบ** (`apps/web/src/components/finishing/glazing.tsx`, `finishing/shared.tsx`, `lib/finishing.ts`, `globals.css`) ให้เข้าธีม Warm Low-Glare Sage ตาม [สเปกหน้างานชุบเคลือบ](../design-system/lthai/pages/glazing.md) และ [MASTER.md](../design-system/lthai/MASTER.md) (เฉพาะฝั่งเว็บ ไม่แก้ API/ฐานข้อมูล และไม่เพิ่ม dependency ภายนอก)
+- สิ่งที่พัฒนาแล้ว: แถบ KPI 3 การ์ด (`ใบเบิกรอชุบ`, `ดีพร้อมเผาวันนี้`, `ชุดงานชุบทั้งหมด`), แยก 2 แท็บแบบตาราง (`ใบเบิกสำหรับงานชุบ` ค่าเริ่มต้นกรองเฉพาะ `งานค้างทำ` และเรียงตามลำดับงาน `รอชุบ → รอยืนยันยอด → รอข้อมูลใบสั่ง → ชุบครบแล้ว`, และแท็บ `ชุดงานชุบเคลือบ` พร้อมค้นหา/ช่วงวันที่), ฟอร์ม `บันทึกชุดชุบ` และ `แก้ยอดงานชุบ` ที่มีปุ่ม `ใช้ยอดคงเหลือทั้งหมด`, คำนวณ `ดีพร้อมเผา` อัตโนมัติพร้อมกล่องสรุปผลรวมสด และตัวเลือกผู้ทำงาน 2 คอลัมน์ค้นหาได้
+- ผลตรวจสดหลังแก้ล่าสุด: `npm run typecheck --workspace=@lthai/web` ผ่าน (0 errors), `npm run test --workspace=@lthai/web` ผ่าน **112/112** (เพิ่ม `apps/web/tests/glazing.test.ts` 7 เคส), `npm run build --workspace=@lthai/web` และ Docker `ag-web` บน `lthai-ag-fortest-qa` (`http://127.0.0.1:3190`) healthy และทดสอบเบราว์เซอร์ครบทุกเคส (ยืนยันยอดค้าง, ชุบบางส่วน, เตือนวันที่ชุบก่อนวันเบิก, ชุบครบแล้ว, แก้ยอดพร้อมเหตุผล, ใบขาดสีเคลือบ, Light/Dark, Desktop 1280px และ Mobile 375px ไม่ล้นจอ)
+- สถานะ QA และระบบหลัก: คง containers และฐานข้อมูล `lthai_ag_fortest_qa` (`http://127.0.0.1:3190`, API `4190`) ไว้ให้ผู้ใช้ทดสอบงานทั้งหมดใน branch `ag_fortest` โดยไม่แตะ `lthai-docker` หรือ branch `main`
+- ขั้นถัดไป: ผู้ใช้ทดสอบต่อเนื่องบน `lthai-ag-fortest-qa` และรอคำสั่งยืนยันก่อนรวมเข้า branch `main` หรือ `lthai-docker`
+
 ## พัฒนาแล้วบน branch `ag_fortest` — ระบบแจ้งเตือนหลักทั้งโปรแกรม (System-Wide Alert)
 
 - ออกแบบและพัฒนาระบบแจ้งเตือนหลักทั้งโปรแกรม LThai ครบทั้ง 6 งานตาม [แบบเต็มระบบแจ้งเตือน](superpowers/specs/2026-11-27-system-alert-design.md), [ADR 0011](adr/0011-native-top-layer-system-alerts.md) และ [แผนพัฒนา](superpowers/plans/2026-11-30-system-alert.md) บน branch `ag_fortest` (เฉพาะฝั่งเว็บ ไม่มี migration หรือการเปลี่ยนแปลง API/ฐานข้อมูล)
