@@ -919,6 +919,48 @@
     border-top: 1px solid var(--color-factory-line);
     padding-top: 10px;
   }
+  .raw-clay-stock-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));
+    align-items: start;
+    gap: 14px;
+  }
+  .raw-clay-stock-group > ul,
+  .raw-clay-supplier-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .raw-clay-stock-group li,
+  .raw-clay-supplier-list > li {
+    border-top: 1px solid var(--color-factory-line);
+    padding-block: 12px;
+    overflow-wrap: anywhere;
+  }
+  .raw-clay-stock-group li:last-child {
+    padding-bottom: 0;
+  }
+  .raw-clay-pile-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 6px 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .raw-clay-pile-totals {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 14px;
+    font-size: 12px;
+    margin-block: 8px 0;
+  }
+  .raw-clay-pile-totals dd {
+    margin: 0;
+    font-variant-numeric: tabular-nums;
+  }
+  .raw-clay-supplier-list .pressing-actions {
+    margin-top: 8px;
+  }
   .pressing-line-list {
     margin-top: 8px;
     padding-inline-start: 18px;

@@ -35,14 +35,14 @@ test('request ids remain UUIDs on an HTTP LAN where randomUUID is unavailable',(
  assert.equal(id,'ffffffff-ffff-4fff-bfff-ffffffffffff');
 });
 test('a partial receipt draft preserves entered bill fields without inventing missing weight or worker',()=>{
- const form=new FormData();form.set('supplier',' ผู้ขายหนึ่ง ');form.set('tradeName','DKL');
+ const form=new FormData();form.set('supplierId','17');form.set('tradeName','DKL');
  const data=readClayForm(form,'receipt',false,false);
- assert.equal(data.supplier,'ผู้ขายหนึ่ง');assert.equal(data.tradeName,'DKL');
+ assert.equal(data.supplierId,17);assert.equal(data.supplier,undefined);assert.equal(data.tradeName,'DKL');
  assert.equal(data.netKg,undefined);assert.equal(data.employeeId,0);assert.equal(data.weighInAt,null);
  assert.throws(()=>readClayForm(form,'receipt',true,false));
 });
 test('confirmed receipts keep type/color identities and reject a factory time before weighing out',()=>{
- const form=new FormData();for(const [key,value]of Object.entries({clayTypeId:'4',clayColorId:'8',employeeId:'7',supplier:'ผู้ขาย',billNumber:'B1',documentDate:'2026-11-26',tradeName:'DKL',netKg:'20.125',tareKg:'10',grossKg:'30.125',plateIn:'ก1',plateOut:'ก1',weighInAt_date:'2026-11-25',weighInAt_hour:'23',weighInAt_minute:'00',weighOutAt_date:'2026-11-26',weighOutAt_hour:'01',weighOutAt_minute:'00',occurredAt_date:'2026-11-26',occurredAt_hour:'02',occurredAt_minute:'00'}))form.set(key,value);
+ const form=new FormData();for(const [key,value]of Object.entries({clayTypeId:'4',clayColorId:'8',employeeId:'7',supplierId:'17',billNumber:'B1',documentDate:'2026-11-26',tradeName:'DKL',netKg:'20.125',tareKg:'10',grossKg:'30.125',plateIn:'ก1',plateOut:'ก1',weighInAt_date:'2026-11-25',weighInAt_hour:'23',weighInAt_minute:'00',weighOutAt_date:'2026-11-26',weighOutAt_hour:'01',weighOutAt_minute:'00',occurredAt_date:'2026-11-26',occurredAt_hour:'02',occurredAt_minute:'00'}))form.set(key,value);
  const data=readClayForm(form,'receipt',true,true);assert.equal(data.clayTypeId,4);assert.equal(data.clayColorId,8);assert.equal(data.netKg,'20.125');assert.equal(data.occurredAt,'2026-11-26T02:00:00+07:00');
  assert.equal(readClayForm(form,'receipt',true,false).clayColorId,null);
  form.set('occurredAt_hour','00');assert.throws(()=>readClayForm(form,'receipt',true,true),/รับ.*ชั่งออก/);
@@ -53,4 +53,41 @@ test('duplicate receipt warnings distinguish separate truck trips and ignore can
  assert.deepEqual(receiptDuplicates(data,[base,{...base,id:2,data:{...base.data,plateIn:'กก999',plateOut:'กก999'}},{...base,id:3,status:'cancelled'},{...base,id:4,data:{...base.data,documentDate:'2026-11-25'}}]).map(d=>d.id),[1]);
  assert.deepEqual(receiptDuplicates(data,[base],1),[]);
  assert.deepEqual(receiptDuplicates({...data,billNumber:''},[base]),[]);
+});
+
+test('normal confirmations require a supplier id and reject a forged zero or fractional id',()=>{
+ const form=new FormData();
+ for(const [key,value] of Object.entries({clayTypeId:'4',employeeId:'7',quantityKg:'10',occurredAt_date:'2026-11-26',occurredAt_hour:'02',occurredAt_minute:'00'}))form.set(key,value);
+ for(const invalid of ['', '0', '1.5']) {
+  form.set('supplierId',invalid);
+  assert.throws(()=>readClayForm(form,'issue',true,false),/ผู้ขาย/);
+ }
+ form.set('supplierId','17');
+ assert.equal(readClayForm(form,'issue',true,false).supplierId,17);
+});
+
+test('split opening correction uses its unchanged total and leaves supplier absent',()=>{
+ const form=new FormData();
+ for(const [key,value] of Object.entries({clayTypeId:'4',employeeId:'7',countedKg:'12.125',adjustmentReason:'นับ',notes:'เพิ่มบันทึก'}))form.set(key,value);
+ const original={clayTypeId:4,clayColorId:null,employeeId:7,occurredAt:'2026-11-26T02:00:00+07:00',notes:'',countedKg:'12.125',openingAllocations:[{supplierId:17,countedKg:'12.125'}]};
+ const corrected=readClayForm(form,'adjustment',true,false,original);
+ assert.equal(corrected.supplierId,undefined);
+ assert.equal(corrected.countedKg,'12.125');
+ assert.equal(corrected.notes,'เพิ่มบันทึก');
+ form.set('countedKg','12.126');
+ assert.throws(()=>readClayForm(form,'adjustment',true,false,original),/ยอดจัดสรร/);
+});
+
+test('duplicate receipt warnings follow supplier id through renamed and merged suppliers',()=>{
+ const data={clayTypeId:1,clayColorId:null,employeeId:1,occurredAt:'2026-11-26T02:00:00+07:00',notes:'',supplierId:7,billNumber:'B-1',documentDate:'2026-11-26',plateOut:'กก 123'};
+ const base:ClayDocument={id:1,number:'RC-1',kind:'receipt',status:'confirmed',version:1,data:{...data,supplierId:3,supplier:'ชื่อเดิม'},imageIds:[1],actor:'A',createdAt:data.occurredAt,updatedAt:data.occurredAt};
+ const suppliers=[
+  {id:3,name:'ชื่อที่แก้',accepting:false,mergedInto:4,version:2},
+  {id:4,name:'ชื่อกลาง',accepting:false,mergedInto:7,version:2},
+  {id:7,name:'ชื่อปัจจุบัน',accepting:true,mergedInto:null,version:2},
+  {id:9,name:'อีกราย',accepting:true,mergedInto:null,version:1},
+ ];
+ const docs=[base,{...base,id:2,data:{...base.data,supplierId:9}},{...base,id:3,data:{...base.data,supplierId:undefined,supplier:'ชื่อเก่าก่อนแก้'}}];
+ // The legacy orphan candidate has already been matched by the API alias index.
+ assert.deepEqual(receiptDuplicates(data,docs,undefined,suppliers).map(d=>d.id),[1,3]);
 });
