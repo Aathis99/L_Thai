@@ -1114,6 +1114,69 @@
     border-top: 1px solid var(--color-factory-line);
     padding-top: 10px;
   }
+  .raw-clay-stock-groups {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 310px), 1fr));
+    align-items: start;
+    gap: 14px;
+  }
+  .raw-clay-stock-group > ul,
+  .raw-clay-supplier-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+  .raw-clay-stock-group li,
+  .raw-clay-supplier-list > li {
+    border-top: 1px solid var(--border, #d8dfd9);
+    padding-block: 12px;
+    overflow-wrap: anywhere;
+  }
+  .raw-clay-stock-group li:last-child,
+  .raw-clay-supplier-list > li:last-child {
+    padding-bottom: 0;
+  }
+  .raw-clay-pile-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  .raw-clay-pile-balance {
+    color: var(--primary, #2c5e43);
+    font-size: 16px;
+  }
+  .raw-clay-pile-totals {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 16px;
+    font-size: 13px;
+    color: var(--text-muted, #4f6058);
+    margin-block: 8px 0;
+  }
+  .raw-clay-pile-totals dt {
+    display: inline;
+    margin-inline-end: 4px;
+  }
+  .raw-clay-pile-totals dd {
+    display: inline;
+    margin: 0;
+    color: var(--text-main, #1e2c26);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+  }
+  .raw-clay-stock-group .pressing-actions,
+  .raw-clay-supplier-list .pressing-actions {
+    margin-top: 10px;
+  }
+  .raw-clay-preview-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-top: 8px;
+  }
   .pressing-line-list {
     margin-top: 8px;
     padding-inline-start: 18px;

@@ -15,7 +15,7 @@ import {listReceipts} from '../src/finishing/qc.js';
 const day=new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Bangkok',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date()),at=(time:string)=>`${day}T${time}:00+07:00`;
 async function fixture(t:TestContext){
  assert.ok(process.env.DATABASE_URL);const admin=new pg.Pool({connectionString:process.env.DATABASE_URL});
- assert.equal((await one(admin,'SELECT current_database() db')).db,'lthai_qc_documents_qa');
+ assert.match((await one(admin,'SELECT current_database() db')).db,/^lthai_.*_qa$/);
  const schema='qc_documents_test_'+randomUUID().replaceAll('-','');await admin.query('CREATE SCHEMA '+schema);
  const pool=new pg.Pool({connectionString:process.env.DATABASE_URL,options:'-c search_path='+schema});
  t.after(async()=>{await pool.end();await admin.query('DROP SCHEMA '+schema+' CASCADE');await admin.end();});await migrate(pool);

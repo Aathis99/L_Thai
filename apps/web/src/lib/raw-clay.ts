@@ -1,12 +1,19 @@
 export type ClayKind='receipt'|'issue'|'adjustment';
-export type ClayData={clayTypeId:number;clayColorId:number|null;clayTypeName?:string;clayColorName?:string;occurredAt:string;employeeId:number;employeeName?:string;notes:string;supplier?:string;billNumber?:string;documentDate?:string;tradeName?:string;netKg?:string;weighInAt?:string|null;weighOutAt?:string|null;tareKg?:string|null;grossKg?:string|null;plateIn?:string;plateOut?:string;missingNote?:string;quantityKg?:string;countedKg?:string;reason?:string};
+export type ClayPile={clayTypeId:number;clayColorId:number|null;supplierId:number|null};
+export type ClayAllocation={supplierId:number;countedKg:string};
+export type ClayData={clayTypeId:number;clayColorId:number|null;clayTypeName?:string;clayColorName?:string;occurredAt:string;employeeId:number;employeeName?:string;notes:string;supplierId?:number;supplier?:string;openingAllocations?:ClayAllocation[];billNumber?:string;documentDate?:string;tradeName?:string;netKg?:string;weighInAt?:string|null;weighOutAt?:string|null;tareKg?:string|null;grossKg?:string|null;plateIn?:string;plateOut?:string;missingNote?:string;quantityKg?:string;countedKg?:string;reason?:string};
 export type ClayDocument={id:number;number:string;kind:ClayKind;status:'draft'|'confirmed'|'cancelled';version:number;data:ClayData;imageIds:number[];createdAt:string;updatedAt:string;actor:string;createdBy?:string;confirmedBy?:string};
-export type ClayStock={clayTypeId:number;clayColorId:number|null;receivedKg:string;issuedKg:string;adjustmentKg:string;balanceKg:string;openingKg:string};
-export type ClayMovement={documentId:number;clayTypeId:number;clayColorId:number|null;beforeKg:string;deltaKg:string;afterKg:string};
+export type ClayStock=ClayPile&{receivedKg:string;issuedKg:string;adjustmentKg:string;balanceKg:string;openingKg:string};
+export type ClayMovement=ClayPile&{documentId:number;beforeKg:string;deltaKg:string;afterKg:string};
 export type ClayRevision={version:number;document:ClayDocument;actor:string;at:string;reason:string;movements:ClayMovement[]};
-export type ClayState={revision:number;documents:ClayDocument[];total:number;page:number;pageSize:number;stock:ClayStock[];summary:ClayStock[];clay_types:{id:number;code:string;name:string;active:boolean}[];clay_colors:{id:number;code:string;name:string;active:boolean}[];employees:{id:number;name:string;active:boolean}[]};
+export type ClaySupplier={id:number;name:string;accepting:boolean;mergedInto:number|null;version:number};
+export type ClayState={revision:number;suppliers:ClaySupplier[];documents:ClayDocument[];total:number;page:number;pageSize:number;stock:ClayStock[];summary:ClayStock[];clay_types:{id:number;code:string;name:string;active:boolean}[];clay_colors:{id:number;code:string;name:string;active:boolean}[];employees:{id:number;name:string;active:boolean}[]};
 export type ClayImage={id:number}|{data:string;contentType:string};
 export type ClayCommand={action:'save'|'confirm'|'correct'|'cancel';payload:{id?:number;kind?:ClayKind;data?:ClayData;images?:ClayImage[];reason?:string}};
+export type ClayCorrectionPreview={revision:number;before:ClayStock[];after:ClayStock[];movements:ClayMovement[]};
+export type ClaySupplierAction='create'|'rename'|'set-accepting'|'delete'|'merge';
+export type ClaySupplierCommand={revision:number;action:ClaySupplierAction;payload:{id?:number;name?:string;accepting?:boolean;targetId?:number;reason?:string;allowSimilar?:boolean;previewToken?:string}};
+export type ClaySupplierResult={revision:number;suppliers:ClaySupplier[]};
 export const kindLabels:Record<ClayKind,string>={receipt:'รับเข้า',issue:'เบิกเข้าโม่',adjustment:'ปรับยอดตรวจนับ'};
 export const statusLabels={draft:'ร่าง',confirmed:'ยืนยันแล้ว',cancelled:'ยกเลิกแล้ว'};
 export function readKg(value:string,allowZero=false):string {
@@ -14,6 +21,27 @@ export function readKg(value:string,allowZero=false):string {
  return value;
 }
 const grams=(value:string)=>{const [whole,fraction='']=value.split('.');return BigInt(whole)*1000n+BigInt(fraction.padEnd(3,'0'));};
+const formatKg=(value:bigint)=>{const abs=value<0n?-value:value;return `${value<0n?'-':''}${abs/1000n}.${String(abs%1000n).padStart(3,'0')}`;};
+export const clayPileKey=(pile:ClayPile)=>`${pile.supplierId??''}:${pile.clayTypeId}:${pile.clayColorId??''}`;
+export function clayWeightPreview(stock:ClayStock[],pile:ClayPile,kind:'issue'|'adjustment',input:string,unit:string){
+ const before=stock.find(s=>clayPileKey(s)===clayPileKey(pile))?.balanceKg??'0.000';
+ if(!input)return {before,after:null,error:''};
+ try{
+  const quantity=grams(readKg(unit==='t'?tonnesToKg(input):input,kind==='adjustment'));
+  const remaining=kind==='issue'?grams(before)-quantity:quantity;
+  return {before,after:formatKg(remaining),error:remaining<0n?'น้ำหนักเบิกมากกว่ายอดปัจจุบันของกองนี้':''};
+ }catch(cause){return {before,after:null,error:(cause as Error).message};}
+}
+export const normalizeClayName=(name:string)=>name.normalize('NFKC').replace(/\s+/gu,'').toLowerCase();
+export function currentClaySupplier(suppliers:readonly ClaySupplier[],id?:number|null){
+ const visited=new Set<number>();
+ let supplier=suppliers.find(s=>s.id===id);
+ while(supplier?.mergedInto!=null&&!visited.has(supplier.id)){
+  visited.add(supplier.id);
+  supplier=suppliers.find(s=>s.id===supplier!.mergedInto);
+ }
+ return supplier;
+}
 export function receiptWeightError(value:{netKg:string;tareKg:string|null;grossKg:string|null;missingNote:string;weighInAt:string|null;weighOutAt:string|null}):string {
  try{readKg(value.netKg);if(value.tareKg!==null)readKg(value.tareKg,true);if(value.grossKg!==null)readKg(value.grossKg,true);}catch(e){return (e as Error).message;}
  if(value.tareKg!==null&&value.grossKg!==null&&grams(value.grossKg)-grams(value.tareKg)!==grams(value.netKg))return 'น้ำหนักสุทธิต้องเท่ากับน้ำหนักรวมลบน้ำหนักรถ';
@@ -39,16 +67,22 @@ export function createClayRequestId(random:{getRandomValues(bytes:Uint8Array):Ui
  const hex=Array.from(bytes,byte=>byte.toString(16).padStart(2,'0')).join('');
  return `${hex.slice(0,8)}-${hex.slice(8,12)}-${hex.slice(12,16)}-${hex.slice(16,20)}-${hex.slice(20)}`;
 }
-export function readClayForm(form:FormData,kind:ClayKind,confirmed:boolean,colored:boolean):ClayData {
+export function readClayForm(form:FormData,kind:ClayKind,confirmed:boolean,colored:boolean,original?:ClayData):ClayData {
  const text=(name:string)=>String(form.get(name)??'').trim();
  const weight=(name:string,allowZero=false)=>readKg(text(name+'_unit')==='t'?tonnesToKg(text(name)):text(name),allowZero);
  const clock=(name:string,optional=false)=>readClayTime(text(`${name}_date`),text(`${name}_hour`),text(`${name}_minute`),optional);
- const result:ClayData={clayTypeId:Number(text('clayTypeId')),clayColorId:colored?Number(text('clayColorId'))||null:null,employeeId:Number(text('employeeId')),occurredAt:kind==='adjustment'?`${nowClayTime()}:00+07:00`:clock('occurredAt',!confirmed)??'',notes:text('notes')};
+ const split=kind==='adjustment'&&Boolean(original?.openingAllocations?.length);
+ const result:ClayData={clayTypeId:Number(text('clayTypeId')),clayColorId:colored?Number(text('clayColorId'))||null:null,employeeId:Number(text('employeeId')),occurredAt:kind==='adjustment'?(original?.occurredAt??`${nowClayTime()}:00+07:00`):clock('occurredAt',!confirmed)??'',notes:text('notes')};
+ const supplierId=text('supplierId');
+ if(supplierId){
+  result.supplierId=Number(supplierId);
+  if(!/^\d+$/.test(supplierId)||!Number.isSafeInteger(result.supplierId)||result.supplierId<=0)throw Error('กรุณาเลือกผู้ขายจากทะเบียน');
+ }else if(confirmed&&!split)throw Error('กรุณาเลือกผู้ขายจากทะเบียน');
  if(confirmed&&(!Number.isInteger(result.clayTypeId)||result.clayTypeId<=0||!Number.isInteger(result.employeeId)||result.employeeId<=0||(colored&&!result.clayColorId)))throw Error('กรุณาเลือกประเภทดิน สีดินเมื่อใช้ดินสี และผู้ทำงานจริง');
  if(kind==='receipt'){
-  Object.assign(result,{supplier:text('supplier'),billNumber:text('billNumber'),documentDate:text('documentDate'),tradeName:text('tradeName'),...(text('netKg')?{netKg:weight('netKg')}:{}),tareKg:text('tareKg')?weight('tareKg',true):null,grossKg:text('grossKg')?weight('grossKg',true):null,weighInAt:clock('weighInAt',true),weighOutAt:clock('weighOutAt',true),plateIn:text('plateIn'),plateOut:text('plateOut'),missingNote:text('missingNote')});
+  Object.assign(result,{billNumber:text('billNumber'),documentDate:text('documentDate'),tradeName:text('tradeName'),...(text('netKg')?{netKg:weight('netKg')}:{}),tareKg:text('tareKg')?weight('tareKg',true):null,grossKg:text('grossKg')?weight('grossKg',true):null,weighInAt:clock('weighInAt',true),weighOutAt:clock('weighOutAt',true),plateIn:text('plateIn'),plateOut:text('plateOut'),missingNote:text('missingNote')});
   if(confirmed){
-   if(!result.supplier||!result.billNumber||!result.documentDate||!result.tradeName||!result.netKg)throw Error('กรุณาระบุผู้ขาย เลขบิล วันที่เอกสาร ชื่อดิน และน้ำหนักสุทธิ');
+   if(!result.billNumber||!result.documentDate||!result.tradeName||!result.netKg)throw Error('กรุณาระบุเลขบิล วันที่เอกสาร ชื่อดิน และน้ำหนักสุทธิ');
    const problem=receiptWeightError(result as Required<Pick<ClayData,'netKg'|'tareKg'|'grossKg'|'weighInAt'|'weighOutAt'|'missingNote'>>);if(problem)throw Error(problem);
    if((!result.plateIn||!result.plateOut)&&!result.missingNote)throw Error('กรุณาระบุหมายเหตุทะเบียนรถที่ขาด');
   }
@@ -58,14 +92,21 @@ export function readClayForm(form:FormData,kind:ClayKind,confirmed:boolean,color
  }else{
   result.reason=text('adjustmentReason');if(text('countedKg'))result.countedKg=weight('countedKg',true);else if(confirmed)throw Error('กรุณาระบุยอดตรวจนับจริง');
   if(confirmed&&!result.reason)throw Error('กรุณาระบุเหตุผลปรับยอด');
+  if(split&&(result.supplierId||result.clayTypeId!==original!.clayTypeId||result.clayColorId!==(original!.clayColorId??null)||!result.countedKg||grams(result.countedKg)!==grams(original!.countedKg!)))throw Error('กรุณารักษาประเภทดินและยอดจัดสรรตั้งต้น');
  }
  return result;
 }
-export function receiptDuplicates(data:ClayData,documents:ClayDocument[],ownId?:number):ClayDocument[]{
- const normalize=(value?:string)=>String(value??'').trim().replace(/\s+/g,'').toLowerCase();
+export function receiptDuplicates(data:ClayData,candidates:ClayDocument[],ownId?:number,suppliers:readonly ClaySupplier[]=[]):ClayDocument[]{
+ const normalize=(value?:string)=>normalizeClayName(value??'');
  const plate=normalize(data.plateOut||data.plateIn);
- if(!data.supplier?.trim()||!data.billNumber?.trim()||!data.documentDate||!plate)return [];
- return documents.filter(doc=>doc.id!==ownId&&doc.kind==='receipt'&&doc.status!=='cancelled'&&normalize(doc.data.supplier)===normalize(data.supplier)&&normalize(doc.data.billNumber)===normalize(data.billNumber)&&doc.data.documentDate===data.documentDate&&normalize(doc.data.plateOut||doc.data.plateIn)===plate);
+ if((!data.supplierId&&!data.supplier?.trim())||!data.billNumber?.trim()||!data.documentDate||!plate)return [];
+ const canonicalId=(id:number)=>currentClaySupplier(suppliers,id)?.id??id;
+ const sameSupplier=(other:ClayData)=>{
+  if(!data.supplierId)return normalize(other.supplier)===normalize(data.supplier);
+  // No ID on retained legacy candidates. The duplicate endpoint resolves their aliases.
+  return !other.supplierId||canonicalId(other.supplierId)===canonicalId(data.supplierId);
+ };
+ return candidates.filter(doc=>doc.id!==ownId&&doc.kind==='receipt'&&doc.status!=='cancelled'&&sameSupplier(doc.data)&&normalize(doc.data.billNumber)===normalize(data.billNumber)&&doc.data.documentDate===data.documentDate&&normalize(doc.data.plateOut||doc.data.plateIn)===plate);
 }
 
 export function tonnesToKg(value:string):string {

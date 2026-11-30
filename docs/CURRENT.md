@@ -2,6 +2,22 @@
 
 อัปเดต: 30 พฤศจิกายน 2026
 
+## รอตรวจรับ QA (จังหวะที่ 1) — รวมโค้ด `main` และ `ag_fortest` บน branch ชั่วคราว `merge/ag-fortest-into-main`
+
+- รวมโค้ดจาก `main` (`ef2fa09`, ระบบหลังบ้านและสต็อกวัตถุดิบดินแยกผู้ขาย) เข้ากับ `ag_fortest` (`86d95b2`, ธีม Warm Low-Glare Sage, System-Wide Alert, งานปั๊ม, งานชุบเคลือบ, สกิล และเอกสารออกแบบ) บน branch ชั่วคราว `merge/ag-fortest-into-main` ใน worktree `D:/LThai-ag-fortest` โดยยังไม่แตะ branch `main` หรือระบบหลัก `lthai-docker` (`3001`)
+- สิ่งที่ผสานและปรับแก้:
+  - หน้า **รับดินและวัตถุดิบดิน** (`apps/web/src/components/raw-clay/panel.tsx`, `form.tsx`, `stock.tsx`, `supplier-manager.tsx`, `globals.css`): ยึด API/Business Logic ระบบแยกผู้ขายและแท็บเริ่มต้น `สต็อกวัตถุดิบ` จาก `main` พร้อมเพิ่มแถบ KPI 3 การ์ดด้านบน (`วัตถุดิบคงเหลือรวม`, `ผู้ขายที่เปิดรับเข้า`, `กองวัตถุดิบที่มีสต็อก`), ปรับทุกไฟล์เข้าธีม Low-Glare Sage และเปลี่ยนข้อความแจ้งเตือนทั้งหมดเป็น System-Wide Alert (`InlineAlert`, `Toast`) ไม่มีคลาส banner/error เดิมหลงเหลือ
+  - ดึงไฟล์ `apps/web/src/lib/model.ts`, `apps/web/tests/model.test.ts` และ `design-system/lthai/MASTER.md` กลับจาก stash เพราะ `workspace.tsx` ใน commit `ca7bcf4` อ้างถึงฟังก์ชันพับกลุ่มเมนู sidebar เหล่านี้อยู่แล้วเพื่อให้ TypeScript คอมไพล์ผ่าน
+  - รวม `.agents/skills/` ทั้งสองฝั่งพร้อมเก็บ `grill-with-docs/SKILL.md` รุ่นใหม่กว่าและ `openai.yaml` 2 ไฟล์จาก `D:/LThai`
+- ผลตรวจสดหลังแก้ล่าสุด:
+  - `npm run typecheck --workspace=@lthai/api` และ `@lthai/web` ผ่านทั้งคู่ (0 errors)
+  - `npm run test --workspace=@lthai/web` ผ่าน **131/131** (ล้ม 0, รวม static guard ของ System-Wide Alert และเทสต์แยกผู้ขายทั้งหมด)
+  - `npm run test --workspace=@lthai/api` บนฐานทดสอบแยกชั่วคราว `lthai_merge_test_qa` ผ่าน **181/181** (ข้าม 9 ตามเงื่อนไข opt-in เดิม, ล้ม 0) และลบฐานทดสอบชั่วคราวแล้ว
+  - `npm run build` ทั้ง API และเว็บ และ Docker build ของ `lthai-ag-fortest-qa` (`ag-api` `4190`, `ag-web` `3190`) ผ่านและ healthy ครบทุก container
+- สำรองและรีเฟรชฐาน QA: สำรองฐาน `lthai` หลักสดที่ `data/backups/merge-qa-20261130-145154-845/lthai.dump` (SHA256 `FDC4981B42C22E2431B52F8320E60029240EDD5E30259CAAC1AFFE14DAB2E887`, 454 entries) กู้ลงฐาน QA `lthai_ag_fortest_qa` (ยืนยัน `current_database=lthai_ag_fortest_qa`, ผู้ขาย 3 ราย, เอกสาร `RA-2569-000001`, ยอดรวม 66,983 กก., พนักงาน 37 คน); บัญชีตรวจรับ QA ชั่วคราวเก็บนอก Git ที่ `.qa/ag-fortest/merge-qa-account.txt`
+- ผลตรวจหน้าจอเบราว์เซอร์จริงที่ `http://127.0.0.1:3190`: ผ่านครบทุกจุด (0 console/page errors) ทั้ง 3-group sidebar หุบ-ขยาย, การ์ด KPI `66,983.000 กก.`, การ์ดแยก 3 ผู้ขาย, Modal จัดการผู้ขาย, ฟอร์มเบิกพร้อม live `InlineAlert` preview ลดลง 1,000 กก., แท็บปรับยอดและ `MovementTable` ของ `RA-2569-000001`, ฟอร์มรับเข้า, หน้างานปั๊ม, หน้างานชุบเคลือบ, Light/Dark Mode และ Mobile 375px ไม่ล้นจอ (ปิดทุกฟอร์มโดยไม่เขียนข้อมูลทดสอบลง QA)
+- ขั้นถัดไป: ผู้ใช้ตรวจรับหน้างานจริงที่ `http://127.0.0.1:3190` แล้วแจ้งยืนยันเพื่อเริ่ม **จังหวะที่ 2** (รวม `--no-ff` เข้า `main`, push `origin/main`, รีซิงก์ `ag_fortest`, สำรองฐานหลักและ deploy ขึ้น `lthai-docker` `3001` พร้อมเก็บกวาด QA)
+
 ## พัฒนาและทดสอบใน QA แล้วบน branch `ag_fortest` — ปรับ UX/UI หน้างานชุบเคลือบ
 
 - ออกแบบและพัฒนาหน้า **งานชุบเคลือบ** (`apps/web/src/components/finishing/glazing.tsx`, `finishing/shared.tsx`, `lib/finishing.ts`, `globals.css`) ให้เข้าธีม Warm Low-Glare Sage ตาม [สเปกหน้างานชุบเคลือบ](../design-system/lthai/pages/glazing.md) และ [MASTER.md](../design-system/lthai/MASTER.md) (เฉพาะฝั่งเว็บ ไม่แก้ API/ฐานข้อมูล และไม่เพิ่ม dependency ภายนอก)
@@ -18,7 +34,32 @@
 - ผลตรวจสดหลังแก้ล่าสุด: `npm run typecheck --workspace=@lthai/web` ผ่าน (0 errors), `npm run test --workspace=@lthai/web` ผ่าน **105/105** (รวม `alerts.test.ts`, `alert-components.test.ts`, `raw-clay-panel.test.ts`, `catalog-ui.test.ts`), `npm run build --workspace=@lthai/web` ผ่าน; ยังไม่ได้รันตรวจเบราว์เซอร์ต่อฐานจริงหรือนำขึ้น Docker หลัก 3001 (Docker daemon บนเครื่องปิดอยู่ขณะรัน)
 - ขั้นถัดไป: เปิด Docker/รันเว็บเพื่อตรวจหน้าจอจริง (Light/Dark Mode, Toast เหนือ Modal, Confirm Dialog, Print A4) แล้วรอผู้ใช้ยืนยันก่อนรวม branch หรือนำขึ้นระบบหลัก 3001
 
-## รอคำสั่งเริ่มพัฒนา — แยกสต็อกวัตถุดิบดินตามประเภทและบริษัท
+## ขึ้นระบบหลักแล้ว — สต็อกวัตถุดิบแยกผู้ขาย
+
+- ผู้ใช้อนุมัตินำโค้ด/ข้อมูลผู้ขายขึ้น `lthai-docker` และ push `main` เมื่อ 30 พฤศจิกายน 2026 พร้อมข้อความ `14:00 แก้ไขหน้างานดิน แยกตามผู้ขาย` การอนุมัตินี้แทนสถานะรอตรวจรับในประวัติQAด้านล่าง รวมโค้ดแบบfast-forwardเข้า `main` และส่งพร้อมรายงานฉบับนี้
+- ใช้งานจริงที่ http://127.0.0.1:3001 ด้วยบัญชีเดิม API/web/pgของ `lthai-docker` healthyทั้งหมด ฐาน `lthai` พอร์ต5434 ไม่เปลี่ยนฐานlegacy5433 คู่มืออยู่ [การใช้งานสต็อกแยกผู้ขาย](clay-supplier-qa-guide.md)
+- สำรองหลักสดและQAก่อนนำเข้า เก็บที่ `data/backups/supplier-release-25691130-135940-272/` ตรวจarchiveและSHA256ครบ: `lthai.dump` = `9FDF155509D592D6E83281040C750F613D99C46E13F6936D476969C012A117F3`, `lthai_clay_supplier_qa.dump` = `EFE302DD515FA9ABE57CBF5C9B99545B5E26A392FF177F49F92490137C9EF984` ซ้อมกู้หลักสดเข้า `lthai_supplier_release_qa` และนำข้อมูลแบบเดียวกับหลักผ่านก่อนทำจริง
+- นำเฉพาะทะเบียนผู้ขายสามรายและการจัดสรรยอดตั้งต้นจากหลักฐานที่อนุมัติ เข้าฐานหลักในtransactionด้วยบัญชีผู้ทำรายการเดิม `athis` ไม่restoreQAทับหลัก ไม่ย้ายบัญชี/พนักงาน/sessionทดสอบ เอกสารRAเดิมหนึ่งใบและประวัติฉบับเดิมคงอยู่ ยอดผู้ขาย25,950 +18,748 +22,285 =66,983กก. ไม่มีสร้างใบรับซ้ำ
+- ตรวจ47ตารางเดิมทุกแถว/hashตรงก่อนนำเข้า รักษาauditและคำขอเดิมครบ บทบาทเดิมเปลี่ยนเฉพาะเพิ่มสิทธิ์ดูแลผู้ขายให้admin ตรวจAPIที่buildจริงในcontainerหลักผ่าน:ฐาน/role `lthai`, ผู้ขาย3, ยอด66,983กก., RAเดิม1, movements3, ตัวกรองรายผู้ขาย และไม่มีบัญชีQA `/api/health`ผ่าน3001ตอบ200 และAPIรับดินปฏิเสธผู้ไม่เข้าสู่ระบบ401 หลักฐานอยู่ `.qa/clay-supplier/deploy/` นอกGit
+- สำรองหลังนำเข้าที่โฟลเดอร์เดียวกัน `lthai-after.dump` SHA256 `73E2494702D0B46C7E0F1B480069EDE07B94B25FA3D12112ED5F3CFEEE9D9798` ตรวจarchiveแล้ว ถอดcontainer `lthai-supplier-qa` ทั้งสองและลบฐาน/role `lthai_clay_supplier_qa` กับฐานซ้อม `lthai_supplier_release_qa` แล้ว คงbackupและหลักฐานไว้ ไม่แตะstack `lthai-ag-fortest-qa` ที่มีงานอื่นใช้อยู่
+- ผลตรวจโค้ดก่อนขึ้นหลัก: `npm test`ผ่าน293รายการ/ข้าม9ตามopt-inเดิม/ล้ม0, TypeScriptผ่าน, reviewรวมและแพตช์ผ่าน Build Dockerสำหรับหลักทั้งสองผ่านหลังรวมเข้าmain ขั้นถัดไปบันทึกรับ–เบิก–ตรวจนับจริงตามหน้างานบน3001 หากพบปัญหาใช้หลักฐานและbackupข้างต้น ไม่เปิดQAผู้ขายเก่าใช้งานต่อ
+
+## ประวัติ QA ก่อนขึ้นหลัก — สต็อกวัตถุดิบแยกผู้ขาย
+
+- ผู้ใช้สั่งเริ่มพัฒนา QA เมื่อ 27 พฤศจิกายน 2026 ตามแบบที่ตกลง Q1–Q12 คำสั่งนี้ยกเลิกการรอเริ่ม QA ด้านล่าง แต่ยังไม่อนุมัตินำขึ้นระบบหลัก
+- ใช้ checkout เดิมบน branch `codex/clay-supplier-qa` แผนอยู่ที่ [แผนพัฒนา](superpowers/plans/2026-11-27-clay-supplier-stock.md) รักษาไฟล์ปรับแต่ง skills ที่ผู้ใช้แก้ค้างไว้
+- สำรองฐานหลักสดที่ `data/backups/clay-supplier-20261127-082104-295/lthai.dump` SHA256 `334687ECA3B05128C7A2C9F78837EA197DC32BB2CEBFD69D2C7452BF0A9C1DE6` ตรวจ archive 429 entries กู้เป็นฐาน/role `lthai_clay_supplier_qa` และยืนยันชื่อฐาน/ผู้ใช้ก่อนเขียน เก็บ baseline 51 ตารางไว้ใน `.qa/clay-supplier/` นอก Git
+- API `cc2279b`/`ed8a19e` ทำทะเบียนผู้ขาย/แยกยอด/รวมชื่อ/จัดสรรยอดตั้งต้น พร้อมแก้ห้าประเด็นreview หน้าจอ `aa98507` และแพตช์ `9140d63` แสดงสต็อกแยกผู้ขาย กดเบิก/นับจากกอง เพิ่มผู้ขายระหว่างกรอกใบรับ รักษาผู้ขายเดิมของร่างเมื่อหยุด/รวมชื่อ และแสดงยอดก่อน/หลังเมื่อกรองข้อมูล
+- API preview `4325b84` ใช้การเตรียมข้อมูลเดียวกับการแก้จริง แสดงกองและจุดตรวจนับที่ได้รับผลโดยไม่เขียนฐาน แพตช์ `5cc80ae` ผูกการยืนยันรวมผู้ขายกับยอด ณ เวลารวม ให้ตรวจใหม่หากรายการล่วงหน้าเริ่มมีผลระหว่างรอ แม้revisionยังเท่าเดิม Reviewรวมและreviewแพตช์ผ่าน ไม่มีประเด็นสำคัญค้าง
+- ผู้ใช้สั่งทำต่อหลัง usage limit เมื่อ 30 พฤศจิกายน 2026 ทำต่อจากโค้ด/ฐานQAเดิม ไม่สร้างยอดตั้งต้นซ้ำ ยืนยัน `lthai_clay_supplier_qa`/roleตรงกัน มีRAเดิมหนึ่งใบและผู้ขายสามราย รวม66,983กก. บัญชีตรวจอยู่ `.qa/clay-supplier/review-account.txt` นอกGit
+- ตอน resume พบ main API/webถูกหยุดไว้และมี stackอื่น `lthai-ag-fortest-qa` พอร์ต3190/4190ทำงาน จึงเปิดเฉพาะpgเดิมเพื่อใช้QA ไม่เปิด/เปลี่ยนmain API/webและไม่แตะstackอื่น เป้าหมายงานนี้ยังเป็นเว็บ3180/API4180
+- Docker API4180/เว็บ3180 buildและhealthyที่ `5cc80ae` ตรวจflowในschemaสังเคราะห์แยกแล้วลบschemaนั้น รับ/เบิก/ปฏิเสธเกินยอด/ตรวจนับ/preview/แก้ย้อนหลัง/หยุดเปิดรับ/ตรวจชื่อเดิม/รวมผู้ขายผ่าน อ่านQAจริงผ่าน3180ยังเหลือRAหนึ่งใบ/สามmovements/66,983กก. ไม่เพิ่มใบรับทดลองในpublic
+- ตรวจหน้าจอเดสก์ท็อปและจอแคบ กดเบิกแล้วกรอก1,000กก.เห็นยอดก่อน/หลังถูกต้อง ตรวจpreviewเอกสารตั้งต้นผ่านหน้าเว็บจริงและปิดโดยไม่บันทึก ยังเป็นฉบับเดิม
+- `npm test` บนQAผ่าน293รายการ (legacy14/API181/เว็บ98) ล้ม0 ข้าม9ตามเงื่อนไขเดิม: color-chart CLI5ต้องกำหนดPython และ import integration4ต้องเปิดopt-in `npm run check` ผ่าน Docker buildทั้งสองผ่าน หลักฐาน `.qa/clay-supplier/final-project-tests.log`, `final-check.log`, `final-build.log`, `final-docker-smoke.log`, `final-fix-review.md`
+- เทียบฐานกับbaseline51ตาราง:44ตารางตรงทุกแถว/hash ส่วนพนักงาน/ผู้ใช้เดิมตรงเมื่อตัดบัญชีQAที่ตั้งใจเพิ่มออก บทบาทเปลี่ยนเฉพาะสิทธิ์ใหม่ การเปลี่ยนอื่นอยู่ในaudit/session/คำขอผู้ขาย/revisionที่คาดไว้ รายงาน `final-preservation.json`
+- ขั้นถัดไป: ผู้ใช้ตรวจรับที่ http://127.0.0.1:3180 ตาม [คู่มือตรวจรับ](clay-supplier-qa-guide.md) และระบุข้อมูลที่ต้องการเก็บ คงQA/branch/backupไว้ ยังไม่merge/push/ขึ้นหลัก เมื่ออนุมัติต้องสำรองหลักสดอีกครั้งและนำเฉพาะข้อมูลที่อนุมัติเข้า ห้ามrestoreQAทับหลัก
+
+## ประวัติแบบก่อนเริ่ม QA — แยกสต็อกวัตถุดิบดินตามประเภทและบริษัท
 
 - ผู้ใช้กำชับให้รอแจ้งอีกครั้งจึงเริ่มพัฒนาใน QA รอบนี้ให้ commit/push งานรับดินและเอกสารขึ้น Git branch main เท่านั้น ห้ามถือว่าการเก็บเอกสารขึ้น Git เป็นการอนุมัติเริ่มพัฒนา QA หรือเปลี่ยนระบบหลัก
 
