@@ -27,7 +27,7 @@ const {default:Panel}=await import('../src/components/raw-clay/panel.tsx');
 const {default:Form}=await import('../src/components/raw-clay/form.tsx');
 const {default:SupplierManager}=await import('../src/components/raw-clay/supplier-manager.tsx');
 function nodes(tree:any):any[]{return !tree?[]:Array.isArray(tree)?tree.flatMap(nodes):typeof tree==='object'?[tree,...nodes(tree.props?.children),...nodes(tree.props?.action),...(['Weight','StockPreviewStatus'].includes(tree.type?.name)?nodes(tree.type(tree.props)):[])]:[];}
-function label(tree:any):string{return !tree?'':Array.isArray(tree)?tree.map(label).join(''):typeof tree==='object'?label(tree.type?.name==='StockPreviewStatus'?tree.type(tree.props):tree.props?.children):String(tree);}
+function label(tree:any):string{return !tree?'':Array.isArray(tree)?tree.map(label).join(''):typeof tree==='object'?label(tree.type?.name==='StockPreviewStatus'?tree.type(tree.props):tree.type?.name==='InlineAlert'?[tree.props?.title,tree.props?.detail?`: ${tree.props.detail}`:'',tree.props?.children]:tree.props?.children):String(tree);}
 function button(tree:any,text:string){const found=nodes(tree).find(n=>n.type==='button'&&label(n)===text);assert.ok(found,'button '+text);return found;}
 function editor(tree:any){const found=nodes(tree).find(n=>n.type?.name==='ClayForm');assert.ok(found,'editor');return found.props;}
 const suppliers=[

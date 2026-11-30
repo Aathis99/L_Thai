@@ -1,8 +1,11 @@
 import {
   useEffect, useId, useRef, useState, type FormEvent, type ReactNode,
 } from "react";
+import { splitAlertCopy } from "../../lib/alerts";
 import { createPressingRequestKey } from "../../lib/pressing";
 import type { Api } from "../../lib/types";
+import { InlineAlert } from "../alert/inline-alert";
+import { scrollFormToAlert, useAlert } from "../alert/provider";
 
 export interface PressingActions {
   api: Api;
@@ -44,12 +47,15 @@ export function Card({
 export function Facts({ values }: { values: Record<string, ReactNode> }) {
   return (
     <dl className="pressing-facts">
-      {Object.entries(values).map(([label, value]) => (
-        <div key={label}>
-          <dt>{label}</dt>
-          <dd>{value ?? "—"}</dd>
-        </div>
-      ))}
+      {Object.entries(values).map(([label, value]) => {
+        const wide = typeof value === "string" && (value.length > 60 || value.includes("\n"));
+        return (
+          <div key={label} className={wide ? "fact-wide" : undefined}>
+            <dt>{label}</dt>
+            <dd>{value ?? "—"}</dd>
+          </div>
+        );
+      })}
     </dl>
   );
 }
@@ -96,8 +102,8 @@ export function Check({
 }
 
 export function Modal({
-  title, onClose, busy, guardDismissal, children,
-}: { title: string; onClose: () => void; busy?: boolean; guardDismissal?: boolean; children: ReactNode }) {
+  title, onClose, busy, guardDismissal, size = "md", children,
+}: { title: string; onClose: () => void; busy?: boolean; guardDismissal?: boolean; size?: "md" | "lg"; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
   useEffect(() => {
@@ -108,7 +114,7 @@ export function Modal({
   return (
     <dialog
       ref={ref}
-      className="pressing-dialog"
+      className={`pressing-dialog${size === "lg" ? " dialog-lg" : ""}`}
       aria-labelledby={id}
       closedby={guardDismissal ? "none" : undefined}
       onKeyDown={(event) => {
@@ -133,7 +139,7 @@ export function Modal({
 type RequestBody = Record<string, unknown>;
 
 export function FormDialog({
-  api, title, path, scope = "pressing", method = "POST", intent, keyField, submitLabel, submitDisabled, build, onSaved, onClose, onStale, children,
+  api, title, path, scope = "pressing", method = "POST", intent, size = "md", keyField, submitLabel, submitDisabled, build, onSaved, onClose, onStale, children,
 }: {
   api: Api;
   title: string;
@@ -141,6 +147,7 @@ export function FormDialog({
   scope?: "pressing" | "finishing" | "catalog";
   method?: "POST" | "PUT" | "DELETE";
   intent?: "success" | "warning";
+  size?: "md" | "lg";
   keyField?: "request_id" | "source_key";
   submitLabel: string;
   submitDisabled?: boolean;
@@ -150,6 +157,9 @@ export function FormDialog({
   onStale?: () => Promise<void>;
   children: ReactNode;
 }) {
+  const formRef = useRef<HTMLFormElement>(null);
+  const { toast, clearToasts, confirm } = useAlert();
+  const formScope = "pressing-form-dialog";
   const inFlight = useRef(false);
   const key = useRef("");
   const [pending, setPending] = useState<RequestBody | null>(null);
@@ -157,6 +167,8 @@ export function FormDialog({
   const [uncertain, setUncertain] = useState(false);
   const [error, setError] = useState("");
   const guardNavigation = Boolean(keyField && (busy || pending));
+
+  useEffect(() => () => clearToasts(formScope), [clearToasts]);
 
   useEffect(() => {
     if (!guardNavigation) return;
@@ -168,24 +180,37 @@ export function FormDialog({
     return () => window.removeEventListener("beforeunload", warnBeforeLeaving);
   }, [guardNavigation]);
 
-  function dismiss() {
+  async function dismiss() {
     if (inFlight.current) return;
-    if (pending && !window.confirm(
-      "ยังไม่ทราบผลการบันทึก หากปิดหน้าต่างนี้จะส่งคำขอเดิมซ้ำไม่ได้ กรุณาโหลดรายการใหม่และตรวจสอบก่อนบันทึกใหม่ ต้องการปิดหรือไม่?",
-    )) return;
+    if (pending) {
+      const ok = await confirm({
+        tone: "warning",
+        title: "ปิดหน้าต่างทั้งที่ยังไม่ทราบผลการบันทึก?",
+        detail: "หากปิดหน้าต่างนี้จะส่งคำขอเดิมซ้ำไม่ได้ กรุณาโหลดรายการใหม่และตรวจสอบก่อนบันทึกใหม่เพื่อป้องกันยอดซ้ำ",
+        confirmLabel: "ปิดเพื่อตรวจสอบรายการ",
+        cancelLabel: "อยู่ต่อเพื่อลองส่งซ้ำ",
+      });
+      if (!ok) return;
+    }
+    clearToasts(formScope);
     onClose();
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (submitDisabled || inFlight.current || (uncertain && !pending)) return;
+    clearToasts(formScope);
     let body: RequestBody;
     try {
       if (keyField === "request_id" && !key.current) key.current = createPressingRequestKey();
       body = pending ?? build?.(new FormData(event.currentTarget), key.current) ?? {};
       if (keyField === "request_id") body.request_id = key.current;
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "กรุณาตรวจข้อมูลที่กรอก");
+      const msg = cause instanceof Error ? cause.message : "กรุณาตรวจข้อมูลที่กรอก";
+      const copy = splitAlertCopy(msg, "กรุณาตรวจข้อมูลที่กรอก");
+      setError(msg);
+      scrollFormToAlert(formRef.current);
+      toast.error(copy.title, copy.detail, { scope: formScope });
       return;
     }
     inFlight.current = true;
@@ -200,31 +225,34 @@ export function FormDialog({
       setUncertain(unknown);
       setPending(unknown && keyField ? body : null);
       if (!unknown && pending) key.current = "";
-      setError(
-        unknown
-          ? keyField
-            ? "ยังไม่ทราบผลการบันทึก ลองส่งข้อมูลเดิมอีกครั้งเมื่อเชื่อมต่อได้"
-            : "ยังไม่ทราบผลการบันทึก ปิดหน้าต่างแล้วโหลดรายการใหม่เพื่อตรวจสอบ"
-          : cause instanceof Error ? cause.message : "ไม่สามารถทำรายการได้",
-      );
+      const msg = unknown
+        ? keyField
+          ? "ยังไม่ทราบผลการบันทึก: ลองส่งข้อมูลเดิมอีกครั้งเมื่อเชื่อมต่อได้"
+          : "ยังไม่ทราบผลการบันทึก: ปิดหน้าต่างแล้วโหลดรายการใหม่เพื่อตรวจสอบ"
+        : cause instanceof Error ? cause.message : "ไม่สามารถทำรายการได้";
+      const copy = splitAlertCopy(msg, "ไม่สามารถทำรายการได้");
+      setError(msg);
+      scrollFormToAlert(formRef.current);
+      toast.error(copy.title, copy.detail, { scope: formScope });
       if (status === 404 || status === 409) await onStale?.();
       inFlight.current = false;
       setBusy(false);
       return;
     }
+    clearToasts(formScope);
     onClose();
     await onSaved("บันทึกข้อมูลเรียบร้อยแล้ว");
   }
 
   return (
-    <Modal title={title} onClose={dismiss} busy={busy} guardDismissal={guardNavigation}>
-      <form onSubmit={(event) => void submit(event)}>
+    <Modal title={title} onClose={() => void dismiss()} busy={busy} guardDismissal={guardNavigation} size={size}>
+      <form ref={formRef} onSubmit={(event) => void submit(event)}>
         <div className="modal-body">
-          {error && <p className="error-banner" role="alert">{error}</p>}
+          {error && <InlineAlert tone="error" {...splitAlertCopy(error, "ไม่สามารถทำรายการได้")} />}
           <fieldset className="pressing-fieldset" disabled={busy || uncertain}>{children}</fieldset>
         </div>
         <div className="modal-foot">
-          <button type="button" className="button secondary" disabled={busy} onClick={dismiss}>
+          <button type="button" className="button secondary" disabled={busy} onClick={() => void dismiss()}>
             {pending ? "ปิดเพื่อตรวจสอบรายการ" : uncertain ? "ปิด" : "ยกเลิก"}
           </button>
           <button type="submit" className={`button ${method === "DELETE" ? "destructive" : intent ?? (method === "PUT" ? "warning" : "success")}`} disabled={submitDisabled || busy || (uncertain && !pending)}>
@@ -253,16 +281,26 @@ export function HistoryDialog<T extends { id: number }>({
     return () => { active = false; };
   }, [api, path, attempt]);
   return (
-    <Modal title={title} onClose={onClose}>
+    <Modal title={title} onClose={onClose} size="lg">
       <div className="modal-body">
         {error ? (
-          <div className="error-banner" role="alert">
-            {error}
-            <button className="quiet" onClick={() => {
-              setError("");
-              setAttempt((current) => current + 1);
-            }}>ลองใหม่</button>
-          </div>
+          <InlineAlert
+            tone="error"
+            title="โหลดประวัติไม่สำเร็จ"
+            detail={error}
+            action={
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => {
+                  setError("");
+                  setAttempt((current) => current + 1);
+                }}
+              >
+                ลองใหม่
+              </button>
+            }
+          />
         ) : items === null ? (
           <p role="status">กำลังโหลดประวัติ…</p>
         ) : items.length ? (

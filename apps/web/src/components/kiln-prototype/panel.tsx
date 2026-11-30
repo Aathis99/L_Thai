@@ -1,6 +1,9 @@
 "use client";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
+import { splitAlertCopy } from '../../lib/alerts';
 import type { Api, SessionUser } from '../../lib/types';
+import { InlineAlert } from '../alert/inline-alert';
+import { useAlert } from '../alert/provider';
 import { Field } from '../fields';
 import { Card, Choice, Facts, FormDialog, Section } from '../pressing/shared';
 import { DefectFields, FireTimeInput, NumberInput, PlanForm, PolicyFields, QcFields, RailFields, TimeInput, readQc } from './forms';
@@ -12,8 +15,9 @@ type Tab = typeof tabs[number];
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 
 export default function KilnPrototype({ api, user, initialTab = 'ภาพรวม',qa=true }: { api: Api; user: SessionUser; initialTab?: Tab;qa?:boolean }) {
+  const { toast } = useAlert();
   const [data, setData] = useState<Data>(), [tab, setTab] = useState<Tab>(initialTab);
-  const [editor, setEditor] = useState<Editor>(), [error, setError] = useState(''), [message, setMessage] = useState('');
+  const [editor, setEditor] = useState<Editor>(), [error, setError] = useState(''), [staleNotice, setStaleNotice] = useState(false);
   const [query, setQuery] = useState(''), [kiln, setKiln] = useState(0);
   const generation = useRef(0);
   const can = (p: string) => user.permissions.includes(p.includes('.') ? p : 'finishing.' + p);
@@ -24,18 +28,18 @@ export default function KilnPrototype({ api, user, initialTab = 'ภาพรว
     return next;
   }, [api,qa]);
   useEffect(() => {
-    const run = () => { void refresh().catch(e => setError(e.message)); };
+    const run = () => { void refresh().catch(e => { setStaleNotice(false); setError(e.message); }); };
     run(); window.addEventListener('focus', run);
     return () => { generation.current++; window.removeEventListener('focus', run); };
   }, [refresh]);
   useEffect(() => setTab(initialTab), [initialTab]);
   const open = (title: string, build: Editor['build'], children: ReactNode) => {
     if (!data) return;
-    setError(''); setMessage(''); setEditor({ title, build, children, revision: data.revision,catalogVersion:data.catalogVersion });
+    setError(''); setStaleNotice(false); setEditor({ title, build, children, revision: data.revision,catalogVersion:data.catalogVersion });
   };
   const button = (label: string, build: Editor['build'], children: ReactNode, permission = 'fire') => can(permission) ?
     <button className="button secondary" onClick={() => open(label, build, children)}>{label}</button> : null;
-  if (!data) return <Section title={qa?'งานเตาจำลอง QA':'งานเตา'}><p role="status">{error || 'กำลังโหลดข้อมูลงานเตา…'}</p></Section>;
+  if (!data) return <Section title={qa?'งานเตาจำลอง QA':'งานเตา'}>{error ? <InlineAlert tone="error" title="โหลดข้อมูลงานเตาไม่สำเร็จ" detail={error} /> : <p role="status">กำลังโหลดข้อมูลงานเตา…</p>}</Section>;
   const state = data.state;
   const info = (sourceId: string) => data.sources.find(s => s.sourceId === sourceId)!;
   const matches = (sourceId: string) => { const s = info(sourceId); return !query || `${s.reference} ${s.name} ${s.code} ${s.color}`.toLowerCase().includes(query.toLowerCase()); };
@@ -47,10 +51,10 @@ export default function KilnPrototype({ api, user, initialTab = 'ภาพรว
   const planForm = (sourceId?: string) => open('วางแผนเข้าเตา', f => ({ op: 'plan', sourceId: t(f, 'sourceId'), kilnId: n(f, 'kilnId'), rail: n(f, 'rail'), date: t(f, 'date'), unit: t(f, 'unit'), input: n(f, 'input'), pieces: n(f, 'pieces'), temperature: n(f, 'temperature') }), <PlanForm data={data} initialSource={sourceId} qa={qa} />);
   const timeAction = (op: string, roundId: number, label: string) => button(label, f => ({ op, roundId, at: fireAtField(f) }), <FireTimeInput />);
   return <div className="kiln-prototype">
-    <Section title={qa?'งานเตา · แบบจำลอง QA':'งานเตา · แผนและการผลิต'} action={<button className="button secondary" onClick={() => void refresh().then(() => setError('')).catch(e => setError(e.message))}>โหลดล่าสุด</button>}>
-      {qa?<p className="status-banner">พื้นที่ทดลองแยกจากระบบหลัก · ยอดทั้งหมดในหน้านี้เป็นยอดจำลอง ไม่ตัดสต็อกใช้งานจริง</p>:<p>ยืนยันเตรียมลงเบอร์เพื่อกันของจริง ส่งต่อผลคัดจากใบ QC ไปจัดสรรและรับสต็อก</p>}
+    <Section title={qa?'งานเตา · แบบจำลอง QA':'งานเตา · แผนและการผลิต'} action={<button className="button secondary" onClick={() => void refresh().then(() => { setError(''); setStaleNotice(false); toast.info('โหลดข้อมูลงานเตาล่าสุดแล้ว'); }).catch(e => { setStaleNotice(false); setError(e.message); })}>โหลดล่าสุด</button>}>
+      {qa?<InlineAlert tone="warning" title="พื้นที่ทดลองแยกจากระบบหลัก" detail="ยอดทั้งหมดในหน้านี้เป็นยอดจำลอง ไม่ตัดสต็อกใช้งานจริง" />:<p>ยืนยันเตรียมลงเบอร์เพื่อกันของจริง ส่งต่อผลคัดจากใบ QC ไปจัดสรรและรับสต็อก</p>}
       <p>{qa?'ทดลองขั้นตอนตั้งแต่แผนจนถึง QC และงานซ่อม ข้อมูลเก็บร่วมกันใน QA ให้ผู้มีสิทธิ์ช่วยกันทำต่อได้':'บันทึกงานร่วมกันตั้งแต่แผน เข้าเผา บันทึกไฟ จนถึง QC และงานซ่อม'}</p>
-      {message && <p role="status">{message}</p>}{error && <p role="alert" className="error">{error}</p>}
+      {error && <InlineAlert tone={staleNotice ? 'warning' : 'error'} {...splitAlertCopy(error, staleNotice ? 'ข้อมูลเปลี่ยนระหว่างเปิดฟอร์ม' : 'เกิดข้อผิดพลาดในงานเตา')} />}
       <div className="pressing-actions">
         {qa&&button('เริ่มชุดตัวอย่างใหม่', () => ({ op: 'demo', confirm: 'RESET-QA' }), <p>แทนที่ยอดทดลองปัจจุบันด้วยงานตัวอย่าง 4 ชุด ประวัติก่อนเปลี่ยนยังเก็บไว้ การทำนี้ไม่มีผลต่อฐานหลัก</p>)}
         {data.sources.length > 0 && can('fire') && <button className="button primary" onClick={() => planForm()}>วางแผนเข้าเตา</button>}
@@ -178,10 +182,13 @@ export default function KilnPrototype({ api, user, initialTab = 'ภาพรว
     {editor && <FormDialog key="kiln-editor" api={async <T,>(_path: string, method?: string, body?: unknown): Promise<T> => {
       const response = await api<Data>(qa?'/kiln-qa/action':'/kiln/action', method, body); setData(response); return { id: response.revision } as T;
     }} title={editor.title} scope="finishing" path="/action" keyField="request_id" submitLabel={qa?'บันทึกทดลอง':'บันทึก'} build={f => ({ revision: editor.revision,...(!qa?{catalog_version:editor.catalogVersion}:{}), command: editor.build(f) })}
-      onClose={() => setEditor(undefined)} onSaved={async () => { setMessage(qa?'บันทึกข้อมูลทดลองแล้ว':'บันทึกข้อมูลแล้ว'); }}
+      onClose={() => setEditor(undefined)} onSaved={async () => { toast.success(qa?'บันทึกข้อมูลทดลองแล้ว':'บันทึกข้อมูลแล้ว'); }}
       onStale={async () => {
         await refresh(); setEditor(undefined);
-        setError('มีข้อมูลเปลี่ยนระหว่างเปิดฟอร์ม รายการเดิมไม่ได้บันทึก กรุณาตรวจข้อมูลล่าสุดแล้วเปิดฟอร์มใหม่ เพื่อไม่เขียนทับข้อมูลของผู้อื่น');
+        const notice = 'มีข้อมูลเปลี่ยนระหว่างเปิดฟอร์ม รายการเดิมไม่ได้บันทึก กรุณาตรวจข้อมูลล่าสุดแล้วเปิดฟอร์มใหม่ เพื่อไม่เขียนทับข้อมูลของผู้อื่น';
+        setStaleNotice(true);
+        setError(notice);
+        toast.warning('ข้อมูลเปลี่ยนระหว่างเปิดฟอร์ม', 'โหลดข้อมูลล่าสุดแล้ว กรุณาตรวจทานก่อนเปิดฟอร์มใหม่');
       }}>
       {editor.children}
     </FormDialog>}

@@ -1,10 +1,14 @@
 import {useState,type FormEvent} from 'react';
+import {splitAlertCopy} from '../../lib/alerts';
 import type {ColorChartItem} from '../../lib/color-chart';
 import {referenceTemperatureLabel,referenceTemperaturePayload} from '../../lib/color-chart';
 import type {Api} from '../../lib/types';
+import {InlineAlert} from '../alert/inline-alert';
+import {useAlert} from '../alert/provider';
 
 type Props={item:ColorChartItem;canSet:boolean;api:Api;reload:()=>Promise<ColorChartItem[]|null>;onChanged:(value:number|null)=>Promise<void>};
 export default function ReferenceTemperature({item,canSet,api,reload,onChanged}:Props){
+ const {toast}=useAlert();
  const [editing,setEditing]=useState(false);
  const [draft,setDraft]=useState('');
  const [busy,setBusy]=useState(false);
@@ -28,6 +32,7 @@ export default function ReferenceTemperature({item,canSet,api,reload,onChanged}:
   try{
    const result=await api<{id:number;reference_temperature_c:number|null}>(`/color-chart/${item.id}/reference-temperature`,'PUT',body);
    setEditing(false);await onChanged(result.reference_temperature_c);
+   toast.success('บันทึกอุณหภูมิอ้างอิงแล้ว');
   }catch(cause){
    setError(cause instanceof Error?cause.message:'บันทึกไม่สำเร็จ');
    await reload();
@@ -35,7 +40,7 @@ export default function ReferenceTemperature({item,canSet,api,reload,onChanged}:
  }
  return <section aria-label="อุณหภูมิอ้างอิงของสี">
   <p>อุณหภูมิอ้างอิง (°C): {referenceTemperatureLabel(item.reference_temperature_c)}</p>
-  {error&&<p role="alert" className="error-banner">{error}</p>}
+  {error&&<InlineAlert tone="error" {...splitAlertCopy(error,'บันทึกอุณหภูมิไม่สำเร็จ')} />}
   {canSet&&(editing?<form onSubmit={save}>
    <label className="field"><span>อุณหภูมิอ้างอิง (°C)</span><input name="temperature_c" type="number" step="any" value={draft} onChange={event=>setDraft(event.target.value)} disabled={busy}/></label>
    <p className="helper">เว้นว่างเพื่อล้างค่า</p>

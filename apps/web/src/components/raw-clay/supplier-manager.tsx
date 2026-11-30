@@ -1,6 +1,8 @@
 import {useRef,useState} from 'react';
+import {splitAlertCopy} from '../../lib/alerts';
 import {createClayRequestId,displayClayTime,kindLabels,normalizeClayName,statusLabels,type ClayDocument,type ClayState,type ClayStock,type ClaySupplier,type ClaySupplierAction,type ClaySupplierCommand,type ClaySupplierResult} from '../../lib/raw-clay';
 import type {Api} from '../../lib/types';
+import {InlineAlert} from '../alert/inline-alert';
 import {Field} from '../fields';
 import {Choice,Modal} from '../pressing/shared';
 import {StockGroups,supplierStatus} from './stock';
@@ -90,77 +92,92 @@ export default function SupplierManager({api,state,revision,inline,canRecord,can
  }
  function close(){if(!inFlight.current&&!pending.current)onClose();}
 
- return <Modal title={inline?'เพิ่มผู้ขาย':canRecord||canManage?'จัดการผู้ขาย':'ทะเบียนผู้ขาย'} busy={locked} guardDismissal onClose={close}>
-  {error&&<p className="error" role="alert">{error}</p>}
-  {uncertain&&<div className="error" role="alert"><p>ยังไม่ทราบผล กรุณาส่งคำขอเดิมเพื่อยืนยันผลก่อนทำรายการอื่น</p><button type="button" className="button primary" disabled={busy} onClick={()=>pending.current&&send(pending.current)}>ลองคำขอเดิมอีกครั้ง</button></div>}
-  {stale&&(inline?<p>ปิดหน้าต่างนี้แล้วตรวจข้อมูลล่าสุดในใบรับ ค่าที่กรอกและภาพในใบรับยังอยู่</p>:<button type="button" className="button secondary" disabled={locked} onClick={async()=>{
-   if(inFlight.current)return;
-   inFlight.current=true;setBusy(true);
-   try{
-    const fresh=await onRefresh();
-    if(!fresh)return;
-    const current=supplier&&fresh.suppliers.find(s=>s.id===supplier.id);
-    setCaptured(fresh.revision);setStale(false);setError('');
-    if(supplier&&(!current||current.mergedInto)){start(null);return;}
-    if(action)setOperation({action,supplier:current});
-   }finally{inFlight.current=false;setBusy(false);}
-  }}>ตรวจทะเบียนล่าสุดก่อนส่งอีกครั้ง</button>)}
-  {!inline&&!operation&&!history&&<>
-   {canRecord&&<button type="button" className="button primary" disabled={locked} onClick={()=>start({action:'create'})}>เพิ่มผู้ขาย</button>}
-   {state.suppliers.length===0&&<p>ยังไม่มีผู้ขายในทะเบียน</p>}
-   <ul className="raw-clay-supplier-list">{state.suppliers.map(s=><li key={s.id}>
-    <div className="raw-clay-pile-head"><strong>{s.name}</strong><span>{supplierStatus(s,state.suppliers)}</span></div>
+ return <Modal title={inline?'เพิ่มผู้ขาย':canRecord||canManage?'จัดการผู้ขาย':'ทะเบียนผู้ขาย'} busy={locked} guardDismissal size={inline?'md':'lg'} onClose={close}>
+  <div className="raw-clay-detail-body">
+   {error&&<InlineAlert tone={similar||stale?'warning':'error'} {...splitAlertCopy(error,'ไม่สามารถทำรายการได้')} />}
+   {uncertain&&<InlineAlert tone="error" title="ยังไม่ทราบผล" detail="กรุณาส่งคำขอเดิมเพื่อยืนยันผลก่อนทำรายการอื่น" action={<button type="button" className="button primary" disabled={busy} onClick={()=>pending.current&&send(pending.current)}>ลองคำขอเดิมอีกครั้ง</button>} />}
+   {stale&&(inline
+    ?<InlineAlert tone="warning" title="ข้อมูลเปลี่ยนแล้ว" detail="ปิดหน้าต่างนี้แล้วตรวจข้อมูลล่าสุดในใบรับ ค่าที่กรอกและภาพในใบรับยังอยู่" />
+    :<InlineAlert tone="warning" title="ทะเบียนผู้ขายมีการเปลี่ยนแปลง" detail="กรุณาโหลดทะเบียนล่าสุดก่อนส่งคำขออีกครั้ง" action={<button type="button" className="button secondary" disabled={locked} onClick={async()=>{
+     if(inFlight.current)return;
+     inFlight.current=true;setBusy(true);
+     try{
+      const fresh=await onRefresh();
+      if(!fresh)return;
+      const current=supplier&&fresh.suppliers.find(s=>s.id===supplier.id);
+      setCaptured(fresh.revision);setStale(false);setError('');
+      if(supplier&&(!current||current.mergedInto)){start(null);return;}
+      if(action)setOperation({action,supplier:current});
+     }finally{inFlight.current=false;setBusy(false);}
+    }}>ตรวจทะเบียนล่าสุดก่อนส่งอีกครั้ง</button>} />)}
+   {!inline&&!operation&&!history&&<>
     <div className="pressing-actions">
-     <button type="button" className="button secondary" disabled={locked} onClick={()=>read<{history:SupplierHistory[]}>(`/raw-clay/suppliers/${s.id}/history`,value=>setHistory({supplier:s,entries:value.history}))}>ประวัติผู้ขาย</button>
-     {!s.mergedInto&&canRecord&&<button type="button" className="button secondary" disabled={locked} onClick={()=>start({action:'rename',supplier:s})}>แก้ชื่อ</button>}
-     {!s.mergedInto&&canManage&&<>
-      <button type="button" className="button secondary" disabled={locked} onClick={()=>start({action:'set-accepting',supplier:s})}>{s.accepting?'หยุดรับเข้า':'เปิดรับเข้า'}</button>
-      <button type="button" className="button secondary" disabled={locked} onClick={()=>start({action:'delete',supplier:s})}>ลบ</button>
-      {state.suppliers.some(other=>other.id!==s.id&&!other.mergedInto)&&<button type="button" className="button secondary" disabled={locked} onClick={()=>start({action:'merge',supplier:s})}>รวมผู้ขาย</button>}
-     </>}
+     {canRecord&&<button type="button" className="button primary" disabled={locked} onClick={()=>start({action:'create'})}>เพิ่มผู้ขาย</button>}
     </div>
-   </li>)}</ul>
-  </>}
-  {history&&<>
-   <h3>ประวัติ {history.supplier.name}</h3>
-   {history.entries.length===0&&<p>ยังไม่มีประวัติการเปลี่ยนแปลง</p>}
-   {history.entries.map(entry=><details key={entry.revision}>
-    <summary>{actionLabels[entry.action]} · {displayClayTime(entry.at)} · {entry.actor}</summary>
-    {entry.beforeValue&&<p>ก่อน · {entry.beforeValue.name} · {supplierStatus(entry.beforeValue,state.suppliers)}</p>}
-    {entry.afterValue&&<p>หลัง · {entry.afterValue.name} · {supplierStatus(entry.afterValue,state.suppliers)}</p>}
-    {entry.reason&&<p>เหตุผล · {entry.reason}</p>}
-    {entry.stockBefore&&<><h4>ยอดก่อนรวม</h4><StockGroups state={state} items={entry.stockBefore} period/></>}
-    {entry.stockAfter&&<><h4>ยอดหลังรวม</h4><StockGroups state={state} items={entry.stockAfter} period/></>}
-   </details>)}
-   <button type="button" className="button secondary" onClick={()=>start(null)}>กลับทะเบียนผู้ขาย</button>
-  </>}
-  {operation&&<form className="qc-entry-form" onSubmit={e=>{e.preventDefault();return submit();}}>
-   <fieldset disabled={locked}>
-    {!inline&&<legend>{title}{supplier&&` · ${supplier.name}`}</legend>}
-    {(action==='create'||action==='rename')&&<Field label="ชื่อผู้ขาย" value={name} maxLength={200} required onChange={e=>{setName(e.target.value);setSimilar(false);setConfirmed(false);setError('');}}/>}
-    {action==='delete'&&<p>ลบได้เมื่อผู้ขายยังไม่เคยถูกอ้างอิงในเอกสารหรือประวัติ</p>}
-    {action==='set-accepting'&&<p>{supplier?.accepting?'ใบรับใหม่และร่างของผู้ขายรายนี้จะยืนยันไม่ได้ การเบิกและนับกองเดิมทำได้':'ผู้ขายรายนี้จะกลับมาให้เลือกในใบรับใหม่'}</p>}
-    {action==='merge'&&<>
-     <Choice label="ผู้ขายหลักที่จะเก็บไว้" name="targetId" value={targetId} onChange={value=>{setTargetId(value);setPreview(null);setConfirmed(false);}} options={state.suppliers.filter(s=>s.id!==supplier?.id&&!s.mergedInto).map(s=>({value:s.id,label:s.name}))}/>
-     <button type="button" className="button secondary" disabled={!targetId||stale} onClick={()=>read<MergePreview>(`/raw-clay/suppliers/merge-preview?${new URLSearchParams({id:String(supplier?.id),targetId})}`,value=>{setPreview(value);setConfirmed(false);})}>ตรวจยอดและเอกสารก่อนรวม</button>
-     {preview&&<section aria-label="ผลก่อนรวมผู้ขาย">
-      <h3>ยอดก่อนรวม {preview.source.name} เข้ากับ {preview.target.name}</h3>
-      <StockGroups state={{...state,suppliers:[preview.source,preview.target]}} items={preview.stock}/>
-      <h3>เอกสารที่เกี่ยวข้อง {preview.total} รายการ</h3>
-      {preview.documents.length>0&&<div className="table-wrap"><table><thead><tr><th>เลขรายการ</th><th>ประเภท</th><th>วันเวลาหน้างาน</th><th>ผู้ขายตามเอกสาร</th><th>สถานะ</th></tr></thead>
-       <tbody>{preview.documents.map(doc=><tr key={doc.id}><td>{doc.number}</td><td>{kindLabels[doc.kind]}</td><td>{displayClayTime(doc.data.occurredAt)}</td><td>{doc.data.supplier||(doc.data.openingAllocations?'ยอดตั้งต้นหลายผู้ขาย':'—')}</td><td>{statusLabels[doc.status]}</td></tr>)}</tbody>
-      </table></div>}
-      <Field label="เหตุผลที่รวมผู้ขาย" value={reason} maxLength={2000} required onChange={e=>setReason(e.target.value)}/>
-     </section>}
-    </>}
-    {(similar||action==='delete'||action==='set-accepting'||(action==='merge'&&preview))&&<label className="check-line"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} required/>
-     <span>{similar?'ตรวจรายชื่อแล้ว ยืนยันว่าเป็นผู้ขายคนละราย':action==='merge'?'ตรวจยอดและเอกสารแล้ว ยืนยันว่าทั้งสองชื่อเป็นผู้ขายรายเดียวกัน':`ยืนยัน${title} ${supplier?.name}`}</span>
-    </label>}
+    {state.suppliers.length===0&&<p className="helper">ยังไม่มีผู้ขายในทะเบียน</p>}
+    <ul className="raw-clay-supplier-list">{state.suppliers.map(s=><li key={s.id}>
+     <div className="raw-clay-pile-head">
+      <strong>{s.name}</strong>
+      <span className={`status-pill ${s.mergedInto?'neutral':s.accepting?'confirmed':'draft'}`}><i className="status-dot" aria-hidden="true"/>{supplierStatus(s,state.suppliers)}</span>
+     </div>
+     <div className="pressing-actions">
+      <button type="button" className="button secondary" disabled={locked} onClick={()=>read<{history:SupplierHistory[]}>(`/raw-clay/suppliers/${s.id}/history`,value=>setHistory({supplier:s,entries:value.history}))}>ประวัติผู้ขาย</button>
+      {!s.mergedInto&&canRecord&&<button type="button" className="button secondary" disabled={locked} onClick={()=>start({action:'rename',supplier:s})}>แก้ชื่อ</button>}
+      {!s.mergedInto&&canManage&&<>
+       <button type="button" className="button secondary" disabled={locked} onClick={()=>start({action:'set-accepting',supplier:s})}>{s.accepting?'หยุดรับเข้า':'เปิดรับเข้า'}</button>
+       <button type="button" className="button danger-soft" disabled={locked} onClick={()=>start({action:'delete',supplier:s})}>ลบ</button>
+       {state.suppliers.some(other=>other.id!==s.id&&!other.mergedInto)&&<button type="button" className="button secondary" disabled={locked} onClick={()=>start({action:'merge',supplier:s})}>รวมผู้ขาย</button>}
+      </>}
+     </div>
+    </li>)}</ul>
+   </>}
+   {history&&<>
+    <h3>ประวัติ {history.supplier.name}</h3>
+    {history.entries.length===0&&<p className="helper">ยังไม่มีประวัติการเปลี่ยนแปลง</p>}
+    {history.entries.map(entry=><details key={entry.revision}>
+     <summary>{actionLabels[entry.action]} · {displayClayTime(entry.at)} · {entry.actor}</summary>
+     {entry.beforeValue&&<p>ก่อน · {entry.beforeValue.name} · {supplierStatus(entry.beforeValue,state.suppliers)}</p>}
+     {entry.afterValue&&<p>หลัง · {entry.afterValue.name} · {supplierStatus(entry.afterValue,state.suppliers)}</p>}
+     {entry.reason&&<p>เหตุผล · {entry.reason}</p>}
+     {entry.stockBefore&&<><h4>ยอดก่อนรวม</h4><StockGroups state={state} items={entry.stockBefore} period/></>}
+     {entry.stockAfter&&<><h4>ยอดหลังรวม</h4><StockGroups state={state} items={entry.stockAfter} period/></>}
+    </details>)}
     <div className="pressing-actions">
-     <button className="button primary" disabled={stale||(action==='merge'&&!preview)}>{similar?'ยืนยันใช้ชื่อนี้':action==='create'?'บันทึกผู้ขาย':`ยืนยัน${title}`}</button>
-     <button type="button" className="button secondary" onClick={()=>inline?close():start(null)}>{inline?'กลับใบรับ':'กลับทะเบียนผู้ขาย'}</button>
+     <button type="button" className="button secondary" onClick={()=>start(null)}>กลับทะเบียนผู้ขาย</button>
     </div>
-   </fieldset>
-  </form>}
+   </>}
+   {operation&&<form className="qc-entry-form" onSubmit={e=>{e.preventDefault();return submit();}}>
+    <fieldset className="pressing-fieldset" disabled={locked}>
+     <section className="form-section">
+      {!inline&&<span className="form-section-title">{title}{supplier&&` · ${supplier.name}`}</span>}
+      {(action==='create'||action==='rename')&&<Field label="ชื่อผู้ขาย" value={name} maxLength={200} required onChange={e=>{setName(e.target.value);setSimilar(false);setConfirmed(false);setError('');}}/>}
+      {action==='delete'&&<p className="helper">ลบได้เมื่อผู้ขายยังไม่เคยถูกอ้างอิงในเอกสารหรือประวัติ</p>}
+      {action==='set-accepting'&&<p className="helper">{supplier?.accepting?'ใบรับใหม่และร่างของผู้ขายรายนี้จะยืนยันไม่ได้ การเบิกและนับกองเดิมทำได้':'ผู้ขายรายนี้จะกลับมาให้เลือกในใบรับใหม่'}</p>}
+      {action==='merge'&&<>
+       <Choice label="ผู้ขายหลักที่จะเก็บไว้" name="targetId" value={targetId} onChange={value=>{setTargetId(value);setPreview(null);setConfirmed(false);}} options={state.suppliers.filter(s=>s.id!==supplier?.id&&!s.mergedInto).map(s=>({value:s.id,label:s.name}))}/>
+       <div className="pressing-actions">
+        <button type="button" className="button secondary" disabled={!targetId||stale} onClick={()=>read<MergePreview>(`/raw-clay/suppliers/merge-preview?${new URLSearchParams({id:String(supplier?.id),targetId})}`,value=>{setPreview(value);setConfirmed(false);})}>ตรวจยอดและเอกสารก่อนรวม</button>
+       </div>
+       {preview&&<section aria-label="ผลก่อนรวมผู้ขาย" className="raw-clay-preview-section">
+        <h4>ยอดก่อนรวม {preview.source.name} เข้ากับ {preview.target.name}</h4>
+        <StockGroups state={{...state,suppliers:[preview.source,preview.target]}} items={preview.stock}/>
+        <h4>เอกสารที่เกี่ยวข้อง {preview.total} รายการ</h4>
+        {preview.documents.length>0&&<div className="table-wrap"><table><thead><tr><th>เลขรายการ</th><th>ประเภท</th><th>วันเวลาหน้างาน</th><th>ผู้ขายตามเอกสาร</th><th>สถานะ</th></tr></thead>
+         <tbody>{preview.documents.map(doc=><tr key={doc.id}><td><strong>{doc.number}</strong></td><td>{kindLabels[doc.kind]}</td><td className="whitespace-nowrap">{displayClayTime(doc.data.occurredAt)}</td><td>{doc.data.supplier||(doc.data.openingAllocations?'ยอดตั้งต้นหลายผู้ขาย':'—')}</td><td>{statusLabels[doc.status]}</td></tr>)}</tbody>
+        </table></div>}
+        <Field label="เหตุผลที่รวมผู้ขาย" value={reason} maxLength={2000} required onChange={e=>setReason(e.target.value)}/>
+       </section>}
+      </>}
+      {(similar||action==='delete'||action==='set-accepting'||(action==='merge'&&preview))&&<label className="check-line"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)} required/>
+       <span>{similar?'ตรวจรายชื่อแล้ว ยืนยันว่าเป็นผู้ขายคนละราย':action==='merge'?'ตรวจยอดและเอกสารแล้ว ยืนยันว่าทั้งสองชื่อเป็นผู้ขายรายเดียวกัน':`ยืนยัน${title} ${supplier?.name}`}</span>
+      </label>}
+     </section>
+     <div className="pressing-actions">
+      <button className={`button ${action==='delete'?'destructive':'primary'}`} disabled={stale||(action==='merge'&&!preview)}>{similar?'ยืนยันใช้ชื่อนี้':action==='create'?'บันทึกผู้ขาย':`ยืนยัน${title}`}</button>
+      <button type="button" className="button secondary" onClick={()=>inline?close():start(null)}>{inline?'กลับใบรับ':'กลับทะเบียนผู้ขาย'}</button>
+     </div>
+    </fieldset>
+   </form>}
+  </div>
  </Modal>;
 }

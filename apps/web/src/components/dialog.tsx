@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { splitAlertCopy } from "../lib/alerts";
 import { editorPayload, type EditableView } from "../lib/model";
 import { customEmployeePrefix, employeePrefixSelection, formatEmployeeName, standardEmployeePrefixes } from "../lib/employee-names";
 import {
@@ -12,6 +13,8 @@ import {
   type Records,
   type Role,
 } from "../lib/types";
+import { InlineAlert } from "./alert/inline-alert";
+import { scrollFormToAlert, useAlert } from "./alert/provider";
 import { DigitField, Field, SelectField, StatusField } from "./fields";
 
 export type DialogState =
@@ -37,11 +40,15 @@ export default function Dialog({
   onPasswordChanged: () => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
+  const formRef = useRef<HTMLFormElement>(null);
+  const { toast, clearToasts } = useAlert();
+  const formScope = "workspace-dialog";
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   useEffect(() => {
     ref.current?.showModal();
-  }, []);
+    return () => clearToasts(formScope);
+  }, [clearToasts]);
   const title =
     state.kind === "password"
       ? "เปลี่ยนรหัสผ่าน"
@@ -53,6 +60,7 @@ export default function Dialog({
     const form = new FormData(event.currentTarget);
     setBusy(true);
     setError("");
+    clearToasts(formScope);
     try {
       if (state.kind === "password") {
         if (form.get("password") !== form.get("confirm"))
@@ -74,21 +82,30 @@ export default function Dialog({
         await onSaved("บันทึกข้อมูลเรียบร้อยแล้ว");
       }
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : "ไม่สามารถทำรายการได้");
+      const message = cause instanceof Error ? cause.message : "ไม่สามารถทำรายการได้";
+      const copy = splitAlertCopy(message, "ไม่สามารถทำรายการได้");
+      setError(message);
+      scrollFormToAlert(formRef.current);
+      toast.error(copy.title, copy.detail, { scope: formScope });
     } finally {
       setBusy(false);
     }
   }
+  const isWide = state.kind === "editor" && state.view !== "positions";
   return (
     <dialog
       ref={ref}
+      className={isWide ? "dialog-lg" : undefined}
       aria-labelledby="modal-title"
       onCancel={(event) => {
         event.preventDefault();
-        if (!busy) onClose();
+        if (!busy) {
+          clearToasts(formScope);
+          onClose();
+        }
       }}
     >
-      <form onSubmit={submit}>
+      <form ref={formRef} onSubmit={submit}>
         <div className="modal-head">
           <div>
             <p className="eyebrow">LTHAI WORKSPACE</p>
@@ -98,13 +115,22 @@ export default function Dialog({
             type="button"
             className="icon-button"
             aria-label="ปิด"
-            onClick={onClose}
+            onClick={() => {
+              clearToasts(formScope);
+              onClose();
+            }}
             disabled={busy}
           >
             ×
           </button>
         </div>
         <div className="modal-body">
+          {error && (
+            <InlineAlert
+              tone="error"
+              {...splitAlertCopy(error, "ไม่สามารถทำรายการได้")}
+            />
+          )}
           {state.kind === "password" ? (
             <>
               <Field
@@ -154,15 +180,15 @@ export default function Dialog({
               permissions={permissions}
             />
           )}
-          <p className="form-error" role="alert">
-            {error}
-          </p>
         </div>
         <div className="modal-foot">
           <button
             type="button"
             className="button secondary"
-            onClick={onClose}
+            onClick={() => {
+              clearToasts(formScope);
+              onClose();
+            }}
             disabled={busy}
           >
             ยกเลิก

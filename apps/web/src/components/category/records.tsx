@@ -1,5 +1,8 @@
 import { useCallback, useEffect, useRef, useState, type ComponentType } from "react";
+import { splitAlertCopy } from "../../lib/alerts";
 import type { Api, SessionUser } from "../../lib/types";
+import { InlineAlert } from "../alert/inline-alert";
+import { useAlert } from "../alert/provider";
 
 export type CategoryRecordsProps<T> = {
   api: Api;
@@ -14,10 +17,10 @@ export function CategoryRecords<T>({ api, user, load, Component }: {
   load: (api: Api) => Promise<T>;
   Component: ComponentType<CategoryRecordsProps<T>>;
 }) {
+  const { toast } = useAlert();
   const [data, setData] = useState<T>();
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const latest = useRef(0);
   const refresh = useCallback(async () => {
     const version = ++latest.current;
@@ -47,15 +50,12 @@ export function CategoryRecords<T>({ api, user, load, Component }: {
 
   return <>
     <div className="pressing-actions">
-      <button className="button secondary" onClick={() => {
-        setMessage("");
-        void refresh();
-      }} disabled={loading}>โหลดรายการใหม่</button>
+      <button className="button secondary" onClick={() => void refresh()} disabled={loading}>โหลดรายการใหม่</button>
     </div>
-    <p className="pressing-status" role="status">{message || (loading ? "กำลังโหลดข้อมูล…" : "")}</p>
-    {error && <p className="error-banner" role="alert">{error}</p>}
+    {loading && <p className="pressing-status" role="status">กำลังโหลดข้อมูล…</p>}
+    {error && <InlineAlert tone="error" {...splitAlertCopy(error, "โหลดข้อมูลหมวดหมู่ไม่สำเร็จ")} />}
     {data !== undefined && <Component api={api} user={user} data={data} onSaved={async text => {
-      setMessage(text);
+      toast.success(text);
       await refresh();
     }} />}
   </>;

@@ -46,3 +46,50 @@ export function matchesEmployeeFilter(
   if (filter === "inactive") return !employee.active;
   return true;
 }
+
+export type NavGroupId = "production" | "master" | "people";
+export type CollapsedNavGroups = Record<NavGroupId, boolean>;
+
+export function defaultCollapsedNavGroups(
+  activeGroupId: NavGroupId | null,
+  hasProductionGroup: boolean,
+): CollapsedNavGroups {
+  return {
+    production: false,
+    master: false,
+    people: hasProductionGroup && activeGroupId !== "people",
+  };
+}
+
+export function readCollapsedNavGroups(
+  raw: string | null,
+  fallback: CollapsedNavGroups,
+): CollapsedNavGroups {
+  if (!raw) return fallback;
+  try {
+    const parsed = JSON.parse(raw) as Record<string, unknown> | null;
+    if (!parsed || typeof parsed !== "object") return fallback;
+    return {
+      production: typeof parsed.production === "boolean" ? parsed.production : fallback.production,
+      master: typeof parsed.master === "boolean" ? parsed.master : fallback.master,
+      people: typeof parsed.people === "boolean" ? parsed.people : fallback.people,
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export function toggleNavGroup(
+  current: CollapsedNavGroups,
+  groupId: NavGroupId,
+): CollapsedNavGroups {
+  return { ...current, [groupId]: !current[groupId] };
+}
+
+export function ensureGroupExpanded(
+  current: CollapsedNavGroups,
+  groupId: NavGroupId | null,
+): CollapsedNavGroups {
+  if (!groupId || !current[groupId]) return current;
+  return { ...current, [groupId]: false };
+}

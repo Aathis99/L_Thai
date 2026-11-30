@@ -2,6 +2,38 @@
 
 อัปเดต: 30 พฤศจิกายน 2026
 
+## รอตรวจรับ QA (จังหวะที่ 1) — รวมโค้ด `main` และ `ag_fortest` บน branch ชั่วคราว `merge/ag-fortest-into-main`
+
+- รวมโค้ดจาก `main` (`ef2fa09`, ระบบหลังบ้านและสต็อกวัตถุดิบดินแยกผู้ขาย) เข้ากับ `ag_fortest` (`86d95b2`, ธีม Warm Low-Glare Sage, System-Wide Alert, งานปั๊ม, งานชุบเคลือบ, สกิล และเอกสารออกแบบ) บน branch ชั่วคราว `merge/ag-fortest-into-main` ใน worktree `D:/LThai-ag-fortest` โดยยังไม่แตะ branch `main` หรือระบบหลัก `lthai-docker` (`3001`)
+- สิ่งที่ผสานและปรับแก้:
+  - หน้า **รับดินและวัตถุดิบดิน** (`apps/web/src/components/raw-clay/panel.tsx`, `form.tsx`, `stock.tsx`, `supplier-manager.tsx`, `globals.css`): ยึด API/Business Logic ระบบแยกผู้ขายและแท็บเริ่มต้น `สต็อกวัตถุดิบ` จาก `main` พร้อมเพิ่มแถบ KPI 3 การ์ดด้านบน (`วัตถุดิบคงเหลือรวม`, `ผู้ขายที่เปิดรับเข้า`, `กองวัตถุดิบที่มีสต็อก`), ปรับทุกไฟล์เข้าธีม Low-Glare Sage และเปลี่ยนข้อความแจ้งเตือนทั้งหมดเป็น System-Wide Alert (`InlineAlert`, `Toast`) ไม่มีคลาส banner/error เดิมหลงเหลือ
+  - ดึงไฟล์ `apps/web/src/lib/model.ts`, `apps/web/tests/model.test.ts` และ `design-system/lthai/MASTER.md` กลับจาก stash เพราะ `workspace.tsx` ใน commit `ca7bcf4` อ้างถึงฟังก์ชันพับกลุ่มเมนู sidebar เหล่านี้อยู่แล้วเพื่อให้ TypeScript คอมไพล์ผ่าน
+  - รวม `.agents/skills/` ทั้งสองฝั่งพร้อมเก็บ `grill-with-docs/SKILL.md` รุ่นใหม่กว่าและ `openai.yaml` 2 ไฟล์จาก `D:/LThai`
+- ผลตรวจสดหลังแก้ล่าสุด:
+  - `npm run typecheck --workspace=@lthai/api` และ `@lthai/web` ผ่านทั้งคู่ (0 errors)
+  - `npm run test --workspace=@lthai/web` ผ่าน **131/131** (ล้ม 0, รวม static guard ของ System-Wide Alert และเทสต์แยกผู้ขายทั้งหมด)
+  - `npm run test --workspace=@lthai/api` บนฐานทดสอบแยกชั่วคราว `lthai_merge_test_qa` ผ่าน **181/181** (ข้าม 9 ตามเงื่อนไข opt-in เดิม, ล้ม 0) และลบฐานทดสอบชั่วคราวแล้ว
+  - `npm run build` ทั้ง API และเว็บ และ Docker build ของ `lthai-ag-fortest-qa` (`ag-api` `4190`, `ag-web` `3190`) ผ่านและ healthy ครบทุก container
+- สำรองและรีเฟรชฐาน QA: สำรองฐาน `lthai` หลักสดที่ `data/backups/merge-qa-20261130-145154-845/lthai.dump` (SHA256 `FDC4981B42C22E2431B52F8320E60029240EDD5E30259CAAC1AFFE14DAB2E887`, 454 entries) กู้ลงฐาน QA `lthai_ag_fortest_qa` (ยืนยัน `current_database=lthai_ag_fortest_qa`, ผู้ขาย 3 ราย, เอกสาร `RA-2569-000001`, ยอดรวม 66,983 กก., พนักงาน 37 คน); บัญชีตรวจรับ QA ชั่วคราวเก็บนอก Git ที่ `.qa/ag-fortest/merge-qa-account.txt`
+- ผลตรวจหน้าจอเบราว์เซอร์จริงที่ `http://127.0.0.1:3190`: ผ่านครบทุกจุด (0 console/page errors) ทั้ง 3-group sidebar หุบ-ขยาย, การ์ด KPI `66,983.000 กก.`, การ์ดแยก 3 ผู้ขาย, Modal จัดการผู้ขาย, ฟอร์มเบิกพร้อม live `InlineAlert` preview ลดลง 1,000 กก., แท็บปรับยอดและ `MovementTable` ของ `RA-2569-000001`, ฟอร์มรับเข้า, หน้างานปั๊ม, หน้างานชุบเคลือบ, Light/Dark Mode และ Mobile 375px ไม่ล้นจอ (ปิดทุกฟอร์มโดยไม่เขียนข้อมูลทดสอบลง QA)
+- ขั้นถัดไป: ผู้ใช้ตรวจรับหน้างานจริงที่ `http://127.0.0.1:3190` แล้วแจ้งยืนยันเพื่อเริ่ม **จังหวะที่ 2** (รวม `--no-ff` เข้า `main`, push `origin/main`, รีซิงก์ `ag_fortest`, สำรองฐานหลักและ deploy ขึ้น `lthai-docker` `3001` พร้อมเก็บกวาด QA)
+
+## พัฒนาและทดสอบใน QA แล้วบน branch `ag_fortest` — ปรับ UX/UI หน้างานชุบเคลือบ
+
+- ออกแบบและพัฒนาหน้า **งานชุบเคลือบ** (`apps/web/src/components/finishing/glazing.tsx`, `finishing/shared.tsx`, `lib/finishing.ts`, `globals.css`) ให้เข้าธีม Warm Low-Glare Sage ตาม [สเปกหน้างานชุบเคลือบ](../design-system/lthai/pages/glazing.md) และ [MASTER.md](../design-system/lthai/MASTER.md) (เฉพาะฝั่งเว็บ ไม่แก้ API/ฐานข้อมูล และไม่เพิ่ม dependency ภายนอก)
+- สิ่งที่พัฒนาแล้ว: แถบ KPI 3 การ์ด (`ใบเบิกรอชุบ`, `ดีพร้อมเผาวันนี้`, `ชุดงานชุบทั้งหมด`), แยก 2 แท็บแบบตาราง (`ใบเบิกสำหรับงานชุบ` ค่าเริ่มต้นกรองเฉพาะ `งานค้างทำ` และเรียงตามลำดับงาน `รอชุบ → รอยืนยันยอด → รอข้อมูลใบสั่ง → ชุบครบแล้ว`, และแท็บ `ชุดงานชุบเคลือบ` พร้อมค้นหา/ช่วงวันที่), ฟอร์ม `บันทึกชุดชุบ` และ `แก้ยอดงานชุบ` ที่มีปุ่ม `ใช้ยอดคงเหลือทั้งหมด`, คำนวณ `ดีพร้อมเผา` อัตโนมัติพร้อมกล่องสรุปผลรวมสด และตัวเลือกผู้ทำงาน 2 คอลัมน์ค้นหาได้
+- ผลตรวจสดหลังแก้ล่าสุด: `npm run typecheck --workspace=@lthai/web` ผ่าน (0 errors), `npm run test --workspace=@lthai/web` ผ่าน **112/112** (เพิ่ม `apps/web/tests/glazing.test.ts` 7 เคส), `npm run build --workspace=@lthai/web` และ Docker `ag-web` บน `lthai-ag-fortest-qa` (`http://127.0.0.1:3190`) healthy และทดสอบเบราว์เซอร์ครบทุกเคส (ยืนยันยอดค้าง, ชุบบางส่วน, เตือนวันที่ชุบก่อนวันเบิก, ชุบครบแล้ว, แก้ยอดพร้อมเหตุผล, ใบขาดสีเคลือบ, Light/Dark, Desktop 1280px และ Mobile 375px ไม่ล้นจอ)
+- สถานะ QA และระบบหลัก: คง containers และฐานข้อมูล `lthai_ag_fortest_qa` (`http://127.0.0.1:3190`, API `4190`) ไว้ให้ผู้ใช้ทดสอบงานทั้งหมดใน branch `ag_fortest` โดยไม่แตะ `lthai-docker` หรือ branch `main`
+- ขั้นถัดไป: ผู้ใช้ทดสอบต่อเนื่องบน `lthai-ag-fortest-qa` และรอคำสั่งยืนยันก่อนรวมเข้า branch `main` หรือ `lthai-docker`
+
+## พัฒนาแล้วบน branch `ag_fortest` — ระบบแจ้งเตือนหลักทั้งโปรแกรม (System-Wide Alert)
+
+- ออกแบบและพัฒนาระบบแจ้งเตือนหลักทั้งโปรแกรม LThai ครบทั้ง 6 งานตาม [แบบเต็มระบบแจ้งเตือน](superpowers/specs/2026-11-27-system-alert-design.md), [ADR 0011](adr/0011-native-top-layer-system-alerts.md) และ [แผนพัฒนา](superpowers/plans/2026-11-30-system-alert.md) บน branch `ag_fortest` (เฉพาะฝั่งเว็บ ไม่มี migration หรือการเปลี่ยนแปลง API/ฐานข้อมูล)
+- สิ่งที่พัฒนาแล้ว: `apps/web/src/lib/alerts.ts` (คิว Toast จำกัด 3 อันแบบตัดตัวหายเองก่อน Error ค้าง, dedup `×2`, scope clear, คิว `confirm()`), โทเคน `--info-*` และไอคอน Light/Dark ใน `theme.css` + `alerts.css`, คอมโพเนนต์กลาง `components/alert/*` (`AlertProvider`, `InlineAlert`, `ToastViewport` ที่ใช้ `popover="manual"` + portal เข้าสู่ `dialog:modal` ที่เปิดอยู่เพื่อไม่ให้ถูกเบราว์เซอร์ mark `inert`, และ `ConfirmDialogHost`), ถอด `window.alert()`, `window.confirm()`, `#toast` และคลาส banner เดิมออกจากทุกโมดูลใน `apps/web/src/` ครบทั้งหมด พร้อม static guard test
+- ผลตรวจอิสระทั้ง branch และรอบแก้ไข: แก้ไขครบ 1 Critical (Top-Layer `inert` เมื่อ `<dialog>.showModal()` เปิดอยู่) และ 5 Important (`raw-clay` duplicateWarning dependency churn + uncertain toast ซ้อน, `ChartDialog` scoped toast, `ConfirmDialogHost` `openerRef` + `onClose` fallback, Contrast ป้ายนับ `×N` และไอคอน Warning ใน Light Mode) พร้อม RED→GREEN test ครบทุกจุด
+- ผลตรวจสดหลังแก้ล่าสุด: `npm run typecheck --workspace=@lthai/web` ผ่าน (0 errors), `npm run test --workspace=@lthai/web` ผ่าน **105/105** (รวม `alerts.test.ts`, `alert-components.test.ts`, `raw-clay-panel.test.ts`, `catalog-ui.test.ts`), `npm run build --workspace=@lthai/web` ผ่าน; ยังไม่ได้รันตรวจเบราว์เซอร์ต่อฐานจริงหรือนำขึ้น Docker หลัก 3001 (Docker daemon บนเครื่องปิดอยู่ขณะรัน)
+- ขั้นถัดไป: เปิด Docker/รันเว็บเพื่อตรวจหน้าจอจริง (Light/Dark Mode, Toast เหนือ Modal, Confirm Dialog, Print A4) แล้วรอผู้ใช้ยืนยันก่อนรวม branch หรือนำขึ้นระบบหลัก 3001
+
 ## ขึ้นระบบหลักแล้ว — สต็อกวัตถุดิบแยกผู้ขาย
 
 - ผู้ใช้อนุมัตินำโค้ด/ข้อมูลผู้ขายขึ้น `lthai-docker` และ push `main` เมื่อ 30 พฤศจิกายน 2026 พร้อมข้อความ `14:00 แก้ไขหน้างานดิน แยกตามผู้ขาย` การอนุมัตินี้แทนสถานะรอตรวจรับในประวัติQAด้านล่าง รวมโค้ดแบบfast-forwardเข้า `main` และส่งพร้อมรายงานฉบับนี้
