@@ -759,16 +759,6 @@
   .permission-grid {
     @apply grid grid-cols-[1fr_1fr] gap-y-0 gap-x-[12px];
   }
-  #toast {
-    @apply fixed bottom-[24px] left-1/2 opacity-0 pointer-events-none bg-[color:var(--surface-deep,#203f31)] text-white py-[13px] px-[23px] rounded-[8px] text-[12px] max-w-[90vw] z-5;
-    transform: translate(-50%, 20px);
-    transition: 0.2s;
-    box-shadow: 0 8px 35px #19362920;
-  }
-  #toast.visible {
-    @apply opacity-100;
-    transform: translate(-50%, 0);
-  }
 
   /* Keep the original inclusive breakpoints and cascade order. */
   @media (min-width: 1500px) {

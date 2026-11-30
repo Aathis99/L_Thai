@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, type FormEvent } from "react";
+import { InlineAlert } from "./alert/inline-alert";
 import ThemeToggle from "./theme-toggle";
 import { Brand, Field } from "./fields";
 import type { Api } from "../lib/types";
@@ -119,9 +120,13 @@ export default function Auth({
                 autoComplete="new-password"
               />
             )}
-            <p className="form-error" role="alert">
-              {error}
-            </p>
+            {error && (
+              <InlineAlert
+                tone="error"
+                title={setup ? "สร้างผู้ดูแลระบบไม่สำเร็จ" : "เข้าสู่ระบบไม่สำเร็จ"}
+                detail={error}
+              />
+            )}
             <button className="button primary w-full justify-between" disabled={busy}>
               {busy
                 ? "กำลังดำเนินการ…"
