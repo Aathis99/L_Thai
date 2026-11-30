@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
+import { splitAlertCopy } from "../../lib/alerts";
+import { InlineAlert } from "../alert/inline-alert";
+import { useAlert } from "../alert/provider";
 import { count, pressingKpi, type PressingData } from "../../lib/pressing";
 import type { CatalogState } from "../../lib/tile-catalog";
 import type { Api, SessionUser } from "../../lib/types";
@@ -80,11 +83,11 @@ function PressingKpiStrip({ data }: { data: PressingData }) {
 }
 
 export default function PressingPanel({ api, user, stockOnly = false }: { api: Api; user: SessionUser; stockOnly?: boolean }) {
+  const { toast } = useAlert();
   const [section, setSection] = useState<(typeof sections)[number]["id"]>("orders");
   const [data, setData] = useState<PressingData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const [quickRecordOrderId, setQuickRecordOrderId] = useState<number | null>(null);
   const latest = useRef(0);
 
@@ -127,7 +130,7 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
     refresh,
     can: (permission) => user.permissions.includes(permission),
     onSaved: async (text) => {
-      setMessage(text);
+      toast.success(text);
       await refresh();
     },
   };
@@ -143,10 +146,7 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
                 key={item.id}
                 className={`button ${section === item.id ? "tab-selected" : "secondary"}`}
                 aria-pressed={section === item.id}
-                onClick={() => {
-                  setMessage("");
-                  setSection(item.id);
-                }}
+                onClick={() => setSection(item.id)}
               >
                 {item.label}
               </button>
@@ -156,17 +156,13 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
         <button
           className="button secondary"
           disabled={loading}
-          onClick={() => {
-            setMessage("");
-            void refresh();
-          }}
+          onClick={() => void refresh()}
         >
           โหลดล่าสุด
         </button>
       </div>
-      {message && <p className="success-banner" role="status">{message}</p>}
       {loading && !data && <p role="status">กำลังโหลดข้อมูลงานปั๊ม…</p>}
-      {error && <p className="error-banner" role="alert">{error}</p>}
+      {error && <InlineAlert tone="error" {...splitAlertCopy(error, "โหลดข้อมูลงานปั๊มไม่สำเร็จ")} />}
       {data && (
         stockOnly ? (
           <Inventory data={data} actions={actions} />
@@ -180,10 +176,7 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
           <Production
             data={data}
             actions={actions}
-            onGoOrders={() => {
-              setMessage("");
-              setSection("orders");
-            }}
+            onGoOrders={() => setSection("orders")}
           />
         )
       )}

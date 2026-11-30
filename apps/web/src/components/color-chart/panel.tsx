@@ -1,6 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
+import { splitAlertCopy } from "../../lib/alerts";
+import { InlineAlert } from "../alert/inline-alert";
+import { useAlert } from "../alert/provider";
 import { canManageColorChart, filterColorChart, type ColorChartItem } from "../../lib/color-chart";
 import { canSetColorReferenceTemperature, referenceTemperatureLabel } from '../../lib/color-chart';
 import ReferenceTemperature from './reference-temperature';
@@ -52,6 +55,7 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
   onClose: () => void;
   onChanged: (id: number, change: Change) => Promise<void>;
 }) {
+  const { toast, confirm } = useAlert();
   const ref = useRef<HTMLDialogElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
@@ -59,7 +63,6 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
   const [editing, setEditing] = useState(!item);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const [message, setMessage] = useState("");
   const path = item ? `${chartPath}/${item.id}` : chartPath;
 
   useEffect(() => {
@@ -73,16 +76,29 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
     inFlight.current = true;
     setBusy(true);
     setError("");
-    setMessage("");
     try {
       const body = action.kind === "save" ? action.fields : data;
       const result = await api<{ id: number }>(`${path}${suffix}`, method, body);
       await onChanged(result.id, action);
       setEditing(false);
-      setMessage(action.kind === "upload-image" ? "บันทึกภาพแล้ว" : action.kind === "delete-image" ? "ลบภาพแล้ว" : "บันทึกรายการแล้ว");
+      toast.success(
+        action.kind === "upload-image"
+          ? "บันทึกภาพตัวอย่างแล้ว"
+          : action.kind === "delete-image"
+            ? "ลบภาพตัวอย่างแล้ว"
+            : action.kind === "delete"
+              ? "ลบรายการชาร์ตสีแล้ว"
+              : "บันทึกรายการชาร์ตสีแล้ว",
+      );
     } catch (cause) {
-      setError(cause instanceof TypeError ? "เชื่อมต่อไม่สำเร็จ กรุณาตรวจสอบรายการก่อนลองอีกครั้ง" :
-        cause instanceof Error ? cause.message : "ไม่สามารถทำรายการได้");
+      const msg = cause instanceof TypeError
+        ? "เชื่อมต่อไม่สำเร็จ: กรุณาตรวจสอบรายการก่อนลองอีกครั้ง"
+        : cause instanceof Error
+          ? cause.message
+          : "ไม่สามารถทำรายการได้";
+      setError(msg);
+      const copy = splitAlertCopy(msg, "ไม่สามารถทำรายการได้");
+      toast.error(copy.title, copy.detail);
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -99,8 +115,16 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
     void change({ kind: "save", fields }, item ? "PUT" : "POST");
   }
 
-  function remove() {
-    if (item && window.confirm(`ลบรายการ “${item.name}” และภาพตัวอย่างของรายการนี้หรือไม่?`)) {
+  async function remove() {
+    if (!item) return;
+    const ok = await confirm({
+      tone: "danger",
+      title: `ยืนยันลบรายการชาร์ตสี “${item.name}”`,
+      detail: "จะลบรายการสีและภาพตัวอย่างของรายการนี้ออกจากทะเบียน หากยังมีงานผลิตอ้างถึงอยู่ระบบจะไม่อนุญาตให้ลบ",
+      confirmLabel: "ยืนยันลบรายการ",
+      cancelLabel: "ยกเลิก",
+    });
+    if (ok) {
       void change({ kind: "delete" }, "DELETE");
     }
   }
@@ -115,13 +139,14 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
         <button type="button" className="icon-button" aria-label="ปิด" disabled={busy} onClick={onClose}>×</button>
       </div>
       <div className="modal-body">
-        {error && <p className="error-banner" role="alert">{error}</p>}
-        {message && <p className="chart-status" role="status">{message}</p>}
+        {error && <InlineAlert tone="error" {...splitAlertCopy(error, "ไม่สามารถทำรายการได้")} />}
         {refreshError && item && (
-          <div className="error-banner" role="alert">
-            {refreshError}
-            <button type="button" className="quiet" disabled={busy} onClick={onRetryRefresh}>ลองใหม่</button>
-          </div>
+          <InlineAlert
+            tone="error"
+            title="โหลดข้อมูลล่าสุดไม่สำเร็จ"
+            detail={refreshError}
+            action={<button type="button" className="button secondary" disabled={busy} onClick={onRetryRefresh}>ลองใหม่</button>}
+          />
         )}
         {editing && canManage ? (
           <form onSubmit={save}>
@@ -182,10 +207,9 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
         <div className="modal-foot">
           <button type="button" className="button warning" disabled={busy} onClick={() => {
             setError("");
-            setMessage("");
             setEditing(true);
           }}>แก้ชื่อและหมายเหตุ</button>
-          <button type="button" className="button destructive" disabled={busy} onClick={remove}>ลบรายการ</button>
+          <button type="button" className="button destructive" disabled={busy} onClick={() => void remove()}>ลบรายการ</button>
         </div>
       )}
     </dialog>
@@ -266,10 +290,13 @@ export default function ColorChartPanel({ api, user }: { api: Api; user: Session
         {canManage && <button type="button" className="button primary" disabled={savedItemAwaitingRefresh} onClick={() => setSelection("new")}>เพิ่มรายการ</button>}
       </div>
       {error && (
-        <div className="error-banner chart-load-error" role="alert">
-          {savedItemAwaitingRefresh ? "บันทึกรายการแล้ว แต่โหลดรายการใหม่ไม่สำเร็จ" : error}
-          <button type="button" className="quiet" onClick={() => void refresh()}>ลองใหม่</button>
-        </div>
+        <InlineAlert
+          tone="error"
+          className="chart-load-error"
+          title="โหลดชาร์ตสีไม่สำเร็จ"
+          detail={savedItemAwaitingRefresh ? "บันทึกรายการแล้ว แต่โหลดรายการใหม่ไม่สำเร็จ" : error}
+          action={<button type="button" className="button secondary" onClick={() => void refresh()}>ลองใหม่</button>}
+        />
       )}
       {loading && <p className="result-summary" role="status">กำลังโหลดชาร์ตสี…</p>}
       {visibleItems.length > 0 ? (

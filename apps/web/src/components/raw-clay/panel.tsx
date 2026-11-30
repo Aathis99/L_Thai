@@ -1,8 +1,11 @@
 'use client';
 
 import {useCallback,useEffect,useRef,useState} from 'react';
+import {splitAlertCopy} from '../../lib/alerts';
 import type {Api,SessionUser} from '../../lib/types';
 import {canRawClay,clayRequestEnvelope,canRebaseClayEditor,displayClayWeight,displayClayTime,kindLabels,statusLabels,receiptDuplicates,type ClayState,type ClayKind,type ClayDocument,type ClayRevision,type ClayStock,type ClayCommand,type ClayMovement,type ClayRequestEnvelope} from '../../lib/raw-clay';
+import {InlineAlert} from '../alert/inline-alert';
+import {useAlert} from '../alert/provider';
 import {Field} from '../fields';
 import {Facts,Modal,Section} from '../pressing/shared';
 import ClayForm from './form';
@@ -72,7 +75,8 @@ function StockTable({state,items,period=false}:{state:ClayState;items:ClayStock[
 }
 
 export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
- const [tab,setTab]=useState<ClayKind|'stock'>('receipt'),[state,setState]=useState<ClayState|null>(null),[error,setError]=useState(''),[message,setMessage]=useState(''),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
+ const {toast,clearToasts}=useAlert();
+ const [tab,setTab]=useState<ClayKind|'stock'>('receipt'),[state,setState]=useState<ClayState|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
  const [filters,setFilters]=useState({search:'',status:'',clayTypeId:'',from:'',to:''}),[page,setPage]=useState(1);
  const [editor,setEditor]=useState<{kind:ClayKind;document?:ClayDocument;revision:number}|null>(null),[detail,setDetail]=useState<ClayDetail|null>(null),[cancelling,setCancelling]=useState(false);
  const [uncertain,setUncertain]=useState(false),[conflict,setConflict]=useState(false),[reconcile,setReconcile]=useState<ClayDetail|null>(null);
@@ -86,7 +90,7 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
  useEffect(()=>{void refresh();return()=>{latest.current++;};},[refresh]);
  async function openDocument(id:number){setError('');setDuplicateReview(null);try{const result=await api<ClayDetail>(`/raw-clay/documents/${id}`);setDetail({...result,revision:state!.revision});setCancelling(false);}catch(cause){setError((cause as Error).message);}}
  async function mutate(command:ClayCommand,revision=state!.revision){
-  if(busy)return false;setBusy(true);setError('');setMessage('');
+  if(busy)return false;setBusy(true);setError('');
   const body=pending.current?.body??{revision,...command};command=body;let sent=false;
   try{
    const source=command.payload.data??detail?.document.data,kind=command.payload.kind??detail?.document.kind;
@@ -94,21 +98,21 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
     const query=new URLSearchParams({supplier:source.supplier??'',billNumber:source.billNumber,documentDate:source.documentDate,plate:source.plateOut||source.plateIn||'',ownId:String(command.payload.id??0)});
     const candidates=(await api<{documents:ClayDocument[]}>(`/raw-clay/duplicates?${query}`)).documents;
     const duplicates=receiptDuplicates(source,candidates,command.payload.id),signature=JSON.stringify({command,documents:duplicates.map(d=>[d.id,d.version])});
-    if(duplicates.length&&(duplicateReview?.signature!==signature||!duplicateReview.acknowledged)){setDuplicateReview({signature,documents:duplicates,acknowledged:false});setError('พบใบรับที่อาจซ้ำ กรุณาเปิดตรวจรายการเดิมและยืนยันว่าเป็นเที่ยวรับแยกก่อนบันทึก');return false;}
+    if(duplicates.length&&(duplicateReview?.signature!==signature||!duplicateReview.acknowledged)){setDuplicateReview({signature,documents:duplicates,acknowledged:false});setError('พบใบรับที่อาจซ้ำ: กรุณาเปิดตรวจรายการเดิมและยืนยันว่าเป็นเที่ยวรับแยกก่อนบันทึก');return false;}
    }
    pending.current=clayRequestEnvelope(pending.current,body);sent=true;
-   const result=await api<{document:ClayDocument;revision:number}>('/raw-clay/action','POST',{...pending.current.body,requestId:pending.current.requestId});if(!result?.document?.id||!Number.isInteger(result.revision)||!kindLabels[result.document.kind])throw Error('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง กรุณาลองคำขอเดิมอีกครั้ง');pending.current=null;setUncertain(false);setConflict(false);setEditor(null);setDuplicateReview(null);await refresh();setDetail(null);setMessage(`${kindLabels[result.document.kind]} ${result.document.number} · ${statusLabels[result.document.status]}เรียบร้อย`);return true;
-  }catch(cause){const status=(cause as {status?:number}).status;if(sent){if(status&&[400,401,403,404,409,413,422].includes(status)){pending.current=null;setUncertain(false);setConflict(status===409);}else{setUncertain(true);}}setError(cause instanceof Error?cause.message:'บันทึกไม่สำเร็จ');return false;}finally{setBusy(false);}
+   const result=await api<{document:ClayDocument;revision:number}>('/raw-clay/action','POST',{...pending.current.body,requestId:pending.current.requestId});if(!result?.document?.id||!Number.isInteger(result.revision)||!kindLabels[result.document.kind])throw Error('เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง กรุณาลองคำขอเดิมอีกครั้ง');pending.current=null;setUncertain(false);setConflict(false);setEditor(null);setDuplicateReview(null);clearToasts('raw-clay-form');await refresh();setDetail(null);toast.success(`${kindLabels[result.document.kind]} ${result.document.number}`,`${statusLabels[result.document.status]}เรียบร้อย`);return true;
+  }catch(cause){const status=(cause as {status?:number}).status;const errMsg=cause instanceof Error?cause.message:'บันทึกไม่สำเร็จ';if(sent){if(status&&[400,401,403,404,409,413,422].includes(status)){pending.current=null;setUncertain(false);setConflict(status===409);}else{setUncertain(true);toast.error('ยังไม่ทราบผลบันทึก','กรุณาลองส่งคำขอเดิมอีกครั้งก่อนทำรายการอื่น');}}setError(errMsg);return false;}finally{setBusy(false);}
  }
  const filterChange=(key:keyof typeof filters,value:string)=>{setPage(1);setFilters(f=>({...f,[key]:value}));};
- const duplicateWarning=state&&duplicateReview&&<aside className="info-banner"><strong>ตรวจใบรับที่อาจซ้ำ</strong><p>ผู้ขาย เลขบิล วันที่เอกสาร และทะเบียนรถตรงกัน โปรดเปิดรายละเอียดก่อนเพิ่มอีกเที่ยว</p>{duplicateReview.documents.map(doc=><details key={doc.id}><summary>เปิด {doc.number} · {statusLabels[doc.status]} · {doc.data.netKg??'—'} กก.</summary><DocumentFacts doc={doc} state={state}/></details>)}<label className="check-line"><input type="checkbox" checked={duplicateReview.acknowledged} disabled={busy} onChange={e=>setDuplicateReview(current=>current?{...current,acknowledged:e.target.checked}:null)}/><span>ตรวจรายการเดิมแล้ว ยืนยันว่าเที่ยวรับนี้เป็นคนละรายการและต้องการบันทึกต่อ</span></label></aside>;
+ const duplicateWarning=state&&duplicateReview&&<InlineAlert tone="warning" title="ตรวจใบรับที่อาจซ้ำ" detail="ผู้ขาย เลขบิล วันที่เอกสาร และทะเบียนรถตรงกัน โปรดเปิดรายละเอียดก่อนเพิ่มอีกเที่ยว">{duplicateReview.documents.map(doc=><details key={doc.id}><summary>เปิด {doc.number} · {statusLabels[doc.status]} · {doc.data.netKg??'—'} กก.</summary><DocumentFacts doc={doc} state={state}/></details>)}<label className="check-line"><input type="checkbox" checked={duplicateReview.acknowledged} disabled={busy} onChange={e=>setDuplicateReview(current=>current?{...current,acknowledged:e.target.checked}:null)}/><span>ตรวจรายการเดิมแล้ว ยืนยันว่าเที่ยวรับนี้เป็นคนละรายการและต้องการบันทึกต่อ</span></label></InlineAlert>;
  return <div className="pressing-panel">
   {state&&<StockKpiStrip state={state} tab={tab}/>}
   <div className="pressing-navigation">
    <nav aria-label="งานวัตถุดิบ">{(['receipt','stock','issue','adjustment'] as const).map(t=><button key={t} className={`button ${tab===t?'tab-selected':'secondary'}`} aria-pressed={tab===t} onClick={()=>{setTab(t);setPage(1);setDetail(null);}}>{t==='stock'?'สต็อกวัตถุดิบ':t==='adjustment'?'ปรับยอดและประวัติ':kindLabels[t]}</button>)}</nav>
    <button className="button secondary" disabled={loading||busy} onClick={()=>void refresh()}>โหลดล่าสุด</button>
   </div>
-  {message&&<p role="status" className="success-banner">{message}</p>}{error&&!editor&&<p role="alert" className="error-banner">{error}</p>}
+  {error&&!editor&&!detail&&<InlineAlert tone="error" {...splitAlertCopy(error,'ไม่สามารถทำรายการได้')} />}
   <Section title="ค้นหาและช่วงรายงาน">
    <div className="clay-filters">
     {tab!=='stock'&&<div className="clay-filter-search"><Field label="ผู้ขาย / เลขบิล / ทะเบียน / เลขรายการ" value={filters.search} onChange={e=>filterChange('search',e.target.value)}/></div>}
@@ -132,9 +136,9 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
   {detail&&!editor&&<Modal title={`${kindLabels[detail.document.kind]} · ${detail.document.number}`} busy={busy} guardDismissal size="lg" onClose={()=>{if(!pending.current){setDetail(null);setCancelling(false);}}}>
    <div className="raw-clay-detail-body">
     <div className="status-cell"><StatusPill status={detail.document.status}/><span className="version-tag">ฉบับ {detail.document.version}</span></div>
-    {uncertain&&<aside className="error-banner" role="alert"><span>ยังไม่ทราบผลบันทึก</span><button className="button primary" disabled={busy} onClick={()=>{if(pending.current)void mutate(pending.current.body,pending.current.body.revision);}}>ลองคำขอเดิมอีกครั้ง</button></aside>}
+    {uncertain&&<InlineAlert tone="error" title="ยังไม่ทราบผลบันทึก" detail="ห้ามสร้างรายการใหม่ซ้ำ กรุณาลองส่งคำขอเดิมอีกครั้ง" action={<button className="button primary" disabled={busy} onClick={()=>{if(pending.current)void mutate(pending.current.body,pending.current.body.revision);}}>ลองคำขอเดิมอีกครั้ง</button>} />}
     <DocumentFacts doc={detail.document} state={state}/>
-    {detail.currentMovement&&<p className="info-banner">ผลต่อยอดปัจจุบัน: ก่อน <strong>{displayClayWeight(detail.currentMovement.beforeKg)}</strong> · เปลี่ยนแปลง <strong>{displayClayWeight(detail.currentMovement.deltaKg)}</strong> · หลัง <strong>{displayClayWeight(detail.currentMovement.afterKg)}</strong></p>}
+    {detail.currentMovement&&<InlineAlert tone="info" title="ผลต่อยอดปัจจุบัน" detail={`ก่อน ${displayClayWeight(detail.currentMovement.beforeKg)} · เปลี่ยนแปลง ${displayClayWeight(detail.currentMovement.deltaKg)} · หลัง ${displayClayWeight(detail.currentMovement.afterKg)}`} />}
     {detail.document.kind==='adjustment'&&detail.movementHistory?.map((h,i)=><p key={i}><button className="quiet" onClick={()=>void openDocument(h.sourceDocumentId)}>เปิดต้นทาง #{h.sourceDocumentId} ฉบับ {h.version}</button> · {displayClayTime(h.at)} · {h.actor} · {h.reason} · ก่อน {displayClayWeight(h.movement.beforeKg)} · เปลี่ยนแปลง {displayClayWeight(h.movement.deltaKg)} · หลัง {displayClayWeight(h.movement.afterKg)}</p>)}
     {duplicateWarning}
     <div className="raw-clay-detail-actions">
@@ -151,14 +155,14 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
       <button type="button" className="button secondary" disabled={busy} onClick={()=>setCancelling(false)}>ไม่ยกเลิก</button>
      </div>
     </form>}
-    {error&&<p className="error-banner" role="alert">{error}</p>}
+    {error&&<InlineAlert tone="error" {...splitAlertCopy(error,'ไม่สามารถทำรายการได้')} />}
     <h3>ประวัติฉบับและผลต่อยอด</h3>
     {detail.history.map((revision,i)=><details key={`${revision.version}:${i}`}><summary>ฉบับ {revision.version} · {displayClayTime(revision.at)} · {revision.actor} · {revision.reason||'บันทึกรายการ'}</summary><DocumentFacts doc={revision.document} state={state}/><p>ผลคำนวณรายการเคลื่อนไหว ณ ฉบับนี้ รวมจุดตรวจนับที่ได้รับผลจากการแก้ไข</p><div className="table-wrap"><table><thead><tr><th>รายการอ้างอิง</th><th>ประเภทดิน / สี</th><th className="num-col">ก่อน (กก.)</th><th className="num-col">เปลี่ยนแปลง (กก.)</th><th className="num-col">หลัง (กก.)</th></tr></thead><tbody>{revision.movements.map(m=><tr key={m.documentId}><td><button type="button" className="quiet" onClick={()=>void openDocument(m.documentId)}>เปิด #{m.documentId}</button></td><td>{clayName(state,m.clayTypeId,m.clayColorId)}</td><td className="num-col">{displayClayWeight(m.beforeKg)}</td><td className="num-col">{displayClayWeight(m.deltaKg)}</td><td className="num-col">{displayClayWeight(m.afterKg)}</td></tr>)}</tbody></table></div></details>)}
     {!detail.history.length&&<p>ยังไม่มีประวัติฉบับก่อนหน้า</p>}
    </div>
   </Modal>}
-  {uncertain&&<aside className="error-banner" role="alert"><span>ยังไม่ทราบผลบันทึก กรุณาลองคำขอเดิมอีกครั้งก่อนทำรายการอื่น</span><button className="button primary" disabled={busy} onClick={()=>{if(pending.current)void mutate(pending.current.body,pending.current.body.revision);}}>ลองบันทึกคำขอเดิมอีกครั้ง</button></aside>}
-  {editor&&<ClayForm key={editor.document?.id+':'+editor.document?.version} retryPending={uncertain} onRetry={()=>{if(pending.current)void mutate(pending.current.body,pending.current.body.revision);}} conflict={conflict} reconciliation={reconcile&&<aside className="info-banner"><strong>เอกสารนี้มีฉบับใหม่ กรุณาตรวจข้อมูลและภาพล่าสุดด้านล่าง</strong><DocumentFacts doc={reconcile.document} state={state}/><p>การโหลดฉบับล่าสุดจะทิ้งค่าที่ยังไม่บันทึกและภาพที่เลือกในฟอร์มนี้</p><button type="button" className="button secondary" disabled={busy} onClick={()=>{setEditor(current=>current?{kind:reconcile.document.kind,document:reconcile.document,revision:reconcile.revision}:null);setReconcile(null);setConflict(false);setError('');}}>ทิ้งค่าที่ยังไม่บันทึกและโหลดฉบับล่าสุด</button></aside>} state={state} kind={editor.kind} document={editor.document} duplicateWarning={duplicateWarning} busy={busy} error={error} canConfirm={can('confirm')&&(editor.kind!=='adjustment'||can('adjust'))} onClose={()=>{if(!pending.current){setEditor(null);setDuplicateReview(null);setReconcile(null);setConflict(false);}}} onSave={command=>mutate(command,editor.revision)} onReload={async()=>{if(!conflict||pending.current)return;const fresh=await refresh();if(!fresh)return;const loaded=editor.document?await api<ClayDetail>(`/raw-clay/documents/${editor.document.id}`):null;const current=loaded?{...loaded,revision:fresh.revision}:null;if(current)setDetail(current);if(!canRebaseClayEditor(editor.document,current?.document)){setReconcile(current);setError('เอกสารนี้ถูกแก้ไขแล้ว ตรวจฉบับล่าสุดและเลือกโหลดก่อนบันทึก');return;}setEditor(previous=>previous?{...previous,revision:fresh.revision}:null);setConflict(false);setError('');setMessage('โหลดสถานะล่าสุดแล้ว เอกสารนี้ยังเป็นฉบับเดิม');}}/>}
+  {uncertain&&<InlineAlert tone="error" title="ยังไม่ทราบผลบันทึก" detail="กรุณาลองคำขอเดิมอีกครั้งก่อนทำรายการอื่น" action={<button className="button primary" disabled={busy} onClick={()=>{if(pending.current)void mutate(pending.current.body,pending.current.body.revision);}}>ลองบันทึกคำขอเดิมอีกครั้ง</button>} />}
+  {editor&&<ClayForm key={editor.document?.id+':'+editor.document?.version} retryPending={uncertain} onRetry={()=>{if(pending.current)void mutate(pending.current.body,pending.current.body.revision);}} conflict={conflict} reconciliation={reconcile&&<InlineAlert tone="warning" title="เอกสารนี้มีฉบับใหม่ กรุณาตรวจข้อมูลและภาพล่าสุดด้านล่าง" detail="การโหลดฉบับล่าสุดจะทิ้งค่าที่ยังไม่บันทึกและภาพที่เลือกในฟอร์มนี้" action={<button type="button" className="button secondary" disabled={busy} onClick={()=>{setEditor(current=>current?{kind:reconcile.document.kind,document:reconcile.document,revision:reconcile.revision}:null);setReconcile(null);setConflict(false);setError('');}}>ทิ้งค่าที่ยังไม่บันทึกและโหลดฉบับล่าสุด</button>}><DocumentFacts doc={reconcile.document} state={state}/></InlineAlert>} state={state} kind={editor.kind} document={editor.document} duplicateWarning={duplicateWarning} busy={busy} error={error} canConfirm={can('confirm')&&(editor.kind!=='adjustment'||can('adjust'))} onClose={()=>{if(!pending.current){setEditor(null);setDuplicateReview(null);setReconcile(null);setConflict(false);clearToasts('raw-clay-form');}}} onSave={command=>mutate(command,editor.revision)} onReload={async()=>{if(!conflict||pending.current)return;const fresh=await refresh();if(!fresh)return;const loaded=editor.document?await api<ClayDetail>(`/raw-clay/documents/${editor.document.id}`):null;const current=loaded?{...loaded,revision:fresh.revision}:null;if(current)setDetail(current);if(!canRebaseClayEditor(editor.document,current?.document)){setReconcile(current);setError('เอกสารนี้ถูกแก้ไขแล้ว: ตรวจฉบับล่าสุดและเลือกโหลดก่อนบันทึก');return;}setEditor(previous=>previous?{...previous,revision:fresh.revision}:null);setConflict(false);setError('');clearToasts('raw-clay-form');toast.info('โหลดสถานะล่าสุดแล้ว','เอกสารนี้ยังเป็นฉบับเดิม สามารถบันทึกต่อได้');}}/>}
   </>}
  </div>;
 }

@@ -1,18 +1,26 @@
-import {useState,type FormEvent} from 'react';
+import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {splitAlertCopy} from '../../lib/alerts';
 import type {CatalogState,CatalogProduct} from '../../lib/tile-catalog';
 import {affectedProducts} from '../../lib/clay-registry';
 import {formText} from '../../lib/pressing';
+import {InlineAlert} from '../alert/inline-alert';
+import {scrollFormToAlert,useAlert} from '../alert/provider';
 import {Field} from '../fields';
 import {Choice,Modal,type PressingActions} from './shared';
 export default function ProductionSettings({product,data,actions,onClose}:{product:CatalogProduct;data:CatalogState;actions:Pick<PressingActions,'api'|'onSaved'>;onClose:()=>void}){
+ const formRef=useRef<HTMLFormElement>(null);
+ const {toast,clearToasts}=useAlert();
+ const formScope='production-settings';
  const [bodyId,setBodyId]=useState(product.body_id?String(product.body_id):'');
  const [clayId,setClayId]=useState(''),[colorId,setColorId]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+ useEffect(()=>()=>clearToasts(formScope),[clearToasts]);
+ const close=()=>{clearToasts(formScope);onClose();};
  const clay=data.clay_types?.find(x=>x.id===Number(clayId));
  const profile=data.profiles.find(x=>x.body_id===Number(bodyId)&&x.clay_type_id===Number(clayId)&&(x.clay_color_id??null)===(colorId?Number(colorId):null));
  const affected=bodyId?affectedProducts(Number(bodyId),data.products):[];
  async function save(event:FormEvent<HTMLFormElement>){
-  event.preventDefault();if(busy)return;const f=new FormData(event.currentTarget);setBusy(true);setError('');
+  event.preventDefault();if(busy)return;const f=new FormData(event.currentTarget);setBusy(true);setError('');clearToasts(formScope);
   try{
    if(!clay||!clay.active)throw Error('กรุณาเลือกประเภทดินที่ใช้งาน');
    if(clay.code==='COLORED'&&!colorId)throw Error('ยังไม่มีสีดินที่เลือก กรุณาเพิ่มข้อมูลสีดินก่อน');
@@ -22,11 +30,11 @@ export default function ProductionSettings({product,data,actions,onClose}:{produ
    await actions.api(`/catalog/products/${product.id}/production-settings`,'POST',{
     expected_body_id:product.body_id,body_id:bodyId?Number(bodyId):null,new_body_name:formText(f,'body_name'),
     profile_id:profile?.id??null,clay_type_id:clay.id,clay_color_id:clay.code==='COLORED'?Number(colorId):null,production:values});
-   await actions.onSaved('บันทึกค่าผลิตแล้ว');onClose();
-  }catch(e){setError(e instanceof Error?e.message:'บันทึกไม่สำเร็จ');}finally{setBusy(false);}
+   await actions.onSaved('บันทึกค่าผลิตแล้ว');close();
+  }catch(e){const msg=e instanceof Error?e.message:'บันทึกไม่สำเร็จ';setError(msg);scrollFormToAlert(formRef.current);const copy=splitAlertCopy(msg,'บันทึกค่าผลิตไม่สำเร็จ');toast.error(copy.title,copy.detail,{scope:formScope});}finally{setBusy(false);}
  }
- return <Modal title={`ตั้งค่าผลิต · ${product.product_code} · #${product.id}`} onClose={onClose} busy={busy} size="lg">
-  <form onSubmit={save}><div className="modal-body"><fieldset disabled={busy} className="pressing-fieldset">
+ return <Modal title={`ตั้งค่าผลิต · ${product.product_code} · #${product.id}`} onClose={close} busy={busy} size="lg">
+  <form ref={formRef} onSubmit={save}><div className="modal-body">{error&&<InlineAlert tone="error" {...splitAlertCopy(error,'บันทึกค่าผลิตไม่สำเร็จ')} />}<fieldset disabled={busy} className="pressing-fieldset">
    <div className="form-grid">
     <Choice label="แบบดินปั๊มที่ยืนยัน" name="body_id" value={bodyId} onChange={v=>{setBodyId(v);setClayId('');setColorId('');}} empty="สร้างแบบสำหรับรายการนี้" options={data.bodies.map(b=>({value:b.id,label:`${b.name} · #${b.id}`}))}/>
     {!bodyId&&<Field label="ชื่อแบบใหม่ (ยืนยันลักษณะตามสินค้านี้)" name="body_name" required defaultValue={`${product.product_code} · ${product.name}`}/>}
@@ -41,8 +49,7 @@ export default function ProductionSettings({product,data,actions,onClose}:{produ
     <Field label="จำนวนแผ่นต่อ ตร.ม." name="pieces_per_sqm" type="number" min={0.000001} step="any" required defaultValue={profile?.pieces_per_sqm??''}/>
     <Choice label="ปลายทางเบิก" name="destination" defaultValue={profile?.destination??''} options={[{value:'color',label:'ชุบ/เคลือบสี'},{value:'kiln',label:'เข้าเตา (บรีส)'}]}/>
    </div>
-   {error&&<p role="alert" className="error-banner">{error}</p>}
-   </fieldset></div><div className="modal-foot"><button type="button" className="button secondary" disabled={busy} onClick={onClose}>ปิด</button><button className="button primary" disabled={busy||!clay||(clay.code==='COLORED'&&!colorId)}>บันทึกค่าผลิต</button></div>
+   </fieldset></div><div className="modal-foot"><button type="button" className="button secondary" disabled={busy} onClick={close}>ปิด</button><button className="button primary" disabled={busy||!clay||(clay.code==='COLORED'&&!colorId)}>บันทึกค่าผลิต</button></div>
   </form>
  </Modal>;
 }

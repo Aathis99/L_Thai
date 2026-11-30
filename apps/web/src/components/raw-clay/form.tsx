@@ -1,4 +1,7 @@
-import {useState,type ReactNode} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {splitAlertCopy} from '../../lib/alerts';
+import {InlineAlert} from '../alert/inline-alert';
+import {scrollFormToAlert,useAlert} from '../alert/provider';
 import {Field} from '../fields';
 import {Choice,Modal} from '../pressing/shared';
 import {localClayTime,nowClayTime,readClayForm,validatePhotos,kindLabels,type ClayKind,type ClayState,type ClayDocument,type ClayCommand,type ClayImage} from '../../lib/raw-clay';
@@ -33,15 +36,29 @@ async function imagePayload(file:File):Promise<ClayImage>{
 }
 
 export default function ClayForm({retryPending=false,conflict=false,reconciliation,onRetry,kind,state,document:doc,busy,error,canConfirm,onClose,onSave,onReload,duplicateWarning}:{retryPending?:boolean;conflict?:boolean;reconciliation?:ReactNode;onRetry:()=>void;kind:ClayKind;state:ClayState;document?:ClayDocument;busy:boolean;error:string;canConfirm:boolean;onClose:()=>void;onSave:(command:ClayCommand)=>Promise<boolean>;onReload:()=>Promise<void>;duplicateWarning?:ReactNode}){
+ const formRef=useRef<HTMLFormElement>(null);
+ const {toast,clearToasts}=useAlert();
+ const formScope='raw-clay-form';
  const [typeId,setTypeId]=useState(String(doc?.data.clayTypeId??''));
  const [existing,setExisting]=useState(doc?.imageIds??[]),[files,setFiles]=useState<File[]>([]),[localError,setLocalError]=useState(''),[saving,setSaving]=useState(false);
  const data=doc?.data,correcting=doc?.status==='confirmed',locked=busy||saving||retryPending;
  const colored=state.clay_types.find(t=>t.id===Number(typeId))?.code==='COLORED';
  const choices=state.employees.filter(e=>e.active||e.id===data?.employeeId);
  if(data?.employeeId&&!choices.some(e=>e.id===data.employeeId))choices.push({id:data.employeeId,name:data.employeeName??`#${data.employeeId}`,active:false});
- return <Modal title={`${correcting?'แก้ไข':doc?'แก้ร่าง':'เพิ่ม'}${kindLabels[kind]}${doc?` · ${doc.number}`:''}`} onClose={onClose} busy={locked} guardDismissal size={kind==='receipt'?'lg':'md'}>
-  <form noValidate onSubmit={async e=>{
-   e.preventDefault();if(locked)return;setLocalError('');setSaving(true);
+ useEffect(()=>()=>clearToasts(formScope),[clearToasts]);
+ useEffect(()=>{
+  if(!error)return;
+  scrollFormToAlert(formRef.current);
+  const copy=splitAlertCopy(error,'บันทึกไม่สำเร็จ');
+  if(conflict||Boolean(duplicateWarning))toast.warning(copy.title,copy.detail,{scope:formScope});
+  else toast.error(copy.title,copy.detail,{scope:formScope});
+ },[error,conflict,duplicateWarning,toast]);
+ const close=()=>{clearToasts(formScope);onClose();};
+ const activeError=localError||error;
+ const activeTone=!localError&&(conflict||Boolean(duplicateWarning))?'warning':'error';
+ return <Modal title={`${correcting?'แก้ไข':doc?'แก้ร่าง':'เพิ่ม'}${kindLabels[kind]}${doc?` · ${doc.number}`:''}`} onClose={close} busy={locked} guardDismissal size={kind==='receipt'?'lg':'md'}>
+  <form ref={formRef} noValidate onSubmit={async e=>{
+   e.preventDefault();if(locked)return;setLocalError('');clearToasts(formScope);setSaving(true);
    try{
     const f=new FormData(e.currentTarget,(e.nativeEvent as SubmitEvent).submitter),action=correcting?'correct':text(f,'submitAction')==='confirm'?'confirm':'save';
     const next=readClayForm(f,kind,action!=='save',colored);
@@ -52,12 +69,12 @@ export default function ClayForm({retryPending=false,conflict=false,reconciliati
      images=[...existing.map(id=>({id})),...await Promise.all(files.map(imagePayload))];
     }
     const command:ClayCommand={action,payload:{kind,...(doc?{id:doc.id}:{}),data:next,...(images?{images}:{}),...(correcting?{reason:text(f,'reason')}:{})}};
-    if(await onSave(command))onClose();
-   }catch(cause){setLocalError(cause instanceof Error?cause.message:'บันทึกไม่สำเร็จ');}finally{setSaving(false);}
+    if(await onSave(command))close();
+   }catch(cause){const msg=cause instanceof Error?cause.message:'บันทึกไม่สำเร็จ';setLocalError(msg);scrollFormToAlert(formRef.current);const copy=splitAlertCopy(msg,'บันทึกไม่สำเร็จ');toast.error(copy.title,copy.detail,{scope:formScope});}finally{setSaving(false);}
   }}>
    <div className="modal-body">
-    {(localError||error)&&<div className="error-banner" role="alert"><div>{localError||error}{error&&conflict&&<p className="helper">ข้อมูลที่กรอกยังอยู่ หากมีผู้อื่นแก้ไข กรุณาโหลดล่าสุดแล้วตรวจทานก่อนส่งอีกครั้ง</p>}</div>{error&&conflict&&<button type="button" className="button secondary" disabled={locked} onClick={()=>void onReload()}>ตรวจฉบับล่าสุดก่อนบันทึก</button>}</div>}
-    {retryPending&&<aside className="error-banner" role="alert"><span>ยังไม่ทราบผลบันทึก กรุณาลองคำขอเดิมก่อนทำรายการอื่น</span><button type="button" className="button primary" disabled={busy||saving} onClick={onRetry}>ลองคำขอเดิมอีกครั้ง</button></aside>}
+    {activeError&&<InlineAlert tone={activeTone} {...splitAlertCopy(activeError,'บันทึกไม่สำเร็จ')} action={error&&conflict?<button type="button" className="button secondary" disabled={locked} onClick={()=>void onReload()}>ตรวจฉบับล่าสุดก่อนบันทึก</button>:undefined}>{error&&conflict&&<p className="helper">ข้อมูลที่กรอกยังอยู่ หากมีผู้อื่นแก้ไข กรุณาโหลดล่าสุดแล้วตรวจทานก่อนส่งอีกครั้ง</p>}</InlineAlert>}
+    {retryPending&&<InlineAlert tone="error" title="ยังไม่ทราบผลบันทึก" detail="กรุณาลองคำขอเดิมก่อนทำรายการอื่น" action={<button type="button" className="button primary" disabled={busy||saving} onClick={onRetry}>ลองคำขอเดิมอีกครั้ง</button>} />}
     <fieldset className="pressing-fieldset" disabled={locked}>
      {!correcting&&<p className="helper">ร่างบันทึกเท่าที่มีได้โดยไม่เปลี่ยนยอดสต็อก ต้องกรอกข้อมูลให้ครบก่อนยืนยัน</p>}
      {reconciliation}

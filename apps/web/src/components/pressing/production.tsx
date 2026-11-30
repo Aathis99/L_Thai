@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { InlineAlert } from "../alert/inline-alert";
 import { formatEmployeeName } from "../../lib/employee-names";
 import {
   bangkokDate,
@@ -330,20 +331,24 @@ function EntryDetailModal({
         )}
         <h3>ประวัติการแก้ยอด</h3>
         {historyError ? (
-          <div className="error-banner" role="alert">
-            <span>{historyError}</span>
-            <button
-              type="button"
-              className="quiet"
-              onClick={() => {
-                setHistoryError("");
-                setHistory(null);
-                setAttempt((current) => current + 1);
-              }}
-            >
-              ลองใหม่
-            </button>
-          </div>
+          <InlineAlert
+            tone="error"
+            title="โหลดประวัติไม่สำเร็จ"
+            detail={historyError}
+            action={
+              <button
+                type="button"
+                className="button secondary"
+                onClick={() => {
+                  setHistoryError("");
+                  setHistory(null);
+                  setAttempt((current) => current + 1);
+                }}
+              >
+                ลองใหม่
+              </button>
+            }
+          />
         ) : history === null ? (
           <p role="status">กำลังโหลดประวัติ…</p>
         ) : history.length ? (
