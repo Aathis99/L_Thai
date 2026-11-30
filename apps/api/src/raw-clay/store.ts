@@ -2,8 +2,8 @@ import {createHash} from 'node:crypto';
 import {all,one,audit,type Db} from '../database.js';
 import {fail,text} from '../auth.js';
 import {encodeImage} from './images.js';
-import {replay,validateData,calculateLedger,kg,type Allocation,type Document,type Kind,type Movement} from './model.js';
-import {belongsTo,normalizeName,readLedger,supplierFamily} from './supplier-ledger.js';
+import {replay,validateData,calculateLedger,compareLedgerPosition,kg,pileKey,type Allocation,type Data,type Document,type Kind,type Movement,type Stock} from './model.js';
+import {belongsTo,normalizeName,readLedger,supplierFamily,type LedgerSnapshot} from './supplier-ledger.js';
 
 export async function detail(db:Db,id:number){
  const snapshot=await readLedger(db);
@@ -83,6 +83,83 @@ export async function state(db:Db,q:Record<string,any>){
   stock:replay(docs,undefined,undefined,snapshot.merges).filter(stockFilter),summary:replay(docs,q.from,q.to,snapshot.merges).filter(stockFilter),
   clay_types:await all(db,'SELECT id,code,name,active FROM clay_types ORDER BY id'),clay_colors:await all(db,'SELECT id,code,name,active FROM clay_colors ORDER BY id'),employees:await all(db,`SELECT id,concat_ws(' ',nullif(prefix,''),first_name,nullif(last_name,'')) name,active FROM employees WHERE archived=0 ORDER BY code`)};
 }
+async function prepareDocumentData(db:Db,snapshot:LedgerSnapshot,mode:string,kind:Kind,old:Document|undefined,proposed:Data|undefined):Promise<Data>{
+ if(mode==='cancel')return {...old!.data};
+ const input={...(proposed??old?.data??{})};
+ if(kind==='adjustment')input.occurredAt=old?.status==='confirmed'?old.data.occurredAt:new Date().toLocaleString('sv-SE',{timeZone:'Asia/Bangkok'}).replace(' ','T').slice(0,16)+':00+07:00';
+ const retainingLegacy=mode==='correct'&&old?.status==='confirmed'&&!old.data.supplierId;
+ const data=validateData(kind,input,mode==='confirm'||mode==='correct',retainingLegacy);
+ const split=old?.data.openingAllocations;
+ if(retainingLegacy&&data.supplierId==null){
+  if(old?.data.supplierId!==undefined)data.supplierId=old.data.supplierId;
+  else delete data.supplierId;
+  if(old?.data.supplier!==undefined)data.supplier=old.data.supplier;
+  else delete data.supplier;
+ }
+ if(split){
+  if(data.supplierId!=null||data.clayTypeId!==old!.data.clayTypeId||data.clayColorId!==(old!.data.clayColorId??null)||kg(data.countedKg)!==kg(old!.data.countedKg))
+   fail('การแก้ไขต้องรักษาประเภทดินและยอดจัดสรรตั้งต้นของทุกผู้ขาย',409);
+  data.openingAllocations=split;
+ }else if(data.supplierId!==undefined&&data.supplierId!==null){
+  const seller=snapshot.suppliers.find(s=>s.id===data.supplierId);
+  if(!seller)fail('กรุณาเลือกผู้ขายจากทะเบียน');
+  const keepSnapshot=mode==='correct'&&old?.data.supplierId===seller.id;
+  if(seller.mergedInto){
+   const merge=snapshot.merges.find(m=>m.sourceId===seller.id)!;
+   const historical=mode==='correct'&&old?.status==='confirmed'&&
+    compareLedgerPosition(data.occurredAt,old.sequence??old.id,merge.occurredAt,merge.sequence)<0;
+   if(!historical)fail('รายการใหม่หรือรายการหลังการรวมต้องเลือกผู้ขายหลัก',409);
+  }else if(kind==='receipt'&&!seller.accepting&&!keepSnapshot)fail('ผู้ขายนี้ไม่เปิดรับรายการนี้',409);
+  data.supplier=keepSnapshot?old!.data.supplier:seller.name;
+ }else if(!retainingLegacy&&(mode==='confirm'||mode==='correct'||data.supplier)){
+  fail('กรุณาเลือกผู้ขายจากทะเบียน');
+ }
+
+ if(mode==='confirm'||mode==='correct'){
+  const clay=await one(db,'SELECT * FROM clay_types WHERE id=$1',[data.clayTypeId]);if(!clay||(!clay.active&&old?.data.clayTypeId!==data.clayTypeId))fail('ประเภทดินไม่พร้อมใช้งาน');
+  if(clay.code==='COLORED'){const color=await one(db,'SELECT * FROM clay_colors WHERE id=$1',[data.clayColorId]);if(!color||(!color.active&&old?.data.clayColorId!==data.clayColorId))fail('กรุณาเลือกสีดินที่ใช้งาน');data.clayColorName=old?.status==='confirmed'&&old.data.clayTypeId===data.clayTypeId&&old.data.clayColorId===data.clayColorId?old.data.clayColorName:color.name;}else if(data.clayColorId)fail('ดินประเภทนี้ไม่ใช้สีดิน');
+  const emp=await one(db,`SELECT id,concat_ws(' ',nullif(prefix,''),first_name,nullif(last_name,'')) name,active,archived FROM employees WHERE id=$1`,[data.employeeId]);if(!emp||((!emp.active||emp.archived)&&old?.data.employeeId!==data.employeeId))fail('พนักงานไม่พร้อมใช้งาน');
+  data.employeeName=old?.status==='confirmed'&&old.data.employeeId===data.employeeId?old.data.employeeName:emp.name;data.clayTypeName=old?.status==='confirmed'&&old.data.clayTypeId===data.clayTypeId?old.data.clayTypeName:clay.name;
+ }
+ return data;
+}
+
+export async function correctionPreview(db:Db,body:any,requireAdjustment:()=>void){
+ if(!body||!Number.isSafeInteger(body.revision)||body.revision<0||!Number.isSafeInteger(body.id)||body.id<=0||
+  !body.data||typeof body.data!=='object'||Array.isArray(body.data))fail('คำขอไม่ถูกต้อง');
+ const snapshot=await readLedger(db);
+ const old=snapshot.documents.find(d=>d.id===body.id);
+ if(!old)fail('ไม่พบเอกสาร',404);
+ if(old.kind==='adjustment')requireAdjustment();
+ if(body.revision!==snapshot.revision)fail('ข้อมูลเปลี่ยนแล้ว กรุณาโหลดข้อมูลล่าสุด โดยเก็บค่าที่กรอกไว้',409);
+ if(old.status!=='confirmed')fail('สถานะเอกสารเปลี่ยนแล้ว',409);
+
+ const data=await prepareDocumentData(db,snapshot,'correct',old.kind,old,body.data);
+ const proposed={...old,data};
+ const previous=calculateLedger(snapshot.documents,snapshot.merges);
+ const next=calculateLedger(snapshot.documents.filter(d=>d.id!==old.id).concat(proposed),snapshot.merges);
+ const before:Stock[]=[],after:Stock[]=[];
+ const previousStock=new Map(previous.stock.map(s=>[pileKey(s),s]));
+ const nextStock=new Map(next.stock.map(s=>[pileKey(s),s]));
+ const emptyStock=({clayTypeId,clayColorId,supplierId}:Stock):Stock=>({
+  clayTypeId,clayColorId,supplierId,receivedKg:'0.000',issuedKg:'0.000',
+  adjustmentKg:'0.000',balanceKg:'0.000',openingKg:'0.000',
+ });
+ for(const key of new Set([...previousStock.keys(),...nextStock.keys()])){
+  const a=previousStock.get(key),b=nextStock.get(key);
+  if(JSON.stringify(a)===JSON.stringify(b))continue;
+  before.push(a??emptyStock(b!));
+  after.push(b??emptyStock(a!));
+ }
+
+ const counts=new Set(snapshot.documents.filter(d=>d.kind==='adjustment').map(d=>d.id));
+ const movementKey=(m:Movement)=>m.documentId+':'+pileKey(m);
+ const previousMovements=new Map(previous.movements.map(m=>[movementKey(m),JSON.stringify(m)]));
+ const movements=next.movements.filter(m=>m.documentId===old.id||
+  (counts.has(m.documentId)&&previousMovements.get(movementKey(m))!==JSON.stringify(m)));
+ return {revision:snapshot.revision,before,after,movements};
+}
+
 function actionPermission(actionName:string,kind:Kind):string{if(actionName==='correct'||actionName==='cancel')return 'raw_clay.correct';if(actionName==='confirm')return 'raw_clay.confirm';return kind==='adjustment'?'raw_clay.adjust':'raw_clay.record';}
 export async function action(db:Db,body:any,actor:{id:number;username:string;permissions:string[]}){
  if(!body||!/^[-a-fA-F0-9]{36}$/.test(body.requestId||'')||!['save','confirm','correct','cancel'].includes(body.action)||!body.payload||typeof body.payload!=='object')fail('คำขอไม่ถูกต้อง');
@@ -99,43 +176,7 @@ export async function action(db:Db,body:any,actor:{id:number;username:string;per
  const mode=body.action;
  if(mode==='confirm'&&(p.data!==undefined||p.images!==undefined)&&!actor.permissions.includes(kind==='adjustment'?'raw_clay.adjust':'raw_clay.record'))fail('คุณไม่มีสิทธิ์แก้ข้อมูลหรือภาพขณะยืนยัน',403);const reason=mode==='correct'||mode==='cancel'?text(p.reason,'เหตุผล',true,2000):'';
  if(mode==='save'&&old&&old.status!=='draft'||mode==='confirm'&&(!old||old.status!=='draft')||mode==='correct'&&old?.status!=='confirmed'||mode==='cancel'&&(!old||old.status==='cancelled'))fail('สถานะเอกสารเปลี่ยนแล้ว',409);
- const input={...(p.data??old?.data??{})};if(kind==='adjustment')input.occurredAt=old?.status==='confirmed'?old.data.occurredAt:new Date().toLocaleString('sv-SE',{timeZone:'Asia/Bangkok'}).replace(' ','T').slice(0,16)+':00+07:00';
- const retainingLegacy=mode==='correct'&&old?.status==='confirmed'&&!old.data.supplierId;
- let data=mode==='cancel'?{...old!.data}:validateData(kind,input,mode==='confirm'||mode==='correct',retainingLegacy);
- if(mode!=='cancel'){
-  const split=old?.data.openingAllocations;
-  if(retainingLegacy&&data.supplierId==null){
-   if(old?.data.supplierId!==undefined)data.supplierId=old.data.supplierId;
-   else delete data.supplierId;
-   if(old?.data.supplier!==undefined)data.supplier=old.data.supplier;
-   else delete data.supplier;
-  }
-  if(split){
-   if(data.supplierId!=null||data.clayTypeId!==old!.data.clayTypeId||data.clayColorId!==(old!.data.clayColorId??null)||kg(data.countedKg)!==kg(old!.data.countedKg))
-    fail('การแก้ไขต้องรักษาประเภทดินและยอดจัดสรรตั้งต้นของทุกผู้ขาย',409);
-   data.openingAllocations=split;
-  }else if(data.supplierId!==undefined&&data.supplierId!==null){
-   const seller=snapshot.suppliers.find(s=>s.id===data.supplierId);
-   if(!seller)fail('กรุณาเลือกผู้ขายจากทะเบียน');
-   const keepSnapshot=mode==='correct'&&old?.data.supplierId===seller.id;
-   if(seller.mergedInto){
-    const merge=snapshot.merges.find(m=>m.sourceId===seller.id)!;
-    const minutes=Math.floor(Date.parse(data.occurredAt)/60000)-Math.floor(Date.parse(merge.occurredAt)/60000);
-    const historical=mode==='correct'&&old?.status==='confirmed'&&(minutes<0||minutes===0&&(old.sequence??old.id)<merge.sequence);
-    if(!historical)fail('รายการใหม่หรือรายการหลังการรวมต้องเลือกผู้ขายหลัก',409);
-   }else if(kind==='receipt'&&!seller.accepting&&!keepSnapshot)fail('ผู้ขายนี้ไม่เปิดรับรายการนี้',409);
-   data.supplier=keepSnapshot?old!.data.supplier:seller.name;
-  }else if(!retainingLegacy&&(mode==='confirm'||mode==='correct'||data.supplier)){
-   fail('กรุณาเลือกผู้ขายจากทะเบียน');
-  }
- }
- if(kind==='adjustment'){if(old?.status==='confirmed')data.occurredAt=old.data.occurredAt;else if(mode==='confirm'||mode==='save')data.occurredAt=new Date().toLocaleString('sv-SE',{timeZone:'Asia/Bangkok'}).replace(' ','T').slice(0,16)+':00+07:00';}
- if(mode==='confirm'||mode==='correct'){
-  const clay=await one(db,'SELECT * FROM clay_types WHERE id=$1',[data.clayTypeId]);if(!clay||(!clay.active&&old?.data.clayTypeId!==data.clayTypeId))fail('ประเภทดินไม่พร้อมใช้งาน');
-  if(clay.code==='COLORED'){const color=await one(db,'SELECT * FROM clay_colors WHERE id=$1',[data.clayColorId]);if(!color||(!color.active&&old?.data.clayColorId!==data.clayColorId))fail('กรุณาเลือกสีดินที่ใช้งาน');data.clayColorName=old?.status==='confirmed'&&old.data.clayTypeId===data.clayTypeId&&old.data.clayColorId===data.clayColorId?old.data.clayColorName:color.name;}else if(data.clayColorId)fail('ดินประเภทนี้ไม่ใช้สีดิน');
-  const emp=await one(db,`SELECT id,concat_ws(' ',nullif(prefix,''),first_name,nullif(last_name,'')) name,active,archived FROM employees WHERE id=$1`,[data.employeeId]);if(!emp||((!emp.active||emp.archived)&&old?.data.employeeId!==data.employeeId))fail('พนักงานไม่พร้อมใช้งาน');
-  data.employeeName=old?.status==='confirmed'&&old.data.employeeId===data.employeeId?old.data.employeeName:emp.name;data.clayTypeName=old?.status==='confirmed'&&old.data.clayTypeId===data.clayTypeId?old.data.clayTypeName:clay.name;
- }
+ const data=await prepareDocumentData(db,snapshot,mode,kind,old,p.data);
  let imageIds=old?.imageIds||[];if(p.images!==undefined){if(!Array.isArray(p.images)||p.images.length>3)fail('แนบภาพได้ไม่เกิน 3 รูป');imageIds=[];}
  if(kind==='receipt'&&(mode==='confirm'||mode==='correct')&&(p.images??imageIds).length<1)fail('ใบรับที่ยืนยันต้องมีภาพ 1–3 รูป');
  if(kind!=='receipt'&&p.images?.length)fail('แนบภาพเฉพาะใบรับดิน');

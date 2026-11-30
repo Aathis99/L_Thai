@@ -21,6 +21,7 @@ async function fixture(t:TestContext) {
  }
  const supplier=(action:string,payload:any,cookie?:string)=>command(supplierPath,action,payload,cookie);
  const doc=(action:string,payload:any)=>command('/raw-clay/action',action,payload);
+ const preview=(id:number,data:unknown,cookie?:string,at=revision)=>f.call('/raw-clay/preview','POST',{id,data,revision:at},cookie);
  async function add(name:string) {
   const r=await supplier('create',{name});
   assert.equal(r.status,200,JSON.stringify(r.body));
@@ -35,8 +36,103 @@ async function fixture(t:TestContext) {
   await f.pool.query("INSERT INTO users(username,name,password_hash,role_id) SELECT $1,$1,password_hash,$2 FROM users WHERE username='tile-admin'",[username,role]);
   return (await f.call('/login','POST',{username,password:'tile-test-password-only'})).cookie;
  }
- return {...f,supplierPath,supplier,add,doc,data,draft,loginWith,revision:()=>revision};
+ async function refreshRevision(){revision=(await f.call('/raw-clay/state')).body.revision;}
+ return {...f,supplierPath,supplier,add,doc,preview,data,draft,loginWith,refreshRevision,revision:()=>revision};
 }
+
+async function previewStorage(f:Awaited<ReturnType<typeof fixture>>){
+ const result=await f.pool.query(`SELECT
+  (SELECT jsonb_agg(d ORDER BY id) FROM raw_clay_documents d) documents,
+  (SELECT jsonb_agg(r ORDER BY id) FROM raw_clay_revisions r) revisions,
+  (SELECT jsonb_agg(i ORDER BY id) FROM raw_clay_images i) images,
+  (SELECT jsonb_agg(s ORDER BY id) FROM raw_clay_state s) state,
+  (SELECT jsonb_agg(o ORDER BY document_id) FROM raw_clay_opening_allocations o) allocations,
+  (SELECT jsonb_agg(r ORDER BY request_id) FROM raw_clay_requests r) requests,
+  (SELECT jsonb_agg(a ORDER BY id) FROM audit a) audit,
+  (SELECT jsonb_agg(s ORDER BY sequencename) FROM pg_sequences s WHERE schemaname=current_schema()) sequences`);
+ return result.rows[0];
+}
+
+test('correction preview replays both supplier piles through their count checkpoints without writing',async t=>{
+ const f=await fixture(t);
+ const a=await f.add('Cedar'),b=await f.add('Granite'),c=await f.add('Willow');
+ const confirm=async(kind:string,data:any)=>{
+  const result=await f.doc('confirm',{id:await f.draft(kind,data)});
+  assert.equal(result.status,200,JSON.stringify(result.body));
+  return result.body.document;
+ };
+ const receipt=await confirm('receipt',{supplierId:a});
+ await confirm('receipt',{supplierId:b,netKg:'80'});
+ await confirm('receipt',{supplierId:c,netKg:'7'});
+ t.mock.timers.enable({apis:['Date'],now:new Date('2026-01-02T12:00:00+07:00')});
+ const countA=await confirm('adjustment',{supplierId:a,countedKg:'60',reason:'count'});
+ const countB=await confirm('adjustment',{supplierId:b,countedKg:'90',reason:'count'});
+ const proposed={...receipt.data,supplierId:b,netKg:'110'};
+ const storage=await previewStorage(f);
+ const preview=await f.preview(receipt.id,proposed);
+ assert.equal(preview.status,200,JSON.stringify(preview.body));
+ assert.deepEqual(await previewStorage(f),storage);
+ const stock=(rows:any[])=>rows.map(s=>[s.supplierId,s.receivedKg,s.adjustmentKg,s.balanceKg,s.issuedKg,s.openingKg]);
+ assert.equal(preview.body.revision,f.revision());
+ assert.deepEqual(stock(preview.body.before),[[a,'100.000','-40.000','60.000','0.000','0.000'],[b,'80.000','10.000','90.000','0.000','0.000']]);
+ assert.deepEqual(stock(preview.body.after),[[a,'0.000','60.000','60.000','0.000','0.000'],[b,'190.000','-100.000','90.000','0.000','0.000']]);
+ assert.deepEqual(preview.body.movements.map((m:any)=>[m.documentId,m.supplierId,m.beforeKg,m.deltaKg,m.afterKg]),[
+  [receipt.id,b,'0.000','110.000','110.000'],[countA.id,a,'0.000','60.000','60.000'],[countB.id,b,'190.000','-100.000','90.000'],
+ ]);
+ assert.equal((await f.doc('correct',{id:receipt.id,data:proposed,reason:'supplier on bill'})).status,200);
+ const corrected=await f.call('/raw-clay/state');
+ assert.deepEqual(preview.body.after,preview.body.after.map((s:any)=>corrected.body.stock.find((p:any)=>p.supplierId===s.supplierId)));
+ for(const m of preview.body.movements){
+  const detail=await f.call('/raw-clay/documents/'+m.documentId);
+  assert.deepEqual(detail.body.currentMovements,[m]);
+ }
+});
+
+test('preview fills missing pile sides with zeros and excludes unchanged stock',async t=>{
+ const f=await fixture(t);
+ const a=await f.add('Cedar'),b=await f.add('Granite');
+ const id=await f.draft('receipt',{supplierId:a});
+ const saved=await f.doc('confirm',{id});assert.equal(saved.status,200);
+ const data=saved.body.document.data;
+ const moved=await f.preview(id,{...data,supplierId:b});
+ assert.equal(moved.status,200,JSON.stringify(moved.body));
+ const zero={clayTypeId:data.clayTypeId,clayColorId:null,receivedKg:'0.000',issuedKg:'0.000',adjustmentKg:'0.000',balanceKg:'0.000',openingKg:'0.000'};
+ assert.deepEqual(moved.body.before.find((p:any)=>p.supplierId===b),{...zero,supplierId:b});
+ assert.deepEqual(moved.body.after.find((p:any)=>p.supplierId===a),{...zero,supplierId:a});
+ assert.deepEqual(moved.body.before.map((p:any)=>p.supplierId),moved.body.after.map((p:any)=>p.supplierId));
+ const notes=await f.preview(id,{...data,notes:'checked'});
+ assert.equal(notes.status,200);
+ assert.deepEqual(notes.body.before,[]);
+ assert.deepEqual(notes.body.after,[]);
+ assert.deepEqual(notes.body.movements,(await f.call('/raw-clay/documents/'+id)).body.currentMovements);
+ const issue=await f.draft('issue',{supplierId:a,quantityKg:'1'});
+ assert.equal((await f.doc('confirm',{id:issue})).status,200);
+ const storage=await previewStorage(f);
+ assert.equal((await f.preview(id,{...data,supplierId:b})).status,409);
+ assert.deepEqual(await previewStorage(f),storage);
+});
+
+test('preview enforces correction permissions, revision, status and proposed data without writing',async t=>{
+ const f=await fixture(t);
+ const a=await f.add('Cedar');
+ const draft=await f.draft('adjustment',{supplierId:a,countedKg:'55',reason:'count'});
+ const id=await f.draft('adjustment',{supplierId:a,countedKg:'50',reason:'count'});
+ const saved=await f.doc('confirm',{id});assert.equal(saved.status,200);
+ const data=saved.body.document.data;
+ const reader=await f.loginWith('reader',['raw_clay.read']);
+ const corrector=await f.loginWith('corrector',['raw_clay.read','raw_clay.correct']);
+ const adjuster=await f.loginWith('adjuster',['raw_clay.correct','raw_clay.adjust']);
+ const storage=await previewStorage(f);
+ for(const role of [reader,corrector,adjuster])assert.equal((await f.preview(id,data,role)).status,403);
+ assert.equal((await f.preview(id,data,undefined,f.revision()-1)).status,409);
+ assert.equal((await f.preview(draft,data)).status,409);
+ assert.equal((await f.preview(999,data)).status,404);
+ assert.equal((await f.preview(1.5,data)).status,400);
+ for(const input of [null,[],{...data,countedKg:'1.1234'},{...data,supplierId:0}]){
+  assert.equal((await f.preview(id,input)).status,400);
+ }
+ assert.deepEqual(await previewStorage(f),storage);
+});
 
 test('supplier commands share permissions, revision and idempotency; exact and similar names require different decisions',async t=>{
  const f=await fixture(t);
@@ -110,6 +206,15 @@ test('opening split preserves original document and history and is idempotent, a
  await split();await assert.rejects(split('59'));await assert.rejects(split('60','b'.repeat(64)));
  const state=(await f.call('/raw-clay/state')).body;assert.equal(state.revision,revision);assert.equal(state.total,1);assert.deepEqual(state.stock.map((s:any)=>s.balanceKg),['60.000','40.000']);
  const details=(await f.call('/raw-clay/documents/1')).body;assert.deepEqual(details.history[0].document,{...original,createdBy:'original'});assert.equal(details.currentMovements.length,2);
+ const storage=await previewStorage(f);
+ const proposed={...original.data,notes:'checked',supplier:'client display string',occurredAt:'2026-01-02T12:00:00+07:00'};
+ const openingPreview=await f.preview(1,proposed,undefined,revision);
+ assert.equal(openingPreview.status,200,JSON.stringify(openingPreview.body));
+ assert.deepEqual(openingPreview.body,{revision,before:[],after:[],movements:details.currentMovements});
+ assert.equal((await f.preview(1,{...proposed,supplierId:a},undefined,revision)).status,409);
+ assert.equal((await f.preview(1,{...proposed,supplierId:false},undefined,revision)).status,400);
+ assert.equal((await f.preview(1,{...proposed,countedKg:'101'},undefined,revision)).status,409);
+ assert.deepEqual(await previewStorage(f),storage);
  for(const supplierId of [a,b])assert.deepEqual((await f.call('/raw-clay/state?supplierId='+supplierId)).body.documents.map((d:any)=>d.id),[1]);
  const preview=await f.call('/raw-clay/suppliers/merge-preview?id='+a+'&targetId='+b);
  assert.deepEqual(preview.body.documents.map((d:any)=>d.id),[1]);
@@ -149,8 +254,11 @@ test('HTTP report and detail replay both supplier checkpoints through merge and 
  assert.equal((await change(a,'120')).status,200); // explicitly restore the pre-merge origin on the corrected receipt
  const across=await f.doc('correct',{id:receipt.id,reason:'change day',data:{...receipt.data,occurredAt:'2026-01-05T12:00:00+07:00'}});
  assert.equal(across.status,409);
+ assert.equal((await f.preview(receipt.id,{...receipt.data,supplierId:a,netKg:'130'})).status,200);
+ assert.equal((await f.preview(receipt.id,{...receipt.data,supplierId:a,occurredAt:'2026-01-05T12:00:00+07:00'})).status,409);
  const afterBoundary=await confirm('receipt',{supplierId:b,occurredAt:'2026-01-04T13:00:00+07:00'});
  assert.equal((await f.doc('correct',{id:afterBoundary.id,reason:'wrong original',data:{...afterBoundary.data,supplierId:a}})).status,409);
+ assert.equal((await f.preview(afterBoundary.id,{...afterBoundary.data,supplierId:a})).status,409);
  const audit=await f.call('/raw-clay/suppliers/'+a+'/history');assert.equal(audit.status,200);
  assert.ok(audit.body.history.some((h:any)=>h.action==='merge'&&h.actor==='tile-admin'&&h.reason==='duplicate registrations'&&h.afterValue.mergedInto===b));
 });
@@ -239,6 +347,20 @@ test('opening movement history attributes the split to allocation evidence even 
   [1,first.openingAllocation.revision,'allocation auditor',first.openingAllocation.at,f.b]
  ]);
 });
+
+test('correction preview reports each affected allocation on a split count checkpoint',async t=>{
+ const f=await legacyOpening(t);await f.split();
+ await f.refreshRevision();
+ const id=await f.draft('receipt',{supplierId:f.a,occurredAt:'2026-01-01T11:00:00+07:00',netKg:'10'});
+ const confirmed=await f.doc('confirm',{id});
+ assert.equal(confirmed.status,200,JSON.stringify(confirmed.body));
+ const proposed={...confirmed.body.document.data,supplierId:f.b};
+ const preview=await f.preview(id,proposed);
+ assert.equal(preview.status,200,JSON.stringify(preview.body));
+ assert.deepEqual(preview.body.movements.map((m:any)=>[m.documentId,m.supplierId,m.beforeKg,m.deltaKg,m.afterKg]),[
+  [id,f.b,'0.000','10.000','10.000'],[1,f.a,'0.000','60.000','60.000'],[1,f.b,'10.000','30.000','40.000'],
+ ]);
+});
 test('merge rejects compensating future counts and uses the boundary stock for its audit',async t=>{
  const f=await fixture(t);const a=await f.add('Maple');const b=await f.add('Slate');
  t.mock.timers.enable({apis:['Date'],now:new Date('2026-01-01T12:00:00+07:00')});
@@ -278,4 +400,29 @@ test('detail histories and balances share the revision even if another write com
  const result=await detail(db as any,id);assert.equal(interleaved,true);
  assert.deepEqual(JSON.parse(JSON.stringify(result)),expected);
  const fresh=(await f.call('/raw-clay/documents/'+id)).body;assert.equal(fresh.currentMovement.deltaKg,'-70.000');
+});
+
+test('preview keeps its captured revision and balances when a correction commits after the ledger read',async t=>{
+ const f=await fixture(t);const a=await f.add('Maple');
+ const id=await f.draft('receipt',{supplierId:a});
+ const confirmed=await f.doc('confirm',{id});assert.equal(confirmed.status,200);
+ const revision=f.revision();
+ const data={...confirmed.body.document.data,netKg:'120'};
+ let interleaved=false;
+ const db={async query(sql:string,values:unknown[]){
+  const rows=await f.pool.query(sql,values);
+  if(!interleaved&&sql.includes('raw_clay_state')){
+   interleaved=true;
+   assert.equal((await f.doc('correct',{id,data:{...data,netKg:'110'},reason:'revision advances'})).status,200);
+  }
+  return rows;
+ }};
+ const {correctionPreview}=await import('../src/raw-clay/store.js');
+ const result=await correctionPreview(db as any,{id,data,revision},()=>assert.fail('receipt does not require adjustment permission'));
+ assert.equal(interleaved,true);
+ assert.equal(result.revision,revision);
+ assert.deepEqual(result.before.map(s=>s.balanceKg),['100.000']);
+ assert.deepEqual(result.after.map(s=>s.balanceKg),['120.000']);
+ assert.equal((await f.preview(id,data,undefined,revision)).status,409);
+ assert.deepEqual((await f.preview(id,data)).body.before.map((s:any)=>s.balanceKg),['110.000']);
 });

@@ -38,7 +38,7 @@ const minute=(at:string)=>Math.floor(Date.parse(at||'1970-01-01')/60000);
 export function compareLedgerPosition(at:string,sequence:number,otherAt:string,otherSequence:number){
  return minute(at)-minute(otherAt)||sequence-otherSequence;
 }
-const pileKey=(p:Pile)=>[p.clayTypeId,p.clayColorId,p.supplierId].join(':');
+export const pileKey=(p:Pile)=>[p.clayTypeId,p.clayColorId,p.supplierId].join(':');
 export function ordered(docs:Document[]):Document[] {
  return docs.filter(d=>d.status==='confirmed').sort((a,b)=>minute(a.data.occurredAt)-minute(b.data.occurredAt)||(a.sequence??a.id)-(b.sequence??b.id));
 }
