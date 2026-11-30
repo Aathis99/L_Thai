@@ -4,10 +4,20 @@ import { useEffect, useId, useRef, useSyncExternalStore } from "react";
 import { globalAlertStore, type AlertStore } from "../../lib/alerts";
 import { AlertIcon } from "./icons";
 
+export function handleUnexpectedDialogClose(
+  store: AlertStore,
+  closingFromStore: boolean,
+): void {
+  if (!closingFromStore && store.getSnapshot().confirm) {
+    store.resolveConfirm(false);
+  }
+}
+
 export function ConfirmDialogHost({ store = globalAlertStore }: { store?: AlertStore }) {
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   const openerRef = useRef<HTMLElement | null>(null);
+  const closingFromStoreRef = useRef(false);
   const titleId = useId();
   const detailId = useId();
 
@@ -22,12 +32,16 @@ export function ConfirmDialogHost({ store = globalAlertStore }: { store?: AlertS
     const dialog = dialogRef.current;
     if (!dialog) return;
     if (request) {
-      openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
-      if (!dialog.open) dialog.showModal();
+      if (!dialog.open) {
+        openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        dialog.showModal();
+      }
       // Safe default focus on Cancel prevents accidental deletion via Enter.
       cancelRef.current?.focus();
     } else if (dialog.open) {
+      closingFromStoreRef.current = true;
       dialog.close();
+      closingFromStoreRef.current = false;
       openerRef.current?.focus?.();
       openerRef.current = null;
     }
@@ -44,6 +58,7 @@ export function ConfirmDialogHost({ store = globalAlertStore }: { store?: AlertS
         event.preventDefault();
         store.resolveConfirm(false);
       }}
+      onClose={() => handleUnexpectedDialogClose(store, closingFromStoreRef.current)}
     >
       {request && (
         <>

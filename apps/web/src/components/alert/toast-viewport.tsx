@@ -1,8 +1,23 @@
 "use client";
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { createPortal } from "react-dom";
 import { globalAlertStore, type AlertStore, type ToastItem } from "../../lib/alerts";
 import { AlertIcon, CloseIcon } from "./icons";
+
+export function findTopmostModalDialog(
+  doc: Document | null = typeof document !== "undefined" ? document : null,
+): HTMLDialogElement | null {
+  if (!doc) return null;
+  try {
+    const modals = doc.querySelectorAll<HTMLDialogElement>("dialog:modal");
+    if (modals.length > 0) return modals[modals.length - 1];
+  } catch {
+    const openDialogs = doc.querySelectorAll<HTMLDialogElement>("dialog[open]");
+    if (openDialogs.length > 0) return openDialogs[openDialogs.length - 1];
+  }
+  return null;
+}
 
 export function promotePopoverTopLayer(el: HTMLElement | null): void {
   if (!el) return;
@@ -49,7 +64,7 @@ function ToastCard({
   useEffect(() => {
     remainingRef.current = item.durationMs;
     setProgress(1);
-  }, [item.durationMs, item.updatedAt]);
+  }, [item.durationMs, item.updatedAt, item.count]);
 
   useEffect(() => {
     if (item.durationMs <= 0 || paused) return;
@@ -73,7 +88,7 @@ function ToastCard({
         remainingRef.current - (performance.now() - startedAtRef.current),
       );
     };
-  }, [item.id, item.durationMs, item.updatedAt, paused, onDismiss]);
+  }, [item.id, item.durationMs, item.updatedAt, item.count, paused, onDismiss]);
 
   const isError = item.tone === "error";
 
@@ -138,11 +153,39 @@ function ToastCard({
 
 export function ToastViewport({ store = globalAlertStore }: { store?: AlertStore }) {
   const viewportRef = useRef<HTMLDivElement>(null);
+  const [modalHost, setModalHost] = useState<HTMLDialogElement | null>(null);
   const snapshot = useSyncExternalStore(
     store.subscribe,
     store.getSnapshot,
     store.getSnapshot,
   );
+
+  // Portal into the active topmost modal <dialog> so browsers never mark the
+  // Top-Layer toast popover inert while a modal dialog is open.
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const syncHost = () => {
+      const next = findTopmostModalDialog(document);
+      setModalHost((prev) => (prev === next ? prev : next));
+    };
+    syncHost();
+    if (typeof MutationObserver === "undefined" || !document.body) return;
+    const observer = new MutationObserver(syncHost);
+    observer.observe(document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ["open"],
+    });
+    return () => observer.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (typeof document !== "undefined") {
+      const next = findTopmostModalDialog(document);
+      setModalHost((prev) => (prev === next ? prev : next));
+    }
+  }, [snapshot.topLayerTick]);
 
   useEffect(() => {
     if (snapshot.toasts.length > 0) {
@@ -150,13 +193,14 @@ export function ToastViewport({ store = globalAlertStore }: { store?: AlertStore
     } else {
       hidePopoverTopLayer(viewportRef.current);
     }
-  }, [snapshot.toasts.length, snapshot.topLayerTick]);
+  }, [snapshot.toasts.length, snapshot.topLayerTick, modalHost]);
 
-  return (
+  const viewportNode = (
     <div
       ref={viewportRef}
       className="lt-toast-viewport"
       popover="manual"
+      role="region"
       aria-label="การแจ้งเตือนของระบบ"
     >
       <div className="lt-toast-stack">
@@ -170,4 +214,9 @@ export function ToastViewport({ store = globalAlertStore }: { store?: AlertStore
       </div>
     </div>
   );
+
+  if (modalHost && modalHost.isConnected) {
+    return createPortal(viewportNode, modalHost);
+  }
+  return viewportNode;
 }

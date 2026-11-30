@@ -55,7 +55,8 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
   onClose: () => void;
   onChanged: (id: number, change: Change) => Promise<void>;
 }) {
-  const { toast, confirm } = useAlert();
+  const { toast, clearToasts, confirm } = useAlert();
+  const formScope = "color-chart-dialog";
   const ref = useRef<HTMLDialogElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const inFlight = useRef(false);
@@ -68,14 +69,23 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
-    return () => dialog?.close();
-  }, []);
+    return () => {
+      clearToasts(formScope);
+      dialog?.close();
+    };
+  }, [clearToasts]);
+
+  const close = () => {
+    clearToasts(formScope);
+    onClose();
+  };
 
   async function change(action: Change, method: string, suffix = "", data?: unknown) {
     if (!canManage || inFlight.current) return;
     inFlight.current = true;
     setBusy(true);
     setError("");
+    clearToasts(formScope);
     try {
       const body = action.kind === "save" ? action.fields : data;
       const result = await api<{ id: number }>(`${path}${suffix}`, method, body);
@@ -98,7 +108,7 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
           : "ไม่สามารถทำรายการได้";
       setError(msg);
       const copy = splitAlertCopy(msg, "ไม่สามารถทำรายการได้");
-      toast.error(copy.title, copy.detail);
+      toast.error(copy.title, copy.detail, { scope: formScope });
     } finally {
       inFlight.current = false;
       setBusy(false);
@@ -132,11 +142,11 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
   return (
     <dialog ref={ref} className="chart-dialog" aria-labelledby={titleId} onCancel={(event) => {
       event.preventDefault();
-      if (!inFlight.current) onClose();
+      if (!inFlight.current) close();
     }}>
       <div className="modal-head">
         <h2 id={titleId}>{item ? `รายการลำดับ ${item.display_order}` : "เพิ่มรายการชาร์ตสี"}</h2>
-        <button type="button" className="icon-button" aria-label="ปิด" disabled={busy} onClick={onClose}>×</button>
+        <button type="button" className="icon-button" aria-label="ปิด" disabled={busy} onClick={close}>×</button>
       </div>
       <div className="modal-body">
         {error && <InlineAlert tone="error" {...splitAlertCopy(error, "ไม่สามารถทำรายการได้")} />}
@@ -163,8 +173,9 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
               <button type="submit" className="button success" disabled={busy}>{busy ? "กำลังบันทึก…" : "บันทึก"}</button>
               <button type="button" className="button secondary" disabled={busy} onClick={() => {
                 setError("");
+                clearToasts(formScope);
                 if (item) setEditing(false);
-                else onClose();
+                else close();
               }}>ยกเลิก</button>
             </div>
           </form>

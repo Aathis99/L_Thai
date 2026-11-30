@@ -1,6 +1,14 @@
 # สถานะงานล่าสุด
 
-อัปเดต: 26 พฤศจิกายน 2026
+อัปเดต: 30 พฤศจิกายน 2026
+
+## พัฒนาแล้วบน branch `ag_fortest` — ระบบแจ้งเตือนหลักทั้งโปรแกรม (System-Wide Alert)
+
+- ออกแบบและพัฒนาระบบแจ้งเตือนหลักทั้งโปรแกรม LThai ครบทั้ง 6 งานตาม [แบบเต็มระบบแจ้งเตือน](superpowers/specs/2026-11-27-system-alert-design.md), [ADR 0011](adr/0011-native-top-layer-system-alerts.md) และ [แผนพัฒนา](superpowers/plans/2026-11-30-system-alert.md) บน branch `ag_fortest` (เฉพาะฝั่งเว็บ ไม่มี migration หรือการเปลี่ยนแปลง API/ฐานข้อมูล)
+- สิ่งที่พัฒนาแล้ว: `apps/web/src/lib/alerts.ts` (คิว Toast จำกัด 3 อันแบบตัดตัวหายเองก่อน Error ค้าง, dedup `×2`, scope clear, คิว `confirm()`), โทเคน `--info-*` และไอคอน Light/Dark ใน `theme.css` + `alerts.css`, คอมโพเนนต์กลาง `components/alert/*` (`AlertProvider`, `InlineAlert`, `ToastViewport` ที่ใช้ `popover="manual"` + portal เข้าสู่ `dialog:modal` ที่เปิดอยู่เพื่อไม่ให้ถูกเบราว์เซอร์ mark `inert`, และ `ConfirmDialogHost`), ถอด `window.alert()`, `window.confirm()`, `#toast` และคลาส banner เดิมออกจากทุกโมดูลใน `apps/web/src/` ครบทั้งหมด พร้อม static guard test
+- ผลตรวจอิสระทั้ง branch และรอบแก้ไข: แก้ไขครบ 1 Critical (Top-Layer `inert` เมื่อ `<dialog>.showModal()` เปิดอยู่) และ 5 Important (`raw-clay` duplicateWarning dependency churn + uncertain toast ซ้อน, `ChartDialog` scoped toast, `ConfirmDialogHost` `openerRef` + `onClose` fallback, Contrast ป้ายนับ `×N` และไอคอน Warning ใน Light Mode) พร้อม RED→GREEN test ครบทุกจุด
+- ผลตรวจสดหลังแก้ล่าสุด: `npm run typecheck --workspace=@lthai/web` ผ่าน (0 errors), `npm run test --workspace=@lthai/web` ผ่าน **105/105** (รวม `alerts.test.ts`, `alert-components.test.ts`, `raw-clay-panel.test.ts`, `catalog-ui.test.ts`), `npm run build --workspace=@lthai/web` ผ่าน; ยังไม่ได้รันตรวจเบราว์เซอร์ต่อฐานจริงหรือนำขึ้น Docker หลัก 3001 (Docker daemon บนเครื่องปิดอยู่ขณะรัน)
+- ขั้นถัดไป: เปิด Docker/รันเว็บเพื่อตรวจหน้าจอจริง (Light/Dark Mode, Toast เหนือ Modal, Confirm Dialog, Print A4) แล้วรอผู้ใช้ยืนยันก่อนรวม branch หรือนำขึ้นระบบหลัก 3001
 
 ## รอคำสั่งเริ่มพัฒนา — แยกสต็อกวัตถุดิบดินตามประเภทและบริษัท
 

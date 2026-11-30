@@ -59,6 +59,10 @@
     margin-top: 1px;
   }
 
+  .lt-alert[data-tone="warning"] .lt-alert-icon {
+    color: var(--warning-text);
+  }
+
   .lt-alert-content {
     flex: 1;
     min-width: 0;
@@ -117,7 +121,7 @@
     font-weight: 700;
     padding: 1px 7px;
     border-radius: 9999px;
-    background: var(--alert-accent);
+    background: var(--alert-text);
     color: var(--surface);
   }
 

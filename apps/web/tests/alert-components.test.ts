@@ -37,6 +37,7 @@ registerHooks({
 
 const { InlineAlert } = await import("../src/components/alert/inline-alert.tsx");
 const { ToastViewport, promotePopoverTopLayer } = await import("../src/components/alert/toast-viewport.tsx");
+const { ConfirmDialogHost } = await import("../src/components/alert/confirm-dialog.tsx");
 const { useAlert } = await import("../src/components/alert/provider.tsx");
 
 test("InlineAlert renders semantic roles, tone attribute, hidden SVG icon, and dismiss button", () => {
@@ -141,4 +142,65 @@ test("no legacy window.alert, window.confirm, #toast, or old banner classes rema
     }
   }
   assert.deepEqual(violations, []);
+});
+
+test("Critical #1: findTopmostModalDialog selects active topmost modal dialog so ToastViewport is not inert", async () => {
+  const mod = await import("../src/components/alert/toast-viewport.tsx");
+  assert.equal(typeof (mod as any).findTopmostModalDialog, "function");
+  const d1 = { tagName: "DIALOG", open: true } as unknown as HTMLDialogElement;
+  const d2 = { tagName: "DIALOG", open: true } as unknown as HTMLDialogElement;
+  const fakeDoc = {
+    querySelectorAll: (sel: string) => (sel === "dialog:modal" ? [d1, d2] : []),
+  } as unknown as Document;
+  assert.equal((mod as any).findTopmostModalDialog(fakeDoc), d2);
+  const emptyDoc = { querySelectorAll: () => [] } as unknown as Document;
+  assert.equal((mod as any).findTopmostModalDialog(emptyDoc), null);
+});
+
+test("Important #1 & #2: RawClay form avoids duplicateWarning ref churn and clears uncertain toasts cleanly", () => {
+  const formSrc = readFileSync(new URL("../src/components/raw-clay/form.tsx", import.meta.url), "utf8");
+  assert.match(formSrc, /const\s+hasDuplicateWarning\s*=\s*Boolean\(duplicateWarning\)/);
+  assert.doesNotMatch(formSrc, /\[error,\s*conflict,\s*duplicateWarning,\s*toast\]/);
+  assert.match(formSrc, /if\s*\(!error\s*\|\|\s*retryPending\)\s*return;/);
+
+  const panelSrc = readFileSync(new URL("../src/components/raw-clay/panel.tsx", import.meta.url), "utf8");
+  assert.match(panelSrc, /clearToasts\(['"]raw-clay-uncertain['"]\)/);
+  assert.match(panelSrc, /scope:\s*['"]raw-clay-uncertain['"]/);
+});
+
+test("Important #3: ChartDialog scopes error toasts and clears them on retry/close/unmount", () => {
+  const chartSrc = readFileSync(new URL("../src/components/color-chart/panel.tsx", import.meta.url), "utf8");
+  assert.match(chartSrc, /color-chart-dialog/);
+  assert.match(chartSrc, /clearToasts\(formScope\)/);
+  assert.match(chartSrc, /toast\.error\(copy\.title,\s*copy\.detail,\s*\{\s*scope:\s*formScope\s*\}\)/);
+});
+
+test("Important #4: ConfirmDialogHost renders accessible dialog tones and resolves false on unexpected native close", async () => {
+  const store = createAlertStore();
+  const pending = store.confirm({
+    tone: "danger",
+    title: "ยืนยันลบรายการชาร์ตสี",
+    detail: "ไม่สามารถกู้คืนได้",
+    confirmLabel: "ยืนยันลบรายการ",
+  });
+  const html = renderToStaticMarkup(createElement(ConfirmDialogHost, { store }));
+  assert.match(html, /data-tone="danger"/);
+  assert.match(html, /aria-labelledby="/);
+  assert.match(html, /aria-describedby="/);
+  assert.match(html, /button destructive/);
+  assert.match(html, /ยืนยันลบรายการ/);
+  assert.match(html, /ยกเลิก/);
+
+  const confirmMod = await import("../src/components/alert/confirm-dialog.tsx");
+  assert.equal(typeof (confirmMod as any).handleUnexpectedDialogClose, "function");
+  // Unexpected close (not initiated by store) must resolve the active confirm Promise as false.
+  (confirmMod as any).handleUnexpectedDialogClose(store, false);
+  assert.equal(await pending, false);
+  assert.equal(store.getSnapshot().confirm, null);
+});
+
+test("Important #5: warning count badge and warning icon satisfy WCAG contrast tokens in alerts.css", () => {
+  const alertsCss = readFileSync(new URL("../src/app/alerts.css", import.meta.url), "utf8");
+  assert.match(alertsCss, /\.lt-alert-count\s*\{[^}]*background:\s*var\(--alert-text\)/);
+  assert.match(alertsCss, /\.lt-alert\[data-tone="warning"\]\s+\.lt-alert-icon\s*\{[^}]*color:\s*var\(--warning-text\)/);
 });

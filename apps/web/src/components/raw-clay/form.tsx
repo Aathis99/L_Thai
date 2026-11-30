@@ -45,17 +45,18 @@ export default function ClayForm({retryPending=false,conflict=false,reconciliati
  const colored=state.clay_types.find(t=>t.id===Number(typeId))?.code==='COLORED';
  const choices=state.employees.filter(e=>e.active||e.id===data?.employeeId);
  if(data?.employeeId&&!choices.some(e=>e.id===data.employeeId))choices.push({id:data.employeeId,name:data.employeeName??`#${data.employeeId}`,active:false});
+ const hasDuplicateWarning=Boolean(duplicateWarning);
  useEffect(()=>()=>clearToasts(formScope),[clearToasts]);
  useEffect(()=>{
-  if(!error)return;
+  if(!error||retryPending)return;
   scrollFormToAlert(formRef.current);
   const copy=splitAlertCopy(error,'บันทึกไม่สำเร็จ');
-  if(conflict||Boolean(duplicateWarning))toast.warning(copy.title,copy.detail,{scope:formScope});
+  if(conflict||hasDuplicateWarning)toast.warning(copy.title,copy.detail,{scope:formScope});
   else toast.error(copy.title,copy.detail,{scope:formScope});
- },[error,conflict,duplicateWarning,toast]);
+ },[error,conflict,hasDuplicateWarning,retryPending,toast]);
  const close=()=>{clearToasts(formScope);onClose();};
  const activeError=localError||error;
- const activeTone=!localError&&(conflict||Boolean(duplicateWarning))?'warning':'error';
+ const activeTone=!localError&&(conflict||hasDuplicateWarning)?'warning':'error';
  return <Modal title={`${correcting?'แก้ไข':doc?'แก้ร่าง':'เพิ่ม'}${kindLabels[kind]}${doc?` · ${doc.number}`:''}`} onClose={close} busy={locked} guardDismissal size={kind==='receipt'?'lg':'md'}>
   <form ref={formRef} noValidate onSubmit={async e=>{
    e.preventDefault();if(locked)return;setLocalError('');clearToasts(formScope);setSaving(true);
