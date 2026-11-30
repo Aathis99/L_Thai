@@ -2,7 +2,15 @@
 
 อัปเดต: 30 พฤศจิกายน 2026
 
-## รอตรวจรับ QA (จังหวะที่ 1) — รวมโค้ด `main` และ `ag_fortest` บน branch ชั่วคราว `merge/ag-fortest-into-main`
+## ขึ้นระบบหลักแล้ว — รวมโค้ด `main` และ `ag_fortest` (UX/UI Low-Glare Sage + System-Wide Alert + สต็อกวัตถุดิบแยกผู้ขาย)
+
+- ผู้ใช้ตรวจรับบน QA (`3190`) และสั่งเริ่มจังหวะที่ 2 เมื่อ 30 พฤศจิกายน 2026: รวม `merge/ag-fortest-into-main` (`b3192f0`) เข้า `main` แบบ `--no-ff` (`f3e2cca`), push `origin/main`, รีซิงก์ `ag_fortest` ให้ตรง `main` พร้อมลบ branch ชั่วคราว, deploy ขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) และเก็บกวาดชุด QA เรียบร้อย
+- สำรองฐานหลักสดก่อน deploy ที่ `data/backups/merge-release-20261130-152900-399/lthai.dump` (SHA256 `F67483A689E23886805F0CE68817DCCE05B7C9D142F0F95199BD4EDFC875D2A2`, 454 entries) ไม่มี DB migration เพิ่มเติมและไม่มีการ restore QA ทับ `lthai`
+- Build และ deploy `lthai-docker` (`api`, `web`) จาก `main` (`f3e2cca`) บน `D:/LThai`: ทั้ง 3 บริการ (`pg`, `api`, `web`) healthy, `GET http://127.0.0.1:3001/` ตอบ 200, `/api/health` ตอบ `{"ok":true,"database":"postgresql"}`, `/api/raw-clay/state` ปฏิเสธผู้ไม่เข้าสู่ระบบ 401 และตรวจฐาน `lthai` หลัง deploy ยืนยันข้อมูลเดิมครบถ้วน (ผู้ขาย 3 ราย, เอกสาร `RA-2569-000001`, พนักงาน 37 คน, บัญชีผู้ใช้เดิม 1 บัญชี, บัญชี QA = 0)
+- เก็บกวาดชุด QA `lthai-ag-fortest-qa` (`ag-web`, `ag-api`, `ag-pg`, network และ volume `lthai-ag-fortest-qa_ag_fortest_pgdata`) พร้อมลบบัญชีตรวจรับชั่วคราวแล้ว เหลือเฉพาะ `lthai-docker` เป็น stack เดียวของ LThai และคงไฟล์สำรองทั้งรอบ QA และรอบ release ไว้นอก Git
+- ขั้นถัดไป: ใช้งานระบบหลักที่ `http://127.0.0.1:3001` ด้วยบัญชีเดิม หากต้องการออกแบบ UX/UI รอบถัดไปสามารถทำงานต่อบน branch `ag_fortest` ใน worktree `D:/LThai-ag-fortest` ซึ่งรีซิงก์ตรงกับ `main` แล้ว
+
+## ประวัติ QA ก่อนขึ้นหลัก (จังหวะที่ 1) — รวมโค้ด `main` และ `ag_fortest` บน branch ชั่วคราว `merge/ag-fortest-into-main`
 
 - รวมโค้ดจาก `main` (`ef2fa09`, ระบบหลังบ้านและสต็อกวัตถุดิบดินแยกผู้ขาย) เข้ากับ `ag_fortest` (`86d95b2`, ธีม Warm Low-Glare Sage, System-Wide Alert, งานปั๊ม, งานชุบเคลือบ, สกิล และเอกสารออกแบบ) บน branch ชั่วคราว `merge/ag-fortest-into-main` ใน worktree `D:/LThai-ag-fortest` โดยยังไม่แตะ branch `main` หรือระบบหลัก `lthai-docker` (`3001`)
 - สิ่งที่ผสานและปรับแก้:
