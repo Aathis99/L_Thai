@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
-import {replay, type Document, type Kind} from '../src/raw-clay/model.js';
+import {validateData,replay, type Document, type Kind} from '../src/raw-clay/model.js';
 
 function document(id:number,kind:Kind,supplierId:number,amount:string,day:number,clayColorId:number|null=null):Document {
  const at='2026-01-'+String(day).padStart(2,'0')+'T12:00:00+07:00';
@@ -33,4 +33,8 @@ test('confirmed input must identify one supplier even if its display name is pro
  assert.throws(()=>validateData('issue',data,true),/ผู้ขาย/);
  assert.throws(()=>validateData('issue',{...data,supplierId:'1'},true),/ผู้ขาย/);
  assert.doesNotThrow(()=>validateData('issue',{...data,supplierId:1},true));
+});
+test('legacy data validation permits absence of supplier but rejects malformed explicit IDs',()=>{
+ const {data}=document(1,'adjustment',1,'100',1);
+ for(const supplierId of [0,'',false])assert.throws(()=>validateData('adjustment',{...data,employeeId:1,reason:'count',supplierId},true,true),/ผู้ขาย/);
 });

@@ -10,6 +10,7 @@ export function validateData(kind:Kind,input:Data,confirmed:boolean,retainLegacy
  if(!input||typeof input!=='object'||Array.isArray(input))fail('ข้อมูลเอกสารไม่ถูกต้อง');
  const allowed=['clayTypeId','clayColorId','occurredAt','employeeId','supplierId','supplier','billNumber','documentDate','tradeName','netKg','quantityKg','countedKg','weighInAt','weighOutAt','tareKg','grossKg','plateIn','plateOut','missingNote','notes','reason'];
  const d:Data=Object.fromEntries(Object.entries(input).filter(([key])=>allowed.includes(key)));
+ if(d.supplierId!=null&&(!Number.isSafeInteger(d.supplierId)||d.supplierId<=0))fail('กรุณาเลือกผู้ขายจากทะเบียน');
  for(const field of ['netKg','quantityKg','countedKg','tareKg','grossKg'])if(present(d[field])){const n=kg(d[field]);if(field!=='countedKg'&&n<=0)fail('น้ำหนักต้องมากกว่าศูนย์');d[field]=formatKg(n);}
  for(const field of ['supplier','billNumber','tradeName','plateIn','plateOut','missingNote','notes','reason'])if(present(d[field]))d[field]=text(d[field],field,true,field==='notes'||field==='missingNote'||field==='reason'?2000:200);
  for(const field of ['occurredAt','weighInAt','weighOutAt'])if(present(d[field])&&(!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d{1,3})?)?\+07:00$/.test(d[field])||!Number.isFinite(Date.parse(d[field]))||Number(d[field].slice(11,13))>23||Number(d[field].slice(14,16))>59||Number(d[field].slice(17,19)||0)>59||!validDate(d[field].slice(0,10))))fail('วันเวลาต้องเป็นเวลาไทย +07:00');
@@ -18,7 +19,7 @@ export function validateData(kind:Kind,input:Data,confirmed:boolean,retainLegacy
  if(present(d.weighInAt)&&present(d.weighOutAt)&&Date.parse(d.weighOutAt)<Date.parse(d.weighInAt))fail('เวลาชั่งออกต้องไม่ก่อนชั่งเข้า');
  if(present(d.weighOutAt)&&present(d.occurredAt)&&Date.parse(d.occurredAt)<Date.parse(d.weighOutAt))fail('เวลารับโรงงานต้องไม่ก่อนชั่งออก');
  if(confirmed){
-  if(!retainLegacySource&&(!Number.isSafeInteger(d.supplierId)||d.supplierId<=0))fail('กรุณาเลือกผู้ขายจากทะเบียน');
+  if(!retainLegacySource&&d.supplierId==null)fail('กรุณาเลือกผู้ขายจากทะเบียน');
   for(const field of ['clayTypeId','employeeId'])if(!Number.isInteger(d[field])||d[field]<=0)fail('กรุณาเลือกประเภทดินและพนักงาน');
   if(!present(d.occurredAt))fail('กรุณาระบุวันเวลาจริง');
   const required=kind==='receipt'?['billNumber','documentDate','tradeName','netKg']:kind==='issue'?['quantityKg']:['countedKg','reason'];
@@ -34,6 +35,9 @@ export interface Stock extends Pile {receivedKg:string;issuedKg:string;adjustmen
 export interface Movement extends Pile {documentId:number;beforeKg:string;deltaKg:string;afterKg:string;}
 interface Totals extends Pile {received:number;issued:number;adjustment:number;balance:number;opening:number;}
 const minute=(at:string)=>Math.floor(Date.parse(at||'1970-01-01')/60000);
+export function compareLedgerPosition(at:string,sequence:number,otherAt:string,otherSequence:number){
+ return minute(at)-minute(otherAt)||sequence-otherSequence;
+}
 const pileKey=(p:Pile)=>[p.clayTypeId,p.clayColorId,p.supplierId].join(':');
 export function ordered(docs:Document[]):Document[] {
  return docs.filter(d=>d.status==='confirmed').sort((a,b)=>minute(a.data.occurredAt)-minute(b.data.occurredAt)||(a.sequence??a.id)-(b.sequence??b.id));
@@ -43,7 +47,7 @@ export function calculateLedger(docs:Document[],merges:Merge[]=[],from?:string,t
  const events=[
   ...docs.filter(d=>d.status==='confirmed').map(doc=>({at:doc.data.occurredAt as string,sequence:doc.sequence??doc.id,doc})),
   ...merges.map(merge=>({at:merge.occurredAt,sequence:merge.sequence,merge}))
- ].sort((a,b)=>minute(a.at)-minute(b.at)||a.sequence-b.sequence);
+ ].sort((a,b)=>compareLedgerPosition(a.at,a.sequence,b.at,b.sequence));
  const groups=new Map<string,Totals>();
  const movements:Movement[]=[];
  const merged=new Map<number,number>();

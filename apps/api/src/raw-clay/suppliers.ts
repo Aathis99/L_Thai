@@ -1,7 +1,7 @@
 import {createHash} from 'node:crypto';
 import {fail,text} from '../auth.js';
 import {audit,one,type Db} from '../database.js';
-import {calculateLedger,formatKg,kg,type Allocation,type Document,type Stock} from './model.js';
+import {calculateLedger,compareLedgerPosition,formatKg,kg,type Allocation,type Document,type Movement,type Stock} from './model.js';
 import {belongsTo,normalizeName,readLedger,type LedgerSnapshot,type Supplier} from './supplier-ledger.js';
 
 type Actor={id:number;username:string;permissions:string[]};
@@ -30,15 +30,6 @@ export async function supplierHistory(db:Db,id:number){
   FROM raw_clay_supplier_history WHERE supplier_id=$1 OR (action='merge' AND after_value->>'mergedInto'=$2) ORDER BY revision`,[id,String(id)]);
  return {history};
 }
-function combinedBalances(stock:Stock[]){
- const totals=new Map<string,bigint>();
- for(const s of stock){
-  const key=[s.clayTypeId,s.clayColorId].join(':');
-  totals.set(key,(totals.get(key)??0n)+BigInt(s.balanceKg.replace('.','')));
- }
- return totals;
-}
-
 // Edit distance is a warning only. A close name never resolves an identity.
 function similar(a:string,b:string):boolean{
  const threshold=Math.max(a.length,b.length)>=8?2:1;
@@ -106,11 +97,16 @@ export async function supplierAction(db:Db,body:any,actor:Actor){
  if(op==='merge'){
   const {source,target}=mergePair(snapshot,id,p.targetId);
   const event={sourceId:source.id,targetId:target.id,occurredAt:new Date().toISOString(),sequence:revision};
+  const beforeBoundary=(at:string,sequence:number)=>compareLedgerPosition(at,sequence,event.occurredAt,event.sequence)<0;
+  const priorDocs=snapshot.documents.filter(d=>beforeBoundary(d.data.occurredAt,d.sequence??d.id));
+  const futureCount=snapshot.documents.some(d=>d.status==='confirmed'&&d.kind==='adjustment'&&!beforeBoundary(d.data.occurredAt,d.sequence??d.id)
+   &&(belongsTo(d,source.id,snapshot.merges)||belongsTo(d,target.id,snapshot.merges)));
+  if(futureCount)fail('พบการตรวจนับล่วงหน้าของผู้ขายที่จะรวม กรุณาตรวจสอบวันเวลารายการ',409);
+  const priorMerges=snapshot.merges.filter(m=>beforeBoundary(m.occurredAt,m.sequence));
   const affected=(s:Stock)=>s.supplierId===source.id||s.supplierId===target.id;
-  stockBefore=calculateLedger(snapshot.documents,snapshot.merges).stock.filter(affected);
-  stockAfter=calculateLedger(snapshot.documents,[...snapshot.merges,event]).stock.filter(affected);
-  const before=combinedBalances(stockBefore),after=combinedBalances(stockAfter);
-  if([...before].some(([key,value])=>value!==after.get(key)))fail('การรวมจะเปลี่ยนยอดจากเอกสารที่ลงวันที่ล่วงหน้า กรุณาตรวจสอบวันเวลารายการ',409);
+  stockBefore=calculateLedger(priorDocs,priorMerges).stock.filter(affected);
+  stockAfter=calculateLedger(priorDocs,[...priorMerges,event]).stock.filter(affected);
+  calculateLedger(snapshot.documents,[...snapshot.merges,event]); // Validate later receipts and issues, too.
   await db.query('INSERT INTO raw_clay_supplier_merges(source_id,target_id,occurred_at,sequence,actor,reason) VALUES($1,$2,$3,$4,$5,$6)',
    [source.id,target.id,event.occurredAt,revision,actor.username,reason]);
   await db.query('UPDATE raw_clay_suppliers SET merged_into=$2,accepting=false,version=version+1 WHERE id=$1',[source.id,target.id]);
@@ -143,8 +139,18 @@ export async function allocateOpening(db:Db,documentId:number,allocations:Alloca
  for(const a of split)if(existingSupplier(snapshot.suppliers,a.supplierId).mergedInto)fail('ผู้ขายถูกควบรวมแล้ว');
  const total=split.reduce((n,a)=>n+kg(a.countedKg),0);
  if(total!==kg(doc.data.countedKg))fail('ยอดจัดสรรต้องเท่ากับยอดตรวจนับเดิม');
+ const sameMaterial=(data:Document['data'])=>data.clayTypeId===doc.data.clayTypeId&&(data.clayColorId??null)===(doc.data.clayColorId??null);
+ if(snapshot.documents.some(d=>d.id!==doc.id&&d.status==='confirmed'&&sameMaterial(d.data)&&d.data.supplierId==null&&!d.data.openingAllocations))
+  fail('พบเอกสารดินเดียวกันที่ยังไม่ระบุผู้ขาย กรุณาตรวจหลักฐานก่อนจัดสรร',409);
+ function deltasByDocument(movements:Movement[]){
+  const totals=new Map<number,bigint>();
+  for(const m of movements.filter(sameMaterial))totals.set(m.documentId,(totals.get(m.documentId)??0n)+BigInt(m.deltaKg.replace('.','')));
+  return totals;
+ }
+ const before=deltasByDocument(calculateLedger(snapshot.documents,snapshot.merges).movements);
  doc.data={...doc.data,openingAllocations:split};
- calculateLedger(snapshot.documents,snapshot.merges);
+ const after=deltasByDocument(calculateLedger(snapshot.documents,snapshot.merges).movements);
+ if([...before].some(([id,delta])=>after.get(id)!==delta))fail('การจัดสรรจะเปลี่ยนยอดรวม ณ จุดเคลื่อนไหวเดิม กรุณาตรวจสอบเอกสารที่เกี่ยวข้อง',409);
  await db.query('INSERT INTO raw_clay_opening_allocations(document_id,allocations,source_hash,actor,revision) VALUES($1,$2,$3,$4,$5)',
   [documentId,JSON.stringify(split),sourceHash.toLowerCase(),actor,current.revision+1]);
  await db.query('UPDATE raw_clay_state SET revision=revision+1 WHERE id=1');

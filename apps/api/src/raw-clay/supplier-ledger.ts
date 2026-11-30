@@ -3,11 +3,11 @@ import {type Document,type Merge} from './model.js';
 
 export interface Supplier {id:number;name:string;accepting:boolean;mergedInto:number|null;version:number;}
 export interface Alias {supplierId:number;name:string;key:string;}
-export interface LedgerSnapshot {revision:number;documents:Document[];suppliers:Supplier[];aliases:Alias[];merges:Merge[];}
+export interface LedgerSnapshot {revision:number;historyWatermark:number;documents:Document[];suppliers:Supplier[];aliases:Alias[];merges:Merge[];}
 
 // One statement keeps the balances, aliases and global revision on one MVCC snapshot.
 export async function readLedger(db:Db,receiptDate?:string):Promise<LedgerSnapshot>{
- const row=await one(db,`SELECT revision,
+ const row=await one(db,`SELECT revision,(SELECT coalesce(max(id),0) FROM raw_clay_revisions) AS "historyWatermark",
   coalesce((SELECT jsonb_agg(CASE WHEN a.document_id IS NULL THEN d.document
    ELSE jsonb_set(d.document,'{data,openingAllocations}',a.allocations) END ORDER BY d.id)
    FROM raw_clay_documents d LEFT JOIN raw_clay_opening_allocations a ON a.document_id=d.id

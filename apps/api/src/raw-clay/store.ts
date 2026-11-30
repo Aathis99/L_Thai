@@ -2,34 +2,51 @@ import {createHash} from 'node:crypto';
 import {all,one,audit,type Db} from '../database.js';
 import {fail,text} from '../auth.js';
 import {encodeImage} from './images.js';
-import {replay,validateData,calculateLedger,kg,type Document,type Kind,type Movement} from './model.js';
+import {replay,validateData,calculateLedger,kg,type Allocation,type Document,type Kind,type Movement} from './model.js';
 import {belongsTo,normalizeName,readLedger,supplierFamily} from './supplier-ledger.js';
 
 export async function detail(db:Db,id:number){
  const snapshot=await readLedger(db);
  const doc=snapshot.documents.find(d=>d.id===id);
  if(!doc)fail('ไม่พบเอกสาร',404);
- const history=await all(db,'SELECT version,document,actor,at,reason,movements FROM raw_clay_revisions WHERE document_id=$1 AND version<=$2 ORDER BY version',[id,doc.version]);
+ const history=await all(db,'SELECT version,document,actor,at,reason,movements FROM raw_clay_revisions WHERE document_id=$1 AND id<=$2 ORDER BY version',[id,snapshot.historyWatermark]);
  const createdBy=doc.createdBy??history[0]?.actor??doc.actor;
  const changes=await all(db,`SELECT document_id,version,actor,at,reason,
   (SELECT jsonb_agg(value) FROM jsonb_array_elements(movements) WHERE value->>'documentId'=$2) AS relevant
-  FROM raw_clay_revisions WHERE movements @> $1::jsonb ORDER BY id`,[JSON.stringify([{documentId:id}]),String(id)]);
+  FROM raw_clay_revisions WHERE movements @> $1::jsonb AND id<=$3 ORDER BY id`,[JSON.stringify([{documentId:id}]),String(id),snapshot.historyWatermark]);
+ const opening=doc.data.openingAllocations?await one(db,'SELECT actor,at,revision,source_hash AS "sourceHash" FROM raw_clay_opening_allocations WHERE document_id=$1 AND revision<=$2',[id,snapshot.revision]):null;
+ type Cause={sourceDocumentId:number;version:number;actor:string;at:Date;reason:string;sourceKind?:'opening-allocation';revision?:number};
+ const movementHistory:(Cause&{movement:Movement})[]=[];
  let previous=new Map<number|null,string>();
- const movementHistory=changes.flatMap(h=>{
+ function recordChanges(cause:Cause,movements:Movement[]){
   const current=new Map<number|null,string>();
-  const changed=h.relevant.flatMap((m:Partial<Movement>)=>{
-   const movement={supplierId:null,...m};
-   const serialized=JSON.stringify(movement);
-   current.set(movement.supplierId,serialized);
-   if(previous.get(movement.supplierId)===serialized)return [];
-   return [{sourceDocumentId:h.document_id,version:h.version,actor:h.actor,at:h.at,reason:h.reason,movement}];
-  });
+  for(const raw of movements){
+   const m={...raw,supplierId:raw.supplierId??null};
+   const amounts=JSON.stringify([m.clayTypeId,m.clayColorId,m.beforeKg,m.deltaKg,m.afterKg]);
+   current.set(m.supplierId,amounts);
+   if(previous.get(m.supplierId)!==amounts)movementHistory.push({...cause,movement:m});
+  }
   previous=current;
-  return changed;
- });
+ }
+ let recordedOpening=false;
+ function recordOpening(){
+  if(!opening||recordedOpening)return;
+  // Allocation validates every document's combined delta. With no other unsourced
+  // movements the accepted opening count begins at zero for each allocated pile.
+  const movements:Movement[]=doc!.data.openingAllocations.map((a:Allocation)=>({documentId:id,clayTypeId:doc!.data.clayTypeId,
+   clayColorId:doc!.data.clayColorId??null,supplierId:a.supplierId,beforeKg:'0.000',deltaKg:a.countedKg,afterKg:a.countedKg}));
+  const original=history.filter(h=>!h.document.data.openingAllocations).at(-1);
+  recordChanges({sourceDocumentId:id,version:original?.version??1,actor:opening.actor,at:opening.at,reason:'จัดสรรยอดตั้งต้น',
+   sourceKind:'opening-allocation',revision:opening.revision},movements);
+  recordedOpening=true;
+ }
+ for(const h of changes){
+  if(h.relevant.some((m:Movement)=>m.supplierId!=null))recordOpening();
+  recordChanges({sourceDocumentId:h.document_id,version:h.version,actor:h.actor,at:h.at,reason:h.reason},h.relevant);
+ }
+ recordOpening();
  const currentMovements=calculateLedger(snapshot.documents,snapshot.merges).movements.filter(m=>m.documentId===id);
- const opening=doc.data.openingAllocations?await one(db,'SELECT actor,at,revision,source_hash AS "sourceHash" FROM raw_clay_opening_allocations WHERE document_id=$1',[id]):null;
- return {revision:snapshot.revision,document:{...doc,createdBy},history:history.map(h=>({...h,document:{...h.document,createdBy},movements:h.movements.map((m:Movement)=>({supplierId:null,...(m as object)}))})),
+return {revision:snapshot.revision,document:{...doc,createdBy},history:history.map(h=>({...h,document:{...h.document,createdBy},movements:h.movements.map((m:Movement)=>({supplierId:null,...(m as object)}))})),
   currentMovement:currentMovements.length===1?currentMovements[0]:null,currentMovements,movementHistory,openingAllocation:opening};
 }
 export async function duplicates(db:Db,q:Record<string,any>){
@@ -88,11 +105,13 @@ export async function action(db:Db,body:any,actor:{id:number;username:string;per
  if(mode!=='cancel'){
   const split=old?.data.openingAllocations;
   if(retainingLegacy&&data.supplierId==null){
+   if(old?.data.supplierId!==undefined)data.supplierId=old.data.supplierId;
+   else delete data.supplierId;
    if(old?.data.supplier!==undefined)data.supplier=old.data.supplier;
    else delete data.supplier;
   }
   if(split){
-   if(data.supplierId||data.clayTypeId!==old!.data.clayTypeId||data.clayColorId!==(old!.data.clayColorId??null)||kg(data.countedKg)!==kg(old!.data.countedKg))
+   if(data.supplierId!=null||data.clayTypeId!==old!.data.clayTypeId||data.clayColorId!==(old!.data.clayColorId??null)||kg(data.countedKg)!==kg(old!.data.countedKg))
     fail('การแก้ไขต้องรักษาประเภทดินและยอดจัดสรรตั้งต้นของทุกผู้ขาย',409);
    data.openingAllocations=split;
   }else if(data.supplierId!==undefined&&data.supplierId!==null){

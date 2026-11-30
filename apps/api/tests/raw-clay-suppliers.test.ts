@@ -185,3 +185,97 @@ test('document movement history records a correction that returns to the origina
  const details=(await f.call('/raw-clay/documents/'+id)).body;
  assert.deepEqual(details.movementHistory.map((h:any)=>h.movement.supplierId),[a,b,a]);
 });
+async function legacyOpening(t:TestContext) {
+ const f=await fixture(t);const a=await f.add('Maple');const b=await f.add('Slate');
+ const opening={id:1,number:'RA-TEST-1',kind:'adjustment',status:'confirmed',version:1,sequence:1,
+  data:{...f.data,countedKg:'100',reason:'opening'},imageIds:[],actor:'counter',confirmedBy:'counter',createdAt:'2026-01-01',updatedAt:'2026-01-01'};
+ await f.pool.query('INSERT INTO raw_clay_documents(document) VALUES($1)',[opening]);
+ const movement={documentId:1,clayTypeId:f.data.clayTypeId,clayColorId:null,supplierId:null,beforeKg:'0.000',deltaKg:'100.000',afterKg:'100.000'};
+ await f.pool.query("INSERT INTO raw_clay_revisions(document_id,version,document,actor,reason,movements) VALUES(1,1,$1,'counter','opening',$2)",[opening,JSON.stringify([movement])]);
+ const {allocateOpening}=await import('../src/raw-clay/suppliers.js');
+ const split=()=>transaction(f.pool,db=>allocateOpening(db,1,[{supplierId:a,countedKg:'60'},{supplierId:b,countedKg:'40'}],'a'.repeat(64),'allocation auditor'));
+ return {...f,a,b,opening,split};
+}
+test('opening allocation rejects other unsourced records before and after the count without writes',async t=>{
+ const f=await legacyOpening(t);
+ const before=async()=>(await f.pool.query(`SELECT revision,(SELECT count(*) FROM audit) audit,
+ (SELECT count(*) FROM raw_clay_opening_allocations) allocations FROM raw_clay_state`)).rows[0];
+ const original=await before();
+ for(const conflicting of [
+  {...f.opening,id:2,sequence:2,data:{...f.opening.data,countedKg:'90',occurredAt:'2026-01-02T12:00:00+07:00'}},
+  {...f.opening,id:2,sequence:2,kind:'receipt',data:{...f.opening.data,netKg:'10',occurredAt:'2025-12-31T12:00:00+07:00'}},
+  {...f.opening,id:2,sequence:2,data:{...f.opening.data,supplierId:f.a,countedKg:'90',occurredAt:'2026-01-02T12:00:00+07:00'}}
+ ]){
+  await f.pool.query('INSERT INTO raw_clay_documents(id,document) VALUES(2,$1)',[conflicting]);
+  const state=(await f.call('/raw-clay/state')).body;
+  await assert.rejects(f.split());
+  assert.deepEqual(await before(),original);assert.deepEqual((await f.call('/raw-clay/state')).body,state);
+  await f.pool.query('DELETE FROM raw_clay_documents WHERE id=2');
+ }
+});
+test('split opening rejects falsy non-null supplier identities and forged snapshots',async t=>{
+ const f=await legacyOpening(t);await f.split();
+ const initial=(await f.call('/raw-clay/state')).body;
+ for(const supplierId of [0,false,'']){
+  const result=await f.call('/raw-clay/action','POST',{requestId:randomUUID(),revision:initial.revision,action:'correct',payload:{id:1,reason:'notes',data:{...f.opening.data,supplierId,supplier:'forged'}}});
+  assert.equal(result.status,400);
+ }
+ assert.deepEqual((await f.call('/raw-clay/state')).body,initial);
+ assert.equal((await f.call('/raw-clay/documents/1')).body.history.length,1);
+ const valid=await f.call('/raw-clay/action','POST',{requestId:randomUUID(),revision:initial.revision,action:'correct',payload:{id:1,reason:'notes',data:{...f.opening.data,supplierId:null,supplier:'forged'}}});
+ assert.equal(valid.status,200);assert.equal(valid.body.document.data.supplierId,undefined);assert.equal(valid.body.document.data.supplier,undefined);
+});
+test('opening movement history attributes the split to allocation evidence even after an unrelated draft',async t=>{
+ const f=await legacyOpening(t);await f.split();
+ const details=async()=>(await f.call('/raw-clay/documents/1')).body;
+ const first=await details();
+ const save=await f.call('/raw-clay/action','POST',{requestId:randomUUID(),revision:first.revision,action:'save',payload:{kind:'issue',data:{notes:'unrelated draft'}}});
+ assert.equal(save.status,200);
+ const after=await details();
+ assert.deepEqual(after.movementHistory,first.movementHistory);
+ const events=first.movementHistory.filter((h:any)=>h.sourceKind==='opening-allocation');
+ assert.deepEqual(events.map((h:any)=>[h.sourceDocumentId,h.revision,h.actor,h.at,h.movement.supplierId]),[
+  [1,first.openingAllocation.revision,'allocation auditor',first.openingAllocation.at,f.a],
+  [1,first.openingAllocation.revision,'allocation auditor',first.openingAllocation.at,f.b]
+ ]);
+});
+test('merge rejects compensating future counts and uses the boundary stock for its audit',async t=>{
+ const f=await fixture(t);const a=await f.add('Maple');const b=await f.add('Slate');
+ t.mock.timers.enable({apis:['Date'],now:new Date('2026-01-01T12:00:00+07:00')});
+ const at=(day:number)=>t.mock.timers.setTime(Date.parse('2026-01-0'+day+'T12:00:00+07:00'));
+ async function confirm(kind:string,data:any){const id=await f.draft(kind,data);assert.equal((await f.doc('confirm',{id})).status,200);return id;}
+ await confirm('receipt',{supplierId:a,netKg:'10'});await confirm('receipt',{supplierId:b,netKg:'20'});
+ const counts:number[]=[];
+ for(const [day,id,amount] of [[3,a,'40'],[4,b,'0'],[5,a,'0']] as const){
+  at(day);counts.push(await confirm('adjustment',{supplierId:id,countedKg:amount,reason:'count'}));
+ }
+ at(2);
+ const merge=()=>f.supplier('merge',{id:a,targetId:b,reason:'duplicate'});
+ assert.equal((await merge()).status,409);
+ assert.deepEqual((await f.call('/raw-clay/state?to=2026-01-03')).body.summary.map((s:any)=>s.balanceKg),['40.000','20.000']);
+ for(const id of counts)assert.equal((await f.doc('cancel',{id,reason:'remove recorded count'})).status,200);
+ await confirm('receipt',{supplierId:a,netKg:'15',occurredAt:'2026-01-06T12:00:00+07:00'});
+ assert.equal((await merge()).status,200);
+ const log=(await f.call('/raw-clay/suppliers/'+a+'/history')).body.history.find((h:any)=>h.action==='merge');
+ assert.deepEqual(log.stockBefore.map((s:any)=>s.balanceKg),['10.000','20.000']);assert.deepEqual(log.stockAfter.map((s:any)=>s.balanceKg),['30.000']);
+ assert.equal((await f.call('/raw-clay/state')).body.stock[0].balanceKg,'45.000');
+});
+test('detail histories and balances share the revision even if another write commits between reads',async t=>{
+ const f=await fixture(t);const a=await f.add('Maple');
+ const receipt=await f.draft('receipt',{supplierId:a});assert.equal((await f.doc('confirm',{id:receipt})).status,200);
+ const id=await f.draft('adjustment',{supplierId:a,countedKg:'50',reason:'count'});assert.equal((await f.doc('confirm',{id})).status,200);
+ const expected=(await f.call('/raw-clay/documents/'+id)).body;
+ let interleaved=false;
+ const db={async query(sql:string,values:unknown[]){
+  const rows=await f.pool.query(sql,values);
+  if(!interleaved&&sql.includes('raw_clay_state')){
+   interleaved=true;
+   assert.equal((await f.doc('correct',{id:receipt,data:{...f.data,supplierId:a,netKg:'120'},reason:'new version'})).status,200);
+  }
+  return rows;
+ }};
+ const {detail}=await import('../src/raw-clay/store.js');
+ const result=await detail(db as any,id);assert.equal(interleaved,true);
+ assert.deepEqual(JSON.parse(JSON.stringify(result)),expected);
+ const fresh=(await f.call('/raw-clay/documents/'+id)).body;assert.equal(fresh.currentMovement.deltaKg,'-70.000');
+});
