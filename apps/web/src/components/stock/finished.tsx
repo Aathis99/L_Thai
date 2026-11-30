@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { splitAlertCopy } from "../../lib/alerts";
 import { finishingTileName, type FinishingTile } from "../../lib/finishing";
 import { count, formInteger, formText, timestamp } from "../../lib/pressing";
 import { finishedStockTotals } from "../../lib/stock";
 import type { Api } from "../../lib/types";
+import { InlineAlert } from "../alert/inline-alert";
+import { useAlert } from "../alert/provider";
 import { Field } from "../fields";
 import { Card, Facts, FormDialog, Section } from "../pressing/shared";
 
@@ -14,10 +17,10 @@ type Receipt = FinishedItem & { id: number; qc_id: number; color_id: number | nu
 type Editor = { kind: "receive"; item: Candidate } | { kind: "reverse"; item: Receipt };
 
 export default function FinishedStock({ api, canManage }: { api: Api; canManage: boolean }) {
+  const { toast } = useAlert();
   const [data, setData] = useState<{ types: FinishingTile[]; qc: Candidate[]; receipts: Receipt[] }>();
   const [editor, setEditor] = useState<Editor>();
   const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
   const latest = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -54,8 +57,8 @@ export default function FinishedStock({ api, canManage }: { api: Api; canManage:
     <div className="pressing-navigation">
       <button className="button secondary" onClick={() => void refresh()}>โหลดรายการใหม่</button>
     </div>
-    {error && <p className="error-banner" role="alert">{error}</p>}
-    <p role="status">{status || (!data && !error ? "กำลังโหลดสต็อกสินค้าสำเร็จ…" : "")}</p>
+    {error && <InlineAlert tone="error" {...splitAlertCopy(error, "โหลดสต็อกสินค้าสำเร็จไม่สำเร็จ")} />}
+    {!data && !error && <p role="status">กำลังโหลดสต็อกสินค้าสำเร็จ…</p>}
     {data && <>
       <Section title="รอรับเข้าสินค้าสำเร็จ">
         {!pending.length && <p>ยังไม่มีแผ่นดีส่วนเกินที่พร้อมรับเข้า</p>}
@@ -96,7 +99,7 @@ export default function FinishedStock({ api, canManage }: { api: Api; canManage:
         ? { qc_id: editor.item.id, pieces: formInteger(form, "pieces", "จำนวนแผ่น", 1) }
         : { receipt_id: editor.item.id, reason: formText(form, "reason") }}
       onClose={() => setEditor(undefined)} onStale={refresh} onSaved={async () => {
-        setStatus("บันทึกแล้ว");
+        toast.success(receiving ? "รับเข้าสต็อกสินค้าสำเร็จแล้ว" : "ย้อนรายการรับเข้าสต็อกแล้ว");
         await refresh();
       }}>
       {editor.kind === "receive"

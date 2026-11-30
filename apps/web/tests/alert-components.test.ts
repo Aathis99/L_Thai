@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { fileURLToPath } from "node:url";
 import { test } from "node:test";
@@ -114,4 +114,31 @@ test("theme.css defines light/dark --info-* tokens and alerts.css hides toasts o
   const alertsCss = readFileSync(new URL("../src/app/alerts.css", import.meta.url), "utf8");
   assert.match(alertsCss, /@media print[\s\S]*\.lt-toast-viewport/);
   assert.match(alertsCss, /@media print[\s\S]*\.lt-alert-close/);
+});
+
+test("no legacy window.alert, window.confirm, #toast, or old banner classes remain in apps/web/src", () => {
+  const root = fileURLToPath(new URL("../src", import.meta.url));
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of readdirSync(dir)) {
+      const full = `${dir}/${entry}`;
+      if (statSync(full).isDirectory()) walk(full);
+      else if (/\.(ts|tsx)$/.test(full)) files.push(full);
+    }
+  };
+  walk(root);
+
+  const violations: string[] = [];
+  const forbidden: [string, RegExp][] = [
+    ["window.alert/confirm", /\bwindow\.(alert|confirm)\s*\(/],
+    ["legacy #toast", /\bid=["']toast["']/],
+    ["legacy banner/form-error class", /className=["'][^"']*\b(error-banner|success-banner|info-banner|form-error|status-banner)\b/],
+  ];
+  for (const file of files) {
+    const content = readFileSync(file, "utf8");
+    for (const [label, pattern] of forbidden) {
+      if (pattern.test(content)) violations.push(`${label} in ${file}`);
+    }
+  }
+  assert.deepEqual(violations, []);
 });

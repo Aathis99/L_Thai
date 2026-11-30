@@ -1,8 +1,11 @@
 import { useCallback, useEffect, useRef, useState, type ComponentProps, type ReactNode } from "react";
+import { splitAlertCopy } from "../../lib/alerts";
 import { finishingTileName, type FinishingProduct, type FinishingTile } from "../../lib/finishing";
 import { bangkokDate, formInteger, formText } from "../../lib/pressing";
 import type { Api, SessionUser } from "../../lib/types";
 import type { PressingWorker } from "../../lib/pressing";
+import { InlineAlert } from "../alert/inline-alert";
+import { useAlert } from "../alert/provider";
 import { Field } from "../fields";
 import { FormDialog } from "../pressing/shared";
 
@@ -61,10 +64,10 @@ export default function FinishingPage<K extends keyof Data>({ api, user, resourc
   api: Api; user: SessionUser; resources: readonly K[];
   children: (data: Pick<Data, K | Common>, actions: FinishingActions) => ReactNode;
 }) {
+  const { toast } = useAlert();
   const [data, setData] = useState<Pick<Data, K | Common>>();
   const [editor, setEditor] = useState<Editor>();
   const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
   const latest = useRef(0);
 
   const refresh = useCallback(async () => {
@@ -91,7 +94,6 @@ export default function FinishingPage<K extends keyof Data>({ api, user, resourc
   }, [refresh]);
 
   const open: FinishingActions["open"] = (title, path, build, children, intent = "success") => {
-    setStatus("");
     setEditor({ title, path, build, children, intent });
   };
   const actions: FinishingActions = {
@@ -112,12 +114,12 @@ export default function FinishingPage<K extends keyof Data>({ api, user, resourc
     <div className="pressing-navigation">
       {action("โหลดรายการใหม่", () => void refresh(), "secondary")}
     </div>
-    {error && <p className="error-banner" role="alert">{error}</p>}
-    <p role="status">{status || (!data && !error ? "กำลังโหลดข้อมูลงานผลิต…" : "")}</p>
+    {error && <InlineAlert tone="error" {...splitAlertCopy(error, "โหลดข้อมูลงานผลิตไม่สำเร็จ")} />}
+    {!data && !error && <p role="status">กำลังโหลดข้อมูลงานผลิต…</p>}
     {data && children(data, actions)}
     {editor && <FormDialog {...editor} api={api} scope="finishing" keyField="request_id"
       submitLabel="ยืนยันบันทึก" onClose={() => setEditor(undefined)} onStale={refresh} onSaved={async () => {
-        setStatus("บันทึกแล้ว");
+        toast.success("บันทึกข้อมูลเรียบร้อยแล้ว");
         await refresh();
       }} />}
   </div>;

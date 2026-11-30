@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { splitAlertCopy } from "../../lib/alerts";
 import { count, formText, timestamp } from "../../lib/pressing";
 import { meshCompletionLines, type MeshEntry, type MeshOrder, type MeshState } from "../../lib/tile-catalog";
 import type { Api, SessionUser } from "../../lib/types";
+import { InlineAlert } from "../alert/inline-alert";
+import { useAlert } from "../alert/provider";
 import { Field } from "../fields";
 import { Card, Facts, FormDialog, Section } from "../pressing/shared";
 
@@ -10,10 +13,10 @@ type Editor = { kind: "complete"; order: MeshOrder } | { kind: "void"; entry: Me
 export default function MeshPanel({ api, user, refreshToken, onChanged }: {
   api: Api; user: SessionUser; refreshToken: unknown; onChanged: () => Promise<void>;
 }) {
+  const { toast } = useAlert();
   const [data, setData] = useState<MeshState>();
   const [editor, setEditor] = useState<Editor>();
   const [error, setError] = useState("");
-  const [status, setStatus] = useState("");
   const latest = useRef(0);
   const canRecord = user.permissions.includes("finishing.allocate");
   const canReverse = user.permissions.includes("finishing.correct");
@@ -40,8 +43,8 @@ export default function MeshPanel({ api, user, refreshToken, onChanged }: {
   return <>
     <Section title="งานติดตาข่ายหลัง QC" action={<button className="button secondary" onClick={() => void refresh()}>โหลดงานติดตาข่ายใหม่</button>}>
       <p className="helper">นับเป็นแผ่นกระเบื้องย่อย กันยอดผ่าน QC ให้ออเดอร์ก่อน แล้วบันทึกจำนวนที่ติดตาข่ายเสร็จตามต้นทางและเกรด</p>
-      {error && <p className="error-banner" role="alert">{error}</p>}
-      <p role="status">{status || (!data && !error ? "กำลังโหลดงานติดตาข่าย…" : "")}</p>
+      {error && <InlineAlert tone="error" {...splitAlertCopy(error, "โหลดงานติดตาข่ายไม่สำเร็จ")} />}
+      {!data && !error && <p role="status">กำลังโหลดงานติดตาข่าย…</p>}
       {data && !data.orders.length && <p>ยังไม่มีออเดอร์สินค้าติดตาข่าย</p>}
       <div className="pressing-cards">{data?.orders.map(order => <Card key={order.id}
         title={`ใบสั่ง #${order.id} · ${order.customer_reference}`}
@@ -66,7 +69,7 @@ export default function MeshPanel({ api, user, refreshToken, onChanged }: {
     </Section>
     {editor?.kind === "complete" && canRecord && <FormDialog api={api} scope="finishing" path="/mesh" keyField="request_id"
       title="บันทึกติดตาข่ายเสร็จ" submitLabel="ยืนยันจำนวนติดเสร็จ" onClose={() => setEditor(undefined)} onStale={reload}
-      onSaved={async () => { setStatus("บันทึกติดตาข่ายแล้ว"); await reload(); }}
+      onSaved={async () => { toast.success("บันทึกติดตาข่ายแล้ว"); await reload(); }}
       build={form => ({ order_id: editor.order.id, lines: meshCompletionLines(form, editor.order.lines) })}>
       <p>ใบสั่ง #{editor.order.id} · {editor.order.customer_reference} · {editor.order.product_name}</p>
       <p className="helper">เลือกบันทึกเฉพาะต้นทางที่ติดเสร็จ เว้นว่างหรือใส่ 0 สำหรับต้นทางที่ยังไม่ติด</p>
@@ -76,7 +79,7 @@ export default function MeshPanel({ api, user, refreshToken, onChanged }: {
     </FormDialog>}
     {editor?.kind === "void" && canReverse && <FormDialog api={api} scope="finishing" path={`/mesh/${editor.entry.id}/void`} keyField="request_id"
       title="ย้อนรายการติดตาข่าย" intent="warning" submitLabel="ยืนยันย้อนรายการ" onClose={() => setEditor(undefined)} onStale={reload}
-      onSaved={async () => { setStatus("ย้อนรายการติดตาข่ายแล้ว"); await reload(); }} build={form => ({ reason: formText(form, "reason") })}>
+      onSaved={async () => { toast.success("ย้อนรายการติดตาข่ายแล้ว"); await reload(); }} build={form => ({ reason: formText(form, "reason") })}>
       <p>รายการติดตาข่าย #{editor.entry.id} · ใบสั่ง #{editor.entry.order_id} · {count(editor.entry.pieces)} แผ่น</p>
       <EntrySources entry={editor.entry} />
       <Field name="reason" label="เหตุผลที่ย้อนรายการ" required />

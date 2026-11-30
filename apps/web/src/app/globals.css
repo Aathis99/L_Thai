@@ -572,15 +572,6 @@
   .empty .button {
     @apply text-[15px];
   }
-  .info-banner {
-    @apply border border-[color:var(--border,#d8dfd9)] bg-[color:var(--surface-raised,#eff2ec)] text-[color:var(--text-main,#1e2c26)] py-[12px] px-[16px] text-[14.5px] rounded-[9px] mb-[18px];
-  }
-  .success-banner {
-    @apply border border-[color:var(--success-border,#b8dec7)] bg-[color:var(--success-bg,#e4f2ea)] text-[color:var(--success-text,#18563a)] py-[12px] px-[16px] text-[14.5px] font-semibold rounded-[9px] mb-[18px];
-  }
-  .error-banner {
-    @apply flex items-center justify-between gap-[12px] border border-[color:var(--danger-border,#eabbb7)] bg-[color:var(--danger-soft,#fce8e6)] text-[color:var(--danger-text,#992e2b)] py-[12px] px-[16px] text-[14.5px] font-semibold rounded-[9px] mb-[18px];
-  }
   .permission-tags {
     @apply flex gap-[6px] flex-wrap max-w-[560px];
   }
@@ -943,11 +934,6 @@
     }
     .page-foot {
       @apply text-[13.5px];
-    }
-    .info-banner,
-    .success-banner,
-    .error-banner {
-      @apply text-[14px];
     }
     dialog,
     dialog.dialog-lg,
