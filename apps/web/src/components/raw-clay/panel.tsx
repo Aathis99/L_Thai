@@ -7,7 +7,7 @@ import {Field} from '../fields';
 import {Facts,Modal,Section} from '../pressing/shared';
 import ClayForm from './form';
 import SupplierManager from './supplier-manager';
-import {clayName,MovementTable,StockGroups,supplierName,supplierStatus} from './stock';
+import {clayName,MovementTable,StockGroups,StockPreviewStatus,supplierName,supplierStatus} from './stock';
 
 type ClayDetail={revision:number;document:ClayDocument;history:ClayRevision[];currentMovement:ClayMovement|null;currentMovements?:ClayMovement[];openingAllocation?:{actor:string;at:string;revision:number;sourceHash:string}|null;movementHistory:{sourceDocumentId:number;version:number;actor:string;at:string;reason:string;sourceKind?:'opening-allocation';revision?:number;movement:ClayMovement}[]};
 type Editor={kind:ClayKind;document?:ClayDocument;revision:number;prefill?:ClayPile;addedSupplierId?:number};
@@ -38,7 +38,8 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
  const [tab,setTab]=useState<ClayKind|'stock'>('stock'),[state,setState]=useState<ClayState|null>(null),[error,setError]=useState(''),[loadError,setLoadError]=useState(''),[message,setMessage]=useState(''),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
  const [filters,setFilters]=useState({search:'',status:'',clayTypeId:'',supplierId:'',from:'',to:''}),[page,setPage]=useState(1);
  const [editor,setEditor]=useState<Editor|null>(null),[detail,setDetail]=useState<ClayDetail|null>(null),[cancelling,setCancelling]=useState(false);
- const [previewStock,setPreviewStock]=useState<ClayStock[]|undefined>(undefined);
+ const [stockScope,setStockScope]=useState<{stock:ClayStock[];clayTypeId:number; supplierId:number}|null>(null);
+ const [fullStock,setFullStock]=useState<ClayStock[]|undefined>(undefined),[stockPreviewFailed,setStockPreviewFailed]=useState(false);
  const [manager,setManager]=useState<{inline:boolean;revision:number}|null>(null);
  const [uncertain,setUncertain]=useState(false),[conflict,setConflict]=useState(false),[reconcile,setReconcile]=useState<ClayDetail|null>(null);
  const latest=useRef(0),detailTicket=useRef(0),pending=useRef<ClayRequestEnvelope|null>(null),inFlight=useRef(false);
@@ -51,16 +52,25 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
    const result=await api<ClayState>(`/raw-clay/state?${query}`);
    if(ticket!==latest.current)return null;
    setState(result);setLoadError('');
-   if(!filters.clayTypeId&&!filters.supplierId)setPreviewStock(result.stock);
-   else{
-    setPreviewStock(undefined);
-    void api<ClayState>('/raw-clay/state?pageSize=1').then(full=>{if(ticket===latest.current)setPreviewStock(full.stock);}).catch(()=>{});
+   setStockScope({stock:result.stock,clayTypeId:Number(filters.clayTypeId),supplierId:Number(filters.supplierId)});
+   setFullStock(undefined);setStockPreviewFailed(false);
+   if(filters.clayTypeId||filters.supplierId){
+    void api<ClayState>('/raw-clay/state?pageSize=1').then(full=>{
+     if(ticket!==latest.current)return;
+     if(Array.isArray(full?.stock))setFullStock(full.stock);
+     else setStockPreviewFailed(true);
+    }).catch(()=>{if(ticket===latest.current)setStockPreviewFailed(true);});
    }
    return result;
   }catch(cause){if(ticket===latest.current)setLoadError(cause instanceof Error?cause.message:'โหลดข้อมูลไม่สำเร็จ');return null;}
   finally{if(ticket===latest.current)setLoading(false);}
  },[api,filters,page,tab]);
  useEffect(()=>{void refresh();return()=>{latest.current++;};},[refresh]);
+ function stockForPile(pile:ClayPile){
+  if(stockScope&&(!stockScope.clayTypeId||stockScope.clayTypeId===pile.clayTypeId)&&
+   (!stockScope.supplierId||stockScope.supplierId===pile.supplierId))return stockScope.stock;
+  return fullStock;
+ }
  async function openDocument(id:number){
   if(inFlight.current||pending.current)return;
   const ticket=++detailTicket.current;
@@ -134,8 +144,12 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
  const seller=state?.suppliers.find(s=>s.id===currentDoc?.data.supplierId);
  const draftSellerReady=Boolean(seller&&!seller.mergedInto&&(currentDoc?.kind!=='receipt'||seller.accepting));
  const draft= currentDoc?.status==='draft';
- const previewDraft=draft&&currentDoc&&currentDoc.kind!=='receipt'&&draftSellerReady&&previewStock?
-  clayWeightPreview(previewStock,{supplierId:seller!.id,clayTypeId:currentDoc.data.clayTypeId,clayColorId:currentDoc.data.clayColorId},currentDoc.kind,currentDoc.data.quantityKg??currentDoc.data.countedKg??'','kg'):null;
+ const draftPile=draft&&currentDoc.kind!=='receipt'&&draftSellerReady&&currentDoc.data.clayTypeId?
+  {supplierId:seller!.id,clayTypeId:currentDoc.data.clayTypeId,clayColorId:currentDoc.data.clayColorId}:null;
+ const draftStock=draftPile?stockForPile(draftPile):undefined;
+ const draftStockPending=Boolean(draftPile&&!draftStock);
+ const previewDraft=currentDoc&&currentDoc.kind!=='receipt'&&draftPile&&draftStock?
+  clayWeightPreview(draftStock,draftPile,currentDoc.kind,currentDoc.data.quantityKg??currentDoc.data.countedKg??'','kg'):null;
  const movements=detail?.currentMovements??(detail?.currentMovement?[detail.currentMovement]:[]);
  const listDisabled=busy||uncertain;
  return <div className="pressing-panel">
@@ -203,6 +217,7 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
      {h.sourceKind==='opening-allocation'?<>จัดสรรยอดตั้งต้น · ลำดับบันทึก {h.revision??detail.openingAllocation?.revision}</>:<button className="quiet" disabled={listDisabled} onClick={()=>void openDocument(h.sourceDocumentId)}>เปิดต้นทาง #{h.sourceDocumentId} ฉบับ {h.version}</button>}
      {' · '}{displayClayTime(h.at)} · {h.actor} · {h.sourceKind!=='opening-allocation'&&h.reason&&<>{h.reason} · </>}{supplierName(state.suppliers,h.movement.supplierId)} · ก่อน {displayClayWeight(h.movement.beforeKg)} · เปลี่ยนแปลง {displayClayWeight(h.movement.deltaKg)} · หลัง {displayClayWeight(h.movement.afterKg)}
     </p>)}
+    {draftStockPending&&<StockPreviewStatus failed={stockPreviewFailed} onRetry={refresh}/>}
     {previewDraft&&<aside className="info-banner">
      <p>คงเหลือปัจจุบัน {displayClayWeight(previewDraft.before)}{previewDraft.after!==null&&<> · คาดว่าคงเหลือ {displayClayWeight(previewDraft.after)}</>}</p>
      {previewDraft.error&&<p className="error">{previewDraft.error}</p>}
@@ -214,7 +229,7 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
      {currentDoc.status!=='cancelled'&&can(draft?(currentDoc.kind==='adjustment'?'adjust':'record'):'correct')&&(currentDoc.kind!=='adjustment'||can('adjust'))&&
       <button className="button primary" disabled={listDisabled} onClick={()=>openEditor(currentDoc.kind,detail.revision,currentDoc)}>แก้{draft?'ร่าง':'ไขพร้อมเหตุผล'}</button>}
      {draft&&can('confirm')&&(currentDoc.kind!=='adjustment'||can('adjust'))&&
-      <button className="button primary" disabled={listDisabled||!draftSellerReady||conflict} onClick={()=>mutate({action:'confirm',payload:{id:currentDoc.id}},detail.revision)}>ยืนยันรายการนี้</button>}
+      <button className="button primary" disabled={listDisabled||!draftSellerReady||conflict||draftStockPending} onClick={()=>mutate({action:'confirm',payload:{id:currentDoc.id}},detail.revision)}>ยืนยันรายการนี้</button>}
      {currentDoc.status!=='cancelled'&&can('correct')&&(currentDoc.kind!=='adjustment'||can('adjust'))&&
       <button className="button secondary" disabled={listDisabled||conflict} onClick={()=>setCancelling(true)}>ยกเลิกรายการพร้อมเหตุผล</button>}
     </div>
@@ -233,7 +248,8 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
     {!detail.history.length&&<p>ยังไม่มีประวัติฉบับก่อนหน้า</p>}
    </Modal>}
    {editor&&<ClayForm key={`${editor.kind}:${editor.document?.id??'new'}:${editor.document?.version??''}`}
-    revision={editor.revision} prefill={editor.prefill} addedSupplierId={editor.addedSupplierId} previewStock={previewStock}
+    revision={editor.revision} prefill={editor.prefill} addedSupplierId={editor.addedSupplierId}
+    stockForPile={stockForPile} stockPreviewFailed={stockPreviewFailed} onRetryStock={refresh}
     retryPending={uncertain} onRetry={()=>{if(pending.current)void mutate(pending.current.body,pending.current.body.revision);}}
     conflict={conflict} reconciliation={reconcile&&<aside className="info-banner">
      <strong>เอกสารนี้มีฉบับใหม่ กรุณาตรวจข้อมูลและภาพล่าสุดด้านล่าง</strong>

@@ -14,6 +14,11 @@ export function supplierStatus(supplier:ClaySupplier,suppliers:ClaySupplier[]){
  return supplier.accepting?'เปิดรับเข้า':'หยุดรับเข้า';
 }
 
+export function StockPreviewStatus({failed,onRetry}:{failed:boolean;onRetry:()=>void}){
+ return failed?<aside className="error" role="alert">โหลดยอดคงเหลือของกองนี้ไม่สำเร็จ <button type="button" className="button secondary" onClick={onRetry}>ลองโหลดยอดอีกครั้ง</button></aside>
+  :<p role="status">กำลังโหลดยอดคงเหลือของกองนี้…</p>;
+}
+
 export function StockGroups({state,items,period=false,supplierId='',onIssue,onCount}:{
  state:ClayState;
  items:ClayStock[];

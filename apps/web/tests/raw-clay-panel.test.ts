@@ -8,7 +8,7 @@ import {loadBindings,transformSync} from 'next/dist/build/swc/index.js';
 // Exercise the real panel handlers across rerenders; child screens remain React elements.
 let slots:any[]=[],cursor=0,effects:(()=>void)[]=[];
 const hooks={
- useState(initial:any){const i=cursor++;if(!(i in slots))slots[i]=initial;return [slots[i],(value:any)=>{slots[i]=typeof value==='function'?value(slots[i]):value;}];},
+ useState(initial:any){const i=cursor++,owner=slots;if(!(i in owner))owner[i]=initial;return [owner[i],(value:any)=>{owner[i]=typeof value==='function'?value(owner[i]):value;}];},
  useRef(initial:any){const i=cursor++;return slots[i]??=( {current:initial});},
  useCallback(fn:any,deps:any[]){const i=cursor++;if(!slots[i]||deps.some((d,j)=>d!==slots[i].deps[j]))slots[i]={fn,deps};return slots[i].fn;},
  useEffect(fn:any,deps:any[]){const i=cursor++;if(!slots[i]||deps.some((d,j)=>d!==slots[i][j])){slots[i]=deps;effects.push(fn);}},
@@ -26,8 +26,8 @@ registerHooks({
 const {default:Panel}=await import('../src/components/raw-clay/panel.tsx');
 const {default:Form}=await import('../src/components/raw-clay/form.tsx');
 const {default:SupplierManager}=await import('../src/components/raw-clay/supplier-manager.tsx');
-function nodes(tree:any):any[]{return !tree?[]:Array.isArray(tree)?tree.flatMap(nodes):typeof tree==='object'?[tree,...nodes(tree.props?.children),...nodes(tree.props?.action),...(tree.type?.name==='Weight'?nodes(tree.type(tree.props)):[])]:[];}
-function label(tree:any):string{return !tree?'':Array.isArray(tree)?tree.map(label).join(''):typeof tree==='object'?label(tree.props?.children):String(tree);}
+function nodes(tree:any):any[]{return !tree?[]:Array.isArray(tree)?tree.flatMap(nodes):typeof tree==='object'?[tree,...nodes(tree.props?.children),...nodes(tree.props?.action),...(['Weight','StockPreviewStatus'].includes(tree.type?.name)?nodes(tree.type(tree.props)):[])]:[];}
+function label(tree:any):string{return !tree?'':Array.isArray(tree)?tree.map(label).join(''):typeof tree==='object'?label(tree.type?.name==='StockPreviewStatus'?tree.type(tree.props):tree.props?.children):String(tree);}
 function button(tree:any,text:string){const found=nodes(tree).find(n=>n.type==='button'&&label(n)===text);assert.ok(found,'button '+text);return found;}
 function editor(tree:any){const found=nodes(tree).find(n=>n.type?.name==='ClayForm');assert.ok(found,'editor');return found.props;}
 const suppliers=[
@@ -40,7 +40,7 @@ const stock=[
  {clayTypeId:4,clayColorId:8,supplierId:9,receivedKg:'91.000',issuedKg:'0.000',adjustmentKg:'0.000',balanceKg:'91.000',openingKg:'0.000'},
 ];
 const masters={suppliers,stock,summary:stock,clay_types:[{id:4,code:'COLORED',name:'ดินสี',active:true}],clay_colors:[{id:8,code:'R',name:'สีแดง',active:true}],employees:[]};
-async function setup(permissions=['read','record','confirm','correct','adjust']){
+async function setup(permissions=['read','record','confirm','correct','adjust'],loadFull?:()=>Promise<{stock:typeof stock}>){
  slots=[];effects=[];
  let revision=1,doc:any={id:1,kind:'receipt',number:'RC-1',status:'draft',version:1,data:{supplierId:9,supplier:'S',billNumber:'B',documentDate:'2026-01-01',plateOut:'A1',notes:'v1'},imageIds:[1],actor:'A'};
  const posts:any[]=[],previews:any[]=[];let failure:number|undefined,malformed=false,commits=0;
@@ -62,12 +62,15 @@ async function setup(permissions=['read','record','confirm','correct','adjust'])
   }
   if(path.startsWith('/raw-clay/duplicates'))return {documents:[]};
   if(path.startsWith('/raw-clay/documents/'))return {revision,document:structuredClone(doc),history:[],currentMovement:null,movementHistory:[]};
-  return {revision,documents:[structuredClone(doc)],total:1,page:1,pageSize:30,...masters};
+  if(path==='/raw-clay/state?pageSize=1'&&loadFull)return loadFull();
+  const supplierId=new URL(path,'http://test').searchParams.get('supplierId');
+  return {revision,documents:[structuredClone(doc)],total:1,page:1,pageSize:30,...masters,stock:supplierId?stock.filter(p=>p.supplierId===Number(supplierId)):stock};
  };
  const user:any={permissions:permissions.map(p=>'raw_clay.'+p)};
  const render=()=>{cursor=0;return Panel({api,user});};
- render();for(const effect of effects.splice(0))effect();await new Promise(r=>setImmediate(r));
- return {render,posts,previews,commits:()=>commits,change(){revision++;doc={...doc,version:doc.version+1,data:{...doc.data,notes:'v2'},imageIds:[2]};},confirm(){doc={...doc,status:'confirmed'};},fail(status:number){failure=status;},malformed(){malformed=true;}};
+ async function flushEffects(){render();for(const effect of effects.splice(0))effect();await new Promise(r=>setImmediate(r));}
+ await flushEffects();
+ return {render,flushEffects,posts,previews,commits:()=>commits,change(){revision++;doc={...doc,version:doc.version+1,data:{...doc.data,notes:'v2'},imageIds:[2]};},confirm(){doc={...doc,status:'confirmed'};},fail(status:number){failure=status;},malformed(){malformed=true;}};
 }
 test('reconciliation close and reopen cannot pair stale detail with fresh state revision',async()=>{
  const h=await setup();button(h.render(),'รับเข้า').props.onClick();await button(h.render(),'เปิด / ประวัติ').props.onClick();button(h.render(),'แก้ร่าง').props.onClick();
@@ -118,7 +121,7 @@ test('stock opens on supplier groups and direct issue and count target one stopp
 
 function renderForm(props:any){
  cursor=0;
- return Form({state:masters,kind:'receipt',onSave:async()=>false,onClose(){},onReload:async()=>{},onRetry(){},...props} as any);
+ return Form({state:masters,kind:'receipt',stockForPile:()=>stock,onSave:async()=>false,onClose(){},onReload:async()=>{},onRetry(){},...props} as any);
 }
 function supplierChoices(tree:any){
  const choice=nodes(tree).find(n=>n.props?.name==='supplierId');
@@ -210,9 +213,97 @@ async function submit(tree:any,fields:Record<string,string>,action='save'){
  }finally{globalThis.FormData=Original;}
 }
 
+for(const [id,status] of [[7,/Sample North · หยุดรับเข้า/],[10,/Sample Old · รวมกับ Sample South/]] as const){
+ test(`draft receipt keeps unavailable supplier ${id} visible and requires an eligible replacement`,async()=>{
+  slots=[];
+  const saved:any[]=[];
+  const props={document:{id:1,status:'draft',data:{supplierId:id},imageIds:[1]},canConfirm:true,onSave:async(command:any)=>{saved.push(command);return false;}};
+  const view=renderForm(props);
+  const choice=nodes(view).find(n=>n.props?.name==='supplierId');
+  await submit(view,{supplierId:choice.props.value,notes:'edit only'});
+  assert.equal(saved.length,0);
+  assert.equal(choice.props.value,String(id));
+  assert.match(choice.props.options.find((o:any)=>o.value===id).label,status);
+  assert.equal(button(view,'บันทึกร่าง').props.disabled,true);
+  assert.equal(button(view,'บันทึกและยืนยัน').props.disabled,true);
+  await submit(renderForm(props),{supplierId:'',notes:'edit only'});
+  assert.equal(saved.length,0);
+  choice.props.onChange('9');
+  await submit(renderForm(props),{supplierId:'9',notes:'edit only'});
+  assert.equal(saved[0].payload.data.supplierId,9);
+  assert.deepEqual(saved[0].payload.images,[{id:1}]);
+ });
+}
+
+test('partial receipts can stay unsourced and reopening an original supplier permits draft save',async()=>{
+ slots=[];
+ const saved:any[]=[];
+ const onSave=async(command:any)=>{saved.push(command);return false;};
+ await submit(renderForm({onSave}),{notes:'partial'});
+ assert.equal(saved[0].payload.data.supplierId,undefined);
+ slots=[];
+ const props={document:{status:'draft',data:{supplierId:7},imageIds:[]},onSave};
+ renderForm(props);
+ const reopened={...masters,suppliers:suppliers.map(s=>s.id===7?{...s,accepting:true}:s)};
+ const view=renderForm({...props,state:reopened});
+ const choice=nodes(view).find(n=>n.props?.name==='supplierId');
+ await submit(view,{supplierId:choice.props.value,notes:'edit only'});
+ assert.equal(saved[1].payload.data.supplierId,7);
+});
+
+test('filtered stock previews issue and count while full stock is pending, then offers retry outside the filter',async()=>{
+ let failFull!:(cause:Error)=>void;
+ let attempts=0;
+ const h=await setup(undefined,()=>++attempts===1?new Promise((_resolve,reject)=>{failFull=reject;}):Promise.resolve({stock}));
+ const filter=nodes(h.render()).find(n=>n.type==='select'&&label(n).includes('Sample North'));
+ filter.props.onChange({target:{value:'7'}});
+ await h.flushEffects();
+ const groups=nodes(h.render()).find(n=>n.type?.name==='StockGroups'&&!n.props.period);
+ const pile=groups.props.items[0];
+ const draft={id:1,status:'draft',data:{},imageIds:[]};
+ groups.props.onIssue(pile);
+ const issue={...editor(h.render()),document:draft};
+ groups.props.onCount(pile);
+ const count=editor(h.render());
+
+ const panelSlots=slots;
+ slots=[];
+ const view=renderForm(issue);
+ nodes(view).find(n=>n.props?.name==='quantityKg'&&n.props?.onChange).props.onChange({target:{value:'2'}});
+ assert.match(label(renderForm(issue)),/12\.125 กก\..*10\.125 กก\./);
+ const issueSlots=slots;
+ slots=[];
+ const countView=renderForm(count);
+ nodes(countView).find(n=>n.props?.name==='countedKg'&&n.props?.onChange).props.onChange({target:{value:'11'}});
+ assert.match(label(renderForm(count)),/12\.125 กก\..*11\.000 กก\./);
+ slots=issueSlots;
+ nodes(renderForm(issue)).find(n=>n.props?.name==='supplierId').props.onChange('9');
+ assert.match(label(renderForm(issue)),/กำลังโหลดยอด/);
+ assert.doesNotMatch(label(renderForm(issue)),/คงเหลือปัจจุบัน/);
+ assert.equal(button(renderForm(issue),'บันทึกและยืนยัน').props.disabled,true);
+ assert.equal(button(renderForm(issue),'บันทึกร่าง').props.disabled,false);
+ failFull(Error('failed'));
+ await new Promise(r=>setImmediate(r));
+ slots=panelSlots;
+ groups.props.onIssue(pile);
+ const failed={...editor(h.render()),document:draft};
+ slots=issueSlots;
+ const failedView=renderForm(failed);
+ assert.match(label(failedView),/โหลดยอด.*ไม่สำเร็จ/);
+ assert.doesNotMatch(label(failedView),/คงเหลือปัจจุบัน/);
+ const retry=button(failedView,'ลองโหลดยอดอีกครั้ง');
+ slots=panelSlots;
+ await retry.props.onClick();
+ await new Promise(r=>setImmediate(r));
+ const recovered={...editor(h.render()),document:draft};
+ slots=issueSlots;
+ assert.match(label(renderForm(recovered)),/91\.000 กก\..*89\.000 กก\./);
+ assert.equal(button(renderForm(recovered),'บันทึกและยืนยัน').props.disabled,false);
+});
+
 test('issue and count preview use the selected pile and exact tonne arithmetic',()=>{
  slots=[];
- const props={kind:'issue',prefill:{supplierId:7,clayTypeId:4,clayColorId:8},previewStock:stock};
+ const props={kind:'issue',prefill:{supplierId:7,clayTypeId:4,clayColorId:8}};
  let view=renderForm(props);
  const input=nodes(view).find(n=>n.props?.name==='quantityKg'&&n.props?.onChange);
  assert.ok(input);
@@ -244,6 +335,24 @@ test('correction submits only after a successful preview for the same fields and
  assert.deepEqual(calls,['preview:3','preview:4','save:4']);
  await submit(renderForm({...props,revision:2}),{...fields,quantityKg:'4'});
  assert.deepEqual(calls,['preview:3','preview:4','save:4','preview:4']);
+});
+
+test('split opening correction can review and update notes without a supplier',async()=>{
+ slots=[];
+ const calls:any[]=[];
+ const props={
+  kind:'adjustment',revision:1,document:{id:1,status:'confirmed',data:{clayTypeId:4,clayColorId:8,countedKg:'103.125',openingAllocations:[{supplierId:7,countedKg:'12.125'},{supplierId:9,countedKg:'91.000'}]},imageIds:[]},
+  onPreview:async()=>({revision:1,before:stock,after:stock,movements:[]}),
+  onSave:async(command:any)=>{calls.push(command);return true;},
+ };
+ const fields={clayTypeId:'4',clayColorId:'8',employeeId:'1',countedKg:'103.125',adjustmentReason:'ยอดตั้งต้น',reason:'แก้หมายเหตุ',notes:'อ้างอิงต้นฉบับ'};
+ const view=renderForm(props);
+ assert.equal(nodes(view).some(n=>n.props?.name==='supplierId'),false);
+ await submit(view,fields,'preview');
+ await submit(renderForm(props),fields);
+ assert.equal(calls[0].payload.data.supplierId,undefined);
+ assert.equal(calls[0].payload.data.countedKg,'103.125');
+ assert.equal(calls[0].payload.data.notes,'อ้างอิงต้นฉบับ');
 });
 
 test('a stale correction preview sends only replay input and keeps the editor for reconciliation',async()=>{

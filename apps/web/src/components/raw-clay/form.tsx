@@ -2,7 +2,7 @@ import {useState,type ReactNode} from 'react';
 import {Field} from '../fields';
 import {Choice,Modal} from '../pressing/shared';
 import {clayWeightPreview,displayClayWeight,localClayTime,nowClayTime,readClayForm,validatePhotos,kindLabels,type ClayKind,type ClayState,type ClayDocument,type ClayCommand,type ClayCorrectionPreview,type ClayImage,type ClayPile,type ClayStock} from '../../lib/raw-clay';
-import {clayName,CorrectionPreview,supplierName,supplierStatus} from './stock';
+import {clayName,CorrectionPreview,StockPreviewStatus,supplierName,supplierStatus} from './stock';
 
 function Clock({name,label,value='',optional=false,onChanged}:{name:string;label:string;value?:string;optional?:boolean;onChanged?:()=>void}){
  const [date,setDate]=useState(value.slice(0,10)),[hour,setHour]=useState(value.slice(11,13)),[minute,setMinute]=useState(value.slice(14,16));
@@ -24,11 +24,12 @@ async function imagePayload(file:File):Promise<ClayImage>{
  return new Promise((resolve,reject)=>{const reader=new FileReader();reader.onerror=()=>reject(Error('อ่านภาพไม่สำเร็จ กรุณาเลือกใหม่'));reader.onload=()=>resolve({data:String(reader.result).split(',')[1],contentType:file.type});reader.readAsDataURL(file);});
 }
 
-export default function ClayForm({retryPending=false,conflict=false,reconciliation,onRetry,kind,state,document:doc,busy,error,canConfirm,onClose,onSave,onReload,duplicateWarning,prefill,addedSupplierId,onAddSupplier,previewStock,revision,onPreview}:{
+export default function ClayForm({retryPending=false,conflict=false,reconciliation,onRetry,kind,state,document:doc,busy,error,canConfirm,onClose,onSave,onReload,duplicateWarning,prefill,addedSupplierId,onAddSupplier,stockForPile,stockPreviewFailed,onRetryStock,revision,onPreview}:{
  retryPending?:boolean;conflict?:boolean;reconciliation?:ReactNode;onRetry:()=>void;kind:ClayKind;state:ClayState;
  document?:ClayDocument;busy:boolean;error:string;canConfirm:boolean;onClose:()=>void;onSave:(command:ClayCommand)=>Promise<boolean>;
  onReload:()=>Promise<void>;duplicateWarning?:ReactNode;prefill?:ClayPile;addedSupplierId?:number;onAddSupplier?:()=>void;
- previewStock?:ClayStock[];revision:number;onPreview:(command:ClayCommand)=>Promise<ClayCorrectionPreview|null>;
+ stockForPile:(pile:ClayPile)=>ClayStock[]|undefined;stockPreviewFailed:boolean;onRetryStock:()=>void;
+ revision:number;onPreview:(command:ClayCommand)=>Promise<ClayCorrectionPreview|null>;
 }){
  const data=doc?.data,correcting=doc?.status==='confirmed',split=correcting&&Boolean(data?.openingAllocations?.length);
  const [typeId,setTypeId]=useState(String(data?.clayTypeId??prefill?.clayTypeId??''));
@@ -49,16 +50,26 @@ export default function ClayForm({retryPending=false,conflict=false,reconciliati
   return kind!=='receipt'||s.accepting||(correcting&&s.id===data?.supplierId);
  });
  const selected=suppliers.some(s=>s.id===Number(supplierId));
+ const unavailable=Boolean(supplierId&&!selected);
+ const supplierBlocked=unavailable||Boolean(!split&&data?.supplierId&&!supplierId);
+ const supplierOptions=suppliers.map(s=>({value:s.id,label:s.accepting?s.name:`${s.name} · ${s.mergedInto?`ต้นทางก่อน${supplierStatus(s,state.suppliers)}`:supplierStatus(s,state.suppliers)}`}));
+ if(unavailable){
+  const original=state.suppliers.find(s=>s.id===Number(supplierId));
+  supplierOptions.push({value:Number(supplierId),label:original?`${original.name} · ${supplierStatus(original,state.suppliers)}`:`${data?.supplier??`#${supplierId}`} · ไม่พร้อมใช้งาน`});
+ }
  const selectedPile=selected&&typeId&&(!colored||colorId)?{supplierId:Number(supplierId),clayTypeId:Number(typeId),clayColorId:colored?Number(colorId):null}:null;
- const estimate=kind!=='receipt'&&!correcting&&selectedPile&&previewStock?
-  clayWeightPreview(previewStock,selectedPile,kind,quantity,unit):null;
+ const previewPile=kind!=='receipt'&&!correcting?selectedPile:null;
+ const previewStock=previewPile?stockForPile(previewPile):undefined;
+ const stockPreviewPending=Boolean(previewPile&&!previewStock);
+ const estimate=kind!=='receipt'&&previewPile&&previewStock?clayWeightPreview(previewStock,previewPile,kind,quantity,unit):null;
  return <Modal title={`${correcting?'แก้ไข':doc?'แก้ร่าง':'เพิ่ม'}${kindLabels[kind]}${doc?` · ${doc.number}`:''}`} onClose={onClose} busy={locked} guardDismissal>
   <form className="qc-entry-form" noValidate onChange={invalidateReview} onSubmit={async e=>{
    e.preventDefault();if(locked||conflict)return;setLocalError('');setSaving(true);
    try{
     const f=new FormData(e.currentTarget,(e.nativeEvent as SubmitEvent).submitter),action=correcting?'correct':text(f,'submitAction')==='confirm'?'confirm':'save';
     const next=readClayForm(f,kind,action!=='save',colored,correcting?data:undefined);
-    if(next.supplierId&&!suppliers.some(s=>s.id===next.supplierId))throw Error('กรุณาเลือกผู้ขายที่ใช้กับรายการนี้ได้');
+    if(!split&&(next.supplierId?!suppliers.some(s=>s.id===next.supplierId):Boolean(data?.supplierId||supplierId)))throw Error('กรุณาเลือกผู้ขายที่ใช้กับรายการนี้ได้');
+    if(action==='confirm'&&kind!=='receipt'&&!stockForPile({...next,supplierId:next.supplierId??null}))throw Error('กรุณาโหลดยอดคงเหลือและตรวจผลก่อนยืนยัน');
     if(correcting&&!text(f,'reason'))throw Error('กรุณาระบุเหตุผลการแก้ไข');
     let images:ClayImage[]|undefined;
     if(kind==='receipt'){
@@ -88,8 +99,8 @@ export default function ClayForm({retryPending=false,conflict=false,reconciliati
     {split?<><p>{clayName(state,data!.clayTypeId,data!.clayColorId)} · จัดสรรยอดตั้งต้น {displayClayWeight(data!.countedKg!)}</p><input type="hidden" name="clayTypeId" value={typeId}/><input type="hidden" name="clayColorId" value={colorId}/></>:<>
      <Choice name="clayTypeId" label="ประเภทดิน" value={typeId} onChange={value=>{setTypeId(value);setColorId('');}} options={state.clay_types.filter(t=>t.active||t.id===data?.clayTypeId).map(t=>({value:t.id,label:t.name}))}/>
      {colored&&<Choice name="clayColorId" label="สีดิน" value={colorId} onChange={setColorId} options={state.clay_colors.filter(c=>c.active||c.id===data?.clayColorId).map(c=>({value:c.id,label:c.name}))}/>}
-     <Choice name="supplierId" label="ผู้ขาย" value={selected?supplierId:''} onChange={value=>setSupplierSelection({value,added:addedSupplierId})} options={suppliers.map(s=>({value:s.id,label:s.accepting?s.name:`${s.name} · ${s.mergedInto?`ต้นทางก่อน${supplierStatus(s,state.suppliers)}`:supplierStatus(s,state.suppliers)}`}))}/>
-     {supplierId&&!selected&&<p>ผู้ขายเดิมใช้กับรายการนี้ไม่ได้ กรุณาเลือกผู้ขายที่เปิดใช้งานสำหรับรายการนี้</p>}
+     <Choice name="supplierId" label="ผู้ขาย" value={supplierId} onChange={value=>{setSupplierSelection({value,added:addedSupplierId});setLocalError('');}} options={supplierOptions}/>
+     {supplierBlocked&&<p>ผู้ขายเดิมใช้กับรายการนี้ไม่ได้ กรุณาเลือกผู้ขายที่ใช้กับรายการนี้ได้</p>}
      {correcting&&suppliers.some(s=>s.mergedInto)&&<p>เลือกต้นทางที่ถูกรวมได้สำหรับการแก้เอกสารก่อนจุดรวม และต้องระบุเหตุผลการแก้ไข</p>}
      {kind==='receipt'&&onAddSupplier&&<button type="button" className="button secondary" disabled={conflict} onClick={onAddSupplier}>เพิ่มผู้ขาย</button>}
     </>}
@@ -106,6 +117,7 @@ export default function ClayForm({retryPending=false,conflict=false,reconciliati
    </>:<Weight name="countedKg" label="คงเหลือที่ตรวจนับจริง" value={data?.countedKg??''} onWeight={setQuantity} onUnit={setUnit}/>}
     <Field label="เหตุผลปรับยอด" name="adjustmentReason" defaultValue={data?.reason} required/>
    </>}
+   {stockPreviewPending&&<StockPreviewStatus failed={stockPreviewFailed} onRetry={onRetryStock}/>}
    {estimate&&selectedPile&&<aside className="info-banner" aria-live="polite">
     <strong>{supplierName(state.suppliers,selectedPile.supplierId)} · {clayName(state,selectedPile.clayTypeId,selectedPile.clayColorId)}</strong>
     <p>คงเหลือปัจจุบัน {displayClayWeight(estimate.before)}{estimate.after!==null&&<> · คาดว่าคงเหลือ {displayClayWeight(estimate.after)}</>}</p>
@@ -116,7 +128,7 @@ export default function ClayForm({retryPending=false,conflict=false,reconciliati
    {kind==='receipt'&&<fieldset disabled={locked}><legend>ภาพหลักฐาน {existing.length+files.length}/3 รูป</legend><p>ร่าง 0–3 รูป · ยืนยัน 1–3 รูป · JPEG / PNG / WebP รูปนิ่ง ไม่เกิน 8 MiB ต่อรูป ระบบแปลง WebP ก่อนเก็บ</p>{existing.map((id,i)=><div className="pressing-actions" key={id}><span>ภาพเดิม {i+1}</span><button type="button" className="quiet" onClick={()=>{setExisting(ids=>ids.filter(v=>v!==id));invalidateReview();}}>นำออกจากฉบับนี้</button></div>)}{files.map((file,i)=><div className="pressing-actions" key={i}><span>{file.name}</span><button type="button" className="quiet" onClick={()=>{setFiles(fs=>fs.filter((_,index)=>index!==i));invalidateReview();}}>นำออก</button></div>)}<label className="field"><span>เพิ่มภาพ</span><input type="file" accept="image/jpeg,image/png,image/webp" multiple onChange={e=>{try{const selected=[...files,...Array.from(e.target.files??[])];validatePhotos([...existing.map(id=>({id})),...selected],false);setFiles(selected);setLocalError('');}catch(cause){setLocalError((cause as Error).message);}e.target.value='';}}/></label><p>ภาพฉบับเก่ายังคงอยู่ในประวัติหลังแก้ไข</p></fieldset>}
    {correcting&&<Field label="เหตุผลการแก้ไขฉบับยืนยัน" name="reason" required/>}
    {reviewed&&<CorrectionPreview state={state} preview={reviewed.result}/>}
-   <div className="pressing-actions"><button className="button primary" name="submitAction" value={correcting&&!reviewed?'preview':'save'} disabled={locked||conflict}>{locked?'กำลังบันทึก…':correcting?(reviewed?'ยืนยันบันทึกฉบับแก้ไข':'ตรวจผลก่อนบันทึก'):'บันทึกร่าง'}</button>{!correcting&&canConfirm&&doc&&<button className="button primary" name="submitAction" value="confirm" disabled={locked||conflict}>บันทึกและยืนยัน</button>}<button type="button" className="button secondary" disabled={locked} onClick={onClose}>ปิด</button></div>
+   <div className="pressing-actions"><button className="button primary" name="submitAction" value={correcting&&!reviewed?'preview':'save'} disabled={locked||conflict||supplierBlocked}>{locked?'กำลังบันทึก…':correcting?(reviewed?'ยืนยันบันทึกฉบับแก้ไข':'ตรวจผลก่อนบันทึก'):'บันทึกร่าง'}</button>{!correcting&&canConfirm&&doc&&<button className="button primary" name="submitAction" value="confirm" disabled={locked||conflict||supplierBlocked||stockPreviewPending}>บันทึกและยืนยัน</button>}<button type="button" className="button secondary" disabled={locked} onClick={onClose}>ปิด</button></div>
    {!doc&&<p>บันทึกร่างก่อน แล้วตรวจทานและยืนยันจากหน้ารายละเอียด</p>}
    </fieldset>
   </form>
