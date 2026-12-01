@@ -1,39 +1,81 @@
-// QA model only. Never used by the production inventory ledger.
+// Kiln workflow domain model (shared by production kiln-workflow and legacy QA prototype).
 import { fail } from '../auth.js';
 import { calendarDate, integer } from '../pressing/catalog.js';
-import type {QcDocument} from '../qc-documents/types.js';
+import type { QcDocument } from '../qc-documents/types.js';
 
 export const grades = ['A+', 'A-', 'B'] as const;
 export type Grade = typeof grades[number];
 export const outcomes = [...grades, 'waste', 'underfired', 'touchup'] as const;
 export type Counts = Record<typeof outcomes[number], number>;
 export type Range = [number, number];
+export type UnloadOverall = 'good' | 'fair' | 'issue';
+export type UnloadColorResult = 'match' | 'slight' | 'mismatch';
+
+export interface KilnPauseInfo {
+  since: string;
+  reason: string;
+  by: string;
+}
+export interface Kiln {
+  id: number;
+  name: string;
+  capacitySqm: number;
+  rails: number;
+  active: boolean;
+  paused?: KilnPauseInfo;
+}
+export interface UnloadSummary {
+  overall: UnloadOverall;
+  colorResult: UnloadColorResult;
+  note: string;
+  imageIds: number[];
+  recordedAt: string;
+  recordedBy: string;
+}
 export interface Item {
   id: string; orderKey: string; reference: string; name: string; clay: string; color: string;
   purpose: 'customer' | 'stock'; target: number; rate: number; ready: number; readyOn: string;
   clayRange?: Range; colorRange?: Range; shapeRange?: Range; accepted: Grade[]; synthetic: boolean;
-  productId?:number|null;productName?:string|null;productCode?:string|null;requiresMesh?:boolean;clayColor?:string|null;
-  typeId?:number;colorId?:number|null;clayTypeId?:number|null;clayColorId?:number|null;
+  colorTempMin?: number | null; colorTempMax?: number | null; atmosphere?: 'O' | 'R' | null;
+  productId?: number | null; productName?: string | null; productCode?: string | null; requiresMesh?: boolean; clayColor?: string | null;
+  typeId?: number; colorId?: number | null; clayTypeId?: number | null; clayColorId?: number | null;
 }
 export interface Plan { id: number; sourceId: string; kilnId: number; rail: number; date: string; pieces: number; unit: string; input: number; temperature: number; cancelled?: boolean }
 export interface Reservation { id: number; planId: number; sourceId: string; kilnId: number; rail: number; pieces: number; status: 'reserved' | 'loaded' | 'cancelled' }
-export interface Load { id: number; reservationId: number; sourceId: string; pieces: number; criteria: Pick<Item, 'clayRange' | 'colorRange' | 'shapeRange'> }
+export interface Load {
+  id: number; reservationId: number; sourceId: string; pieces: number;
+  criteria: Pick<Item, 'clayRange' | 'colorRange' | 'shapeRange' | 'colorTempMin' | 'colorTempMax' | 'atmosphere'>;
+}
 export interface Round {
-  id: number; kilnId: number; rail: number; temperature: number; startedAt: string;
+  id: number; kilnId: number; rail: number; temperature?: number | null; atmosphere?: 'O' | 'R' | 'mixed' | null; startedAt: string;
   stoppedAt?: string; withdrawnAt?: string; unloadedAt?: string;
+  unloadSummary?: UnloadSummary;
   logs: { id: number; at: string; temperature: number; cone: string; note: string }[]; loads: Load[];
 }
 export interface Qc { id: number; loadId: number; at: string; counts: Counts; defects: { name: string; pieces: number }[]; note: string }
 export interface Allocation { id: number; qcId: number; grade: Grade; pieces: number; destination: 'order' | 'stock'; at: string }
 export interface Model {
-  qcDocuments?:QcDocument[];
-  version: 1; nextId: number; items: Item[]; kilns: { id: number; name: string }[];
+  qcDocuments?: QcDocument[];
+  version: 1; nextId: number; items: Item[]; kilns: Kiln[];
   plans: Plan[]; reservations: Reservation[]; rounds: Round[]; qcs: Qc[];
   repairReady: { qcId: number; kind: 'underfired' | 'touchup'; pieces: number }[];
   allocations: Allocation[]; stockGrades: Grade[];
   railsReady: { kilnId: number; rail: number }[];
 }
 export type Command = { op: string; [key: string]: any };
+export interface TransitionContext {
+  actor?: string;
+  now?: string;
+  imageIds?: number[];
+}
+
+const DEFAULT_KILN_IDS = [1, 2, 3, 4, 5, 6, 7, 8] as const;
+const DEFAULT_DISABLED_KILNS = new Set([5, 7]);
+const DEFAULT_CAPACITY_SQM = 30;
+const DEFAULT_RAILS = 2;
+const OVERALL_VALUES = new Set<UnloadOverall>(['good', 'fair', 'issue']);
+const COLOR_RESULTS = new Set<UnloadColorResult>(['match', 'slight', 'mismatch']);
+
 const total = (values: number[]) => values.reduce((a, b) => a + b, 0);
 const find = <T>(items: T[], predicate: (item: T) => boolean, label: string): T => items.find(predicate) ?? fail(`ไม่พบ${label}`, 404);
 const id = (s: Model) => s.nextId++;
@@ -48,13 +90,64 @@ function timestamp(value: unknown): string {
 const after = (at: string, min: string) => { if (Date.parse(at) < Date.parse(min)) fail('วันเวลาต้องตรงกับหรือหลังเหตุการณ์ก่อนหน้า'); };
 const bangkokDay = (at: string) => new Date(Date.parse(at) + 7 * 3600000).toISOString().slice(0, 10);
 function text(value: unknown, label: string, optional = false, max = 250): string {
-  if (optional && (value === undefined || value === '')) return '';
+  if (optional && (value === undefined || value === null || value === '')) return '';
   if (typeof value !== 'string' || !value.trim() || value.length > max) fail(`กรุณาระบุ${label}ให้ถูกต้อง`);
   return value.trim();
 }
-export function emptyState(items: Item[] = []): Model {
-  return { version: 1, nextId: 1, items, kilns: [1, 2, 3, 4, 5, 6, 8].map(id => ({ id, name: `เตา ${id}` })), plans: [], reservations: [], rounds: [], qcs: [], repairReady: [], allocations: [], stockGrades: [], railsReady: [] };
+
+export function defaultKilns(): Kiln[] {
+  return DEFAULT_KILN_IDS.map((kilnId) => ({
+    id: kilnId,
+    name: `เตา ${kilnId}`,
+    capacitySqm: DEFAULT_CAPACITY_SQM,
+    rails: DEFAULT_RAILS,
+    active: !DEFAULT_DISABLED_KILNS.has(kilnId),
+  }));
 }
+
+export function normalizeKilnState(input: Model): Model {
+  const existingById = new Map((input.kilns ?? []).map((k) => [k.id, k as Partial<Kiln> & { id: number; name: string }]));
+  const kilns: Kiln[] = DEFAULT_KILN_IDS.map((kilnId) => {
+    const existing = existingById.get(kilnId);
+    const hasActiveField = existing && typeof existing.active === 'boolean';
+    const capacitySqm = existing && typeof existing.capacitySqm === 'number' && Number.isFinite(existing.capacitySqm) && existing.capacitySqm > 0
+      ? existing.capacitySqm
+      : DEFAULT_CAPACITY_SQM;
+    const rails = existing && Number.isInteger(existing.rails) && existing.rails >= 1 ? existing.rails : DEFAULT_RAILS;
+    return {
+      id: kilnId,
+      name: existing?.name || `เตา ${kilnId}`,
+      capacitySqm,
+      rails,
+      active: hasActiveField ? existing.active! : !DEFAULT_DISABLED_KILNS.has(kilnId),
+      ...(existing?.paused ? { paused: existing.paused } : {}),
+    };
+  });
+  for (const extra of input.kilns ?? []) {
+    if (!DEFAULT_KILN_IDS.includes(extra.id as any)) {
+      kilns.push({
+        id: extra.id,
+        name: extra.name || `เตา ${extra.id}`,
+        capacitySqm: typeof extra.capacitySqm === 'number' && extra.capacitySqm > 0 ? extra.capacitySqm : DEFAULT_CAPACITY_SQM,
+        rails: Number.isInteger(extra.rails) && extra.rails >= 1 ? extra.rails : DEFAULT_RAILS,
+        active: typeof extra.active === 'boolean' ? extra.active : true,
+        ...(extra.paused ? { paused: extra.paused } : {}),
+      });
+    }
+  }
+  const stockGrades: Grade[] = input.stockGrades?.includes('A+')
+    ? [...input.stockGrades]
+    : ['A+', ...(input.stockGrades ?? [])];
+  return { ...input, kilns, stockGrades };
+}
+
+export function emptyState(items: Item[] = []): Model {
+  return {
+    version: 1, nextId: 1, items, kilns: defaultKilns(), plans: [], reservations: [], rounds: [], qcs: [],
+    repairReady: [], allocations: [], stockGrades: ['A+'], railsReady: [],
+  };
+}
+
 export function demoState(): Model {
   const make = (id: string, reference: string, name: string, ready: number, purpose: Item['purpose'], shapeRange: Range, target = 1000): Item => ({
     id, orderKey: id, reference, name, ready, purpose, shapeRange, target, clay: 'ขาว', color: 'สีทดลอง', rate: 50,
@@ -66,9 +159,10 @@ export function demoState(): Model {
     make('demo-shape', 'QA-OD-002', 'ขอบโค้ง · ทดสอบรูปแบบไม่ผ่าน 1150°C', 100, 'customer', [1000, 1100], 100),
     make('demo-future', 'QA-OD-003', 'งานชุบยังไม่เสร็จ · วางแผนรอได้', 0, 'customer', [1100, 1200], 300),
   ]);
-  s.stockGrades = ['A+']; // Explicit synthetic scenario policy, not a factory default.
+  s.stockGrades = ['A+'];
   return s;
 }
+
 function qcById(s: Model, qcId: number) { return find(s.qcs, q => q.id === qcId, 'ผล QC'); }
 export function loadById(s: Model, loadId: number) { return find(s.rounds.flatMap(r => r.loads), l => l.id === loadId, 'รายการเข้าเผา'); }
 export function rootItem(s: Model, sourceId: string, seen = new Set<string>()): Item {
@@ -103,15 +197,27 @@ export function railState(s: Model, kilnId: number, rail: number) {
   if (round) return { stage: round.withdrawnAt ? 'cooling' : 'firing', round };
   return { stage: s.reservations.some(r => r.kilnId === kilnId && r.rail === rail && r.status === 'reserved') ? 'preparing' : 'empty', round: undefined };
 }
-function checkRail(s: Model, kilnId: number, rail: number) {
-  find(s.kilns, k => k.id === kilnId, 'เตา');
-  if (rail !== 1 && rail !== 2) fail('เบอร์เตาต้องเป็น 1 หรือ 2');
+function checkRail(s: Model, kilnId: number, rail: number, requireActive = true): Kiln {
+  const kiln = find(s.kilns, k => k.id === kilnId, 'เตา');
+  if (requireActive && kiln.active === false) fail('เตานี้ปิดใช้งานอยู่ กรุณาเปิดใช้งานในแท็บตั้งค่าก่อน');
+  if (rail !== 1 && rail !== 2) fail('เบอร์รางต้องเป็น 1 หรือ 2');
+  return kiln;
 }
 function compatible(s: Model, sourceId: string, temperature: number) {
   const item = rootItem(s, sourceId);
+  // Live factory workflow uses color-chart reference warnings instead of thermal range blocking (ADR 0012).
+  if (!item.synthetic) return;
   const ranges = [item.clayRange, ...(item.color ? [item.colorRange] : []), item.shapeRange];
   if (ranges.some(r => !r)) fail('ข้อมูลช่วงอุณหภูมิสี ดิน หรือรูปแบบยังไม่ครบ');
   if (ranges.some(r => temperature < r![0] || temperature > r![1])) fail('อุณหภูมิไม่ผ่านสี ดิน หรือรูปแบบกระเบื้อง');
+}
+function deriveRoundColorSummary(items: Item[]): { temperature: number | null; atmosphere: 'O' | 'R' | 'mixed' | null } {
+  const temps = new Set(items.map(i => i.colorTempMin).filter((t): t is number => typeof t === 'number' && t > 0));
+  const atms = new Set(items.map(i => i.atmosphere).filter((a): a is 'O' | 'R' => a === 'O' || a === 'R'));
+  return {
+    temperature: temps.size === 1 ? [...temps][0] : null,
+    atmosphere: atms.size === 0 ? null : atms.size === 1 ? [...atms][0] : 'mixed',
+  };
 }
 function counts(value: unknown): Counts {
   if (!value || typeof value !== 'object' || Array.isArray(value)) fail('กรุณาระบุผลคัด');
@@ -158,27 +264,72 @@ function validate(s: Model) {
   }
 }
 
-export function transition(input: Model, c: Command): Model {
+export function transition(input: Model, c: Command, ctx?: TransitionContext): Model {
   const s = structuredClone(input);
   const unready = (kilnId: number, rail: number) => { s.railsReady = s.railsReady.filter(r => r.kilnId !== kilnId || r.rail !== rail); };
   switch (c.op) {
+    case 'kiln-config': {
+      const kiln = find(s.kilns, k => k.id === c.kilnId, 'เตา');
+      if (c.capacitySqm !== undefined) {
+        if (typeof c.capacitySqm !== 'number' || !Number.isFinite(c.capacitySqm) || c.capacitySqm <= 0 || c.capacitySqm > 1000) {
+          fail('ขนาดความจุต่อรางต้องมากกว่า 0 และไม่เกิน 1,000 ตร.ม.');
+        }
+        kiln.capacitySqm = Math.round(c.capacitySqm * 1000) / 1000;
+      }
+      if (c.active !== undefined) {
+        if (typeof c.active !== 'boolean') fail('สถานะเปิด/ปิดใช้งานเตาไม่ถูกต้อง');
+        if (!c.active) {
+          if (s.rounds.some(r => r.kilnId === kiln.id && !r.unloadedAt)) fail('ไม่สามารถปิดใช้งานเตาที่กำลังเผาอยู่ได้');
+          if (s.reservations.some(r => r.kilnId === kiln.id && r.status === 'reserved')) fail('ไม่สามารถปิดใช้งานเตาที่มีของเตรียมค้างอยู่ได้ กรุณาย้ายหรือยกเลิกก่อน');
+          const hasOpenPlan = s.plans.some(p => {
+            if (p.cancelled || p.kilnId !== kiln.id) return false;
+            const used = total(s.reservations.filter(r => r.planId === p.id && r.status !== 'cancelled').map(r => r.pieces));
+            return p.pieces > used;
+          });
+          if (hasOpenPlan) fail('ไม่สามารถปิดใช้งานเตาที่ยังมีแผนค้างอยู่ได้ กรุณายกเลิกหรือย้ายแผนก่อน');
+          delete kiln.paused;
+        }
+        kiln.active = c.active;
+      }
+      break;
+    }
+    case 'kiln-pause': {
+      const kiln = find(s.kilns, k => k.id === c.kilnId, 'เตา');
+      if (kiln.active === false) fail('ไม่สามารถหยุดเช็กเตาที่ปิดใช้งานอยู่ได้');
+      kiln.paused = {
+        since: ctx?.now ?? new Date().toISOString(),
+        reason: text(c.reason, 'เหตุผลหยุดเตา', true, 250),
+        by: ctx?.actor ?? '',
+      };
+      break;
+    }
+    case 'kiln-resume': {
+      const kiln = find(s.kilns, k => k.id === c.kilnId, 'เตา');
+      if (kiln.active === false) fail('เตานี้ปิดใช้งานอยู่');
+      delete kiln.paused;
+      break;
+    }
     case 'plan': {
       const source = sourceInfo(s, text(c.sourceId, 'งานต้นทาง'));
-      checkRail(s, c.kilnId, c.rail);
+      checkRail(s, c.kilnId, c.rail, true);
       const pieces = count(c.pieces, 'จำนวนแผน', 1), date = calendarDate(c.date, 'วันที่แผน');
       if (c.unit !== 'pieces' && c.unit !== 'sqm') fail('หน่วยแผนไม่ถูกต้อง');
       if (c.unit === 'sqm' && source.rate <= 0) fail('ยังไม่กำหนดอัตราแผ่นต่อ ตร.ม. กรุณาตั้งค่าหรือใช้หน่วยแผ่น');
       if (typeof c.input !== 'number' || !Number.isFinite(c.input) || c.input <= 0) fail('ค่าปริมาณแผนไม่ถูกต้อง');
       if (c.unit === 'pieces' && c.input !== pieces) fail('ยอดแผนกับจำนวนแผ่นต้องตรงกัน');
       if (c.unit === 'sqm' && Math.abs(c.input * source.rate - pieces) >= 1) fail('กรุณายืนยันจำนวนเต็มที่ใกล้กับพื้นที่ที่กรอก');
-      s.plans.push({ id: id(s), sourceId: c.sourceId, kilnId: c.kilnId, rail: c.rail, date, pieces, unit: c.unit, input: c.input, temperature: count(c.temperature, 'อุณหภูมิ', 1) });
+      const temperature = c.temperature !== undefined && c.temperature !== null && c.temperature !== ''
+        ? count(c.temperature, 'อุณหภูมิ', 0)
+        : Math.round(source.colorTempMin ?? 0);
+      s.plans.push({ id: id(s), sourceId: c.sourceId, kilnId: c.kilnId, rail: c.rail, date, pieces, unit: c.unit, input: c.input, temperature });
       break;
     }
     case 'reserve': {
       const plan = find(s.plans, p => p.id === c.planId, 'แผน');
       if (plan.cancelled) fail('แผนนี้ยกเลิกแล้ว');
+      checkRail(s, plan.kilnId, plan.rail, true);
       const pieces = count(c.pieces, 'จำนวนเตรียม', 1);
-      if (railState(s, plan.kilnId, plan.rail).round) fail('เบอร์นี้ยังใช้งานอยู่');
+      if (railState(s, plan.kilnId, plan.rail).round) fail('รางนี้กำลังใช้งานอยู่ในเตา');
       const planned = total(s.reservations.filter(r => r.planId === plan.id && r.status !== 'cancelled').map(r => r.pieces));
       if (pieces + planned > plan.pieces) fail('ยอดเตรียมเกินแผน กรุณาปรับแผนก่อน');
       compatible(s, plan.sourceId, plan.temperature);
@@ -190,9 +341,21 @@ export function transition(input: Model, c: Command): Model {
       const p = find(s.plans, p => p.id === c.planId, 'แผน');
       if (p.cancelled) fail('แผนนี้ยกเลิกแล้ว');
       const pieces = count(c.pieces, 'จำนวนแผนที่แก้', 1);
-      if (total(s.reservations.filter(r => r.planId === p.id && r.status !== 'cancelled').map(r => r.pieces)) > pieces) fail('ยอดแผนที่แก้น้อยกว่าของที่เตรียมหรือเข้าเผาแล้ว');
-      p.pieces = pieces; p.input = pieces; p.unit = 'pieces'; p.date = calendarDate(c.date, 'วันที่แผน'); p.temperature = count(c.temperature, 'อุณหภูมิ', 1);
-      for (const r of s.reservations.filter(r => r.planId === p.id && r.status === 'reserved')) unready(r.kilnId, r.rail);
+      const activeReservations = s.reservations.filter(r => r.planId === p.id && r.status !== 'cancelled');
+      if (total(activeReservations.map(r => r.pieces)) > pieces) fail('ยอดแผนที่แก้น้อยกว่าของที่เตรียมหรือเข้าเผาแล้ว');
+      const nextKilnId = c.kilnId !== undefined ? Number(c.kilnId) : p.kilnId;
+      const nextRail = c.rail !== undefined ? Number(c.rail) : p.rail;
+      if (nextKilnId !== p.kilnId || nextRail !== p.rail) {
+        if (activeReservations.length > 0) fail('แผนนี้มีรายการเตรียมหรือเข้าเผาแล้ว กรุณาใช้เมนูแบ่ง/ย้ายรางแทนการแก้เตาหรือรางในแผน');
+        checkRail(s, nextKilnId, nextRail, true);
+        p.kilnId = nextKilnId;
+        p.rail = nextRail;
+      }
+      p.pieces = pieces; p.input = pieces; p.unit = 'pieces'; p.date = calendarDate(c.date, 'วันที่แผน');
+      if (c.temperature !== undefined && c.temperature !== null && c.temperature !== '') {
+        p.temperature = count(c.temperature, 'อุณหภูมิ', 0);
+      }
+      for (const r of activeReservations.filter(r => r.status === 'reserved')) unready(r.kilnId, r.rail);
       break;
     }
     case 'plan-cancel': {
@@ -206,8 +369,8 @@ export function transition(input: Model, c: Command): Model {
     case 'move': {
       const r = find(s.reservations, r => r.id === c.reservationId, 'รายการเตรียม');
       const pieces = count(c.pieces, 'จำนวนย้าย', 1);
-      checkRail(s, c.kilnId, c.rail);
-      if (r.status !== 'reserved' || pieces > r.pieces || railState(s, c.kilnId, c.rail).round) fail('ย้ายได้เฉพาะของเตรียมที่ยังไม่เข้าเผาและเบอร์ปลายทางว่าง');
+      checkRail(s, c.kilnId, c.rail, true);
+      if (r.status !== 'reserved' || pieces > r.pieces || railState(s, c.kilnId, c.rail).round) fail('ย้ายได้เฉพาะของเตรียมที่ยังไม่เข้าเผาและรางปลายทางว่าง');
       compatible(s, r.sourceId, find(s.plans, p => p.id === r.planId, 'แผน').temperature);
       unready(r.kilnId, r.rail); unready(c.kilnId, c.rail);
       r.pieces -= pieces;
@@ -222,35 +385,100 @@ export function transition(input: Model, c: Command): Model {
       r.status = 'cancelled'; break;
     }
     case 'rail-ready': {
-      checkRail(s, c.kilnId, c.rail);
+      checkRail(s, c.kilnId, c.rail, true);
       if (railState(s, c.kilnId, c.rail).round || !s.reservations.some(r => r.kilnId === c.kilnId && r.rail === c.rail && r.status === 'reserved')) fail('เบอร์นี้ยังไม่มีของเตรียมหรือยังใช้งานอยู่');
       unready(c.kilnId, c.rail); s.railsReady.push({ kilnId: c.kilnId, rail: c.rail }); break;
     }
     case 'start': {
-      checkRail(s, c.kilnId, c.rail);
-      const at = timestamp(c.at), temperature = count(c.temperature, 'อุณหภูมิ', 1);
-      if (s.rounds.some(r => r.kilnId === c.kilnId && !r.withdrawnAt)) fail('เตานี้มีเบอร์อยู่ในเตาแล้ว');
+      const kiln = checkRail(s, c.kilnId, c.rail, true);
+      if (kiln.paused) fail('เตานี้อยู่ระหว่างหยุดเตา/เช็ก (สีเหลือง) กรุณากดกลับมาใช้งานก่อนเข้าเตา');
+      const at = timestamp(c.at);
+      if (s.rounds.some(r => r.kilnId === c.kilnId && !r.withdrawnAt)) fail('เตานี้มีรางอยู่ในเตาแล้ว');
       for (const previous of s.rounds.filter(r => r.kilnId === c.kilnId)) {
         if (previous.withdrawnAt) after(at, previous.withdrawnAt);
         if (previous.rail === c.rail && previous.unloadedAt) after(at, previous.unloadedAt);
       }
-      if (railState(s, c.kilnId, c.rail).round) fail('เบอร์นี้ยังใช้งานอยู่');
-      if (!s.railsReady.some(r => r.kilnId === c.kilnId && r.rail === c.rail)) fail('กรุณายืนยันเบอร์พร้อมเข้าก่อน');
+      if (railState(s, c.kilnId, c.rail).round) fail('รางนี้ยังใช้งานอยู่');
+      // Optional direct-from-plan loading alongside existing reserved items
+      if (c.planLoads !== undefined) {
+        if (!Array.isArray(c.planLoads)) fail('รายการแผนที่จะเข้าเตาไม่ถูกต้อง');
+        const seenPlans = new Set<number>();
+        for (const entry of c.planLoads) {
+          const planId = integer(entry?.planId, 'รหัสแผน', 1);
+          if (seenPlans.has(planId)) fail('เลือกแผนซ้ำในรอบเดียวกัน');
+          seenPlans.add(planId);
+          const plan = find(s.plans, p => p.id === planId, 'แผน');
+          if (plan.cancelled) fail('แผนนี้ยกเลิกแล้ว');
+          if (plan.kilnId !== c.kilnId || plan.rail !== c.rail) fail('แผนที่เลือกไม่ได้อยู่บนเตาและรางนี้');
+          const pieces = count(entry?.pieces, 'จำนวนเข้าเผาจากแผน', 1);
+          const alreadyUsed = total(s.reservations.filter(r => r.planId === plan.id && r.status !== 'cancelled').map(r => r.pieces));
+          if (pieces + alreadyUsed > plan.pieces) fail('จำนวนที่เลือกเข้าเผาเกินแผนคงเหลือ');
+          s.reservations.push({ id: id(s), planId: plan.id, sourceId: plan.sourceId, kilnId: c.kilnId, rail: c.rail, pieces, status: 'reserved' });
+        }
+      }
       const prepared = s.reservations.filter(r => r.kilnId === c.kilnId && r.rail === c.rail && r.status === 'reserved');
-      if (!prepared.length) fail('ยังไม่มีของเตรียมลงเบอร์');
-      const round: Round = { id: id(s), kilnId: c.kilnId, rail: c.rail, temperature, startedAt: at, logs: [], loads: [] };
+      if (!prepared.length) fail('ยังไม่มีรายการงานหรือของเตรียมลงรางนี้');
+      const isSyntheticOnly = prepared.every(r => rootItem(s, r.sourceId).synthetic);
+      if (isSyntheticOnly && !s.railsReady.some(r => r.kilnId === c.kilnId && r.rail === c.rail)) {
+        fail('กรุณายืนยันเบอร์พร้อมเข้าก่อน');
+      }
+      const loadedItems = prepared.map(r => rootItem(s, r.sourceId));
+      const derived = deriveRoundColorSummary(loadedItems);
+      const explicitTemp = c.temperature !== undefined && c.temperature !== null && c.temperature !== ''
+        ? count(c.temperature, 'อุณหภูมิ', 0)
+        : null;
+      const roundTemp = explicitTemp && explicitTemp > 0 ? explicitTemp : derived.temperature;
+      const round: Round = {
+        id: id(s), kilnId: c.kilnId, rail: c.rail,
+        temperature: roundTemp,
+        atmosphere: derived.atmosphere,
+        startedAt: at, logs: [], loads: [],
+      };
       for (const r of prepared) {
-        compatible(s, r.sourceId, temperature);
+        if (roundTemp !== null) compatible(s, r.sourceId, roundTemp);
+        else compatible(s, r.sourceId, 0);
         if (sourceInfo(s, r.sourceId).readyOn > bangkokDay(at)) fail('วันเข้าเผาก่อนของพร้อม');
         if (r.sourceId.startsWith('repair:')) {
           const parent = qcById(s, Number(r.sourceId.split(':')[1])); after(at, parent.at);
         }
         const item = rootItem(s, r.sourceId);
-        r.status = 'loaded'; round.loads.push({ id: id(s), reservationId: r.id, sourceId: r.sourceId, pieces: r.pieces,
-          criteria: { clayRange: item.clayRange, colorRange: item.colorRange, shapeRange: item.shapeRange } });
+        r.status = 'loaded';
+        round.loads.push({
+          id: id(s), reservationId: r.id, sourceId: r.sourceId, pieces: r.pieces,
+          criteria: {
+            clayRange: item.clayRange, colorRange: item.colorRange, shapeRange: item.shapeRange,
+            colorTempMin: item.colorTempMin ?? null, colorTempMax: item.colorTempMax ?? null, atmosphere: item.atmosphere ?? null,
+          },
+        });
       }
       unready(c.kilnId, c.rail);
       s.rounds.push(round); break;
+    }
+    case 'unload-summary': {
+      const round = find(s.rounds, r => r.id === c.roundId, 'รอบเผา');
+      if (round.unloadedAt) fail('รอบเผานี้ยืนยันเอาออกแล้ว');
+      const kiln = find(s.kilns, k => k.id === round.kilnId, 'เตา');
+      if (kiln.paused) fail('เตานี้อยู่ระหว่างหยุดเตา/เช็ก (สีเหลือง) กรุณากดกลับมาใช้งานก่อนยืนยันเอาออก');
+      const at = timestamp(c.at);
+      after(at, round.startedAt);
+      if (round.logs.some(l => Date.parse(l.at) > Date.parse(at))) fail('เวลาเอาออกต้องไม่ก่อนบันทึกอุณหภูมิที่มีอยู่');
+      if (!OVERALL_VALUES.has(c.overall)) fail('กรุณาระบุผลรวมการเผาให้ถูกต้อง (ดี / พอใช้ / มีปัญหา)');
+      if (!COLOR_RESULTS.has(c.colorResult)) fail('กรุณาระบุสภาพสีให้ถูกต้อง (ตรงชาร์ตสี / สีเพี้ยนเล็กน้อย / สีเพี้ยนมาก)');
+      const note = text(c.note, 'หมายเหตุ', true, 250);
+      const imageIds = ctx?.imageIds ?? [];
+      if (imageIds.length > 3) fail('แนบรูปภาพหลังเผาได้สูงสุด 3 รูป');
+      round.stoppedAt = at;
+      round.withdrawnAt = at;
+      round.unloadedAt = at;
+      round.unloadSummary = {
+        overall: c.overall,
+        colorResult: c.colorResult,
+        note,
+        imageIds,
+        recordedAt: ctx?.now ?? at,
+        recordedBy: ctx?.actor ?? '',
+      };
+      break;
     }
     case 'stop': case 'withdraw': case 'unload': {
       const round = find(s.rounds, r => r.id === c.roundId, 'รอบเผา'), at = timestamp(c.at);

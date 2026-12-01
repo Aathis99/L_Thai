@@ -22,6 +22,11 @@ export async function migrateKilnWorkflow(db:Db){
    clay text NOT NULL,color_id integer,color_name text,grade text NOT NULL CHECK(grade IN('A+','A-','B')),
    destination text NOT NULL CHECK(destination IN('order','stock')),pieces integer NOT NULL CHECK(pieces>0),
    recorded_at timestamptz NOT NULL,recorded_by integer NOT NULL REFERENCES users(id));
+  CREATE TABLE IF NOT EXISTS kiln_round_images(
+   id serial PRIMARY KEY,round_id integer NOT NULL,position smallint NOT NULL CHECK(position BETWEEN 1 AND 3),
+   bytes bytea NOT NULL CHECK(octet_length(bytes)>0 AND octet_length(bytes)<=1048576),
+   created_at timestamptz NOT NULL DEFAULT clock_timestamp(),UNIQUE(round_id,position));
+  CREATE INDEX IF NOT EXISTS kiln_round_images_round ON kiln_round_images(round_id);
   CREATE OR REPLACE VIEW finishing_order_balances AS
    SELECT o.id,o.customer_pieces,coalesce(a.pieces,0)::double precision AS ready_pieces,
     (o.customer_pieces-coalesce(a.pieces,0))::double precision AS missing_pieces
