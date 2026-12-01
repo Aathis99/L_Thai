@@ -152,6 +152,9 @@ test('kiln UI exposes exactly 4 tabs, QC page exposes 3 unified tabs, and none u
   assert.match(qcPageSource, /ซ่อม \/ เผาซ้ำ/);
   assert.match(qcPageSource, /UnloadSummaryCard/);
 
+  const plannerSource = readFileSync(join(kilnDir, 'planner.tsx'), 'utf8');
+  assert.match(plannerSource, /min=\{unit === 'sqm' \? '0\.001' : '1'\}/, 'pieces mode must use integer min=1 with step=1');
+
   for (const dir of [kilnDir, qcDir]) {
     for (const file of readdirSync(dir)) {
       if (!file.endsWith('.tsx') && !file.endsWith('.ts')) continue;

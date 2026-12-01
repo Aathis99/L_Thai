@@ -655,7 +655,7 @@ function CellBookingModal({
                 label={unit === 'sqm' ? 'พื้นที่ (ตร.ม.)' : 'จำนวน (แผ่น)'}
                 name="input"
                 type="number"
-                min="0.001"
+                min={unit === 'sqm' ? '0.001' : '1'}
                 step={unit === 'sqm' ? 'any' : '1'}
                 value={inputValue}
                 onChange={(e) => setInputValue(e.target.value)}
