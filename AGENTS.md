@@ -6,6 +6,8 @@ LThai is an ERP for the tile factory, developed incrementally from shop-floor re
 
 Docker (`compose.docker.yaml`) is the primary runtime. The app is on port 3001 and PostgreSQL on 5434. Native PostgreSQL on 5433 is a separate legacy copy backed up by `npm run db:backup`. For Docker backups and restore rehearsals, follow `docs/docker.md#docker-backup`.
 
+All ongoing development, fixes, and new features must be done on the `new_feature` branch first. Do not develop directly on `main`. Merge into `main` only when explicitly instructed by the user, and after merging, check out `new_feature` again (synced with `main`) to continue further development.
+
 When testing a new module:
 
 1. Take a fresh backup of the `lthai` database in `lthai-docker`. Restore it into a separate QA database and point the test app at it. Verify the target before running migrations or tests; test writes belong only in QA.
