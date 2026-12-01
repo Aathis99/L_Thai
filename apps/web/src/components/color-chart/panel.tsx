@@ -4,28 +4,73 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { splitAlertCopy } from "../../lib/alerts";
 import { InlineAlert } from "../alert/inline-alert";
 import { useAlert } from "../alert/provider";
-import { canManageColorChart, canSetColorReferenceTemperature, filterColorChart, referenceTemperatureLabel, type ColorChartItem, type ColorReferenceTemperature } from "../../lib/color-chart";
-import ReferenceTemperature from './reference-temperature';
+import {
+  buildPaginationSlots,
+  canManageColorChart,
+  canSetColorReferenceTemperature,
+  COLOR_CHART_PAGE_SIZES,
+  colorAtmosphereCode,
+  DEFAULT_COLOR_CHART_PAGE_SIZE,
+  filterColorChart,
+  paginateColorChart,
+  referenceTemperatureLabel,
+  splitColorChartName,
+  type ColorAtmosphereFilter,
+  type ColorChartItem,
+  type ColorChartPageSize,
+  type ColorReferenceTemperature,
+} from "../../lib/color-chart";
+import ReferenceTemperature from "./reference-temperature";
 import type { Api, SessionUser } from "../../lib/types";
 
 const chartPath = "/color-chart";
 type Change =
-  | { kind: 'temperature'; fields: ColorReferenceTemperature }
+  | { kind: "temperature"; fields: ColorReferenceTemperature }
   | { kind: "save"; fields: Pick<ColorChartItem, "name" | "note"> }
   | { kind: "delete" | "upload-image" | "delete-image" };
+
+function SearchIcon() {
+  return (
+    <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="11" cy="11" r="7" />
+      <path d="m20 20-3.5-3.5" />
+    </svg>
+  );
+}
+
+function ChevronIcon({ direction }: { direction: "prev" | "next" }) {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      {direction === "prev" ? <path d="m15 18-6-6 6-6" /> : <path d="m9 18 6-6-6-6" />}
+    </svg>
+  );
+}
 
 function ChartImage({ item, version, thumbnail = false }: { item: ColorChartItem; version: number; thumbnail?: boolean }) {
   const [failed, setFailed] = useState(false);
   const [attempt, setAttempt] = useState(0);
-  const className = thumbnail ? "chart-thumbnail" : "chart-preview";
-  if (!item.has_image) return <span className={`${className} chart-placeholder`}>ยังไม่มีภาพ</span>;
-  if (failed) {
+  const className = thumbnail ? "chart-swatch-img" : "chart-preview";
+  if (!item.has_image) {
     return (
-      <button type="button" className={`${className} chart-placeholder chart-image-retry`}
-        aria-label={`ลองโหลดภาพใหม่ ${item.name}`} onClick={() => {
+      <span className={`${thumbnail ? "chart-swatch-empty" : "chart-preview"} chart-placeholder`}>
+        ยังไม่มีภาพ
+      </span>
+    );
+  }
+  if (failed) {
+    if (thumbnail) {
+      return <span className="chart-swatch-empty chart-placeholder">โหลดภาพไม่สำเร็จ</span>;
+    }
+    return (
+      <button
+        type="button"
+        className="chart-preview chart-placeholder chart-image-retry"
+        aria-label={`ลองโหลดภาพใหม่ ${item.name}`}
+        onClick={() => {
           setAttempt((current) => current + 1);
           setFailed(false);
-        }}>
+        }}
+      >
         ลองโหลดภาพใหม่
       </button>
     );
@@ -37,8 +82,134 @@ function ChartImage({ item, version, thumbnail = false }: { item: ColorChartItem
       src={`/api${chartPath}/${item.id}/image${cacheKey}`}
       alt={thumbnail ? "" : `ภาพตัวอย่าง ${item.name}`}
       loading={thumbnail ? "lazy" : undefined}
+      decoding="async"
       onError={() => setFailed(true)}
     />
+  );
+}
+
+function ColorChartCard({
+  item,
+  version,
+  onSelect,
+}: {
+  item: ColorChartItem;
+  version: number;
+  onSelect: (id: number) => void;
+}) {
+  const { primary, secondary } = splitColorChartName(item.name);
+  const atmo = colorAtmosphereCode(item);
+  const tempLabel = item.reference_temperature_c == null
+    ? "ยังไม่ระบุ °C"
+    : referenceTemperatureLabel(item.reference_temperature_c, item.reference_temperature_max_c);
+  const atmoLabel = atmo === "O" ? "O ออกซิเจน" : atmo === "R" ? "R รีดักชัน" : (item.atmosphere_name_th ?? "ยังไม่ระบุ");
+  const atmoClass = atmo === "O" ? "is-o" : atmo === "R" ? "is-r" : "is-none";
+
+  return (
+    <button
+      type="button"
+      className="chart-card"
+      onClick={() => onSelect(item.id)}
+      title={`${item.display_order}. ${item.name}`}
+      aria-label={`ลำดับ ${item.display_order} ${item.name} อุณหภูมิ ${tempLabel} บรรยากาศ ${atmoLabel}`}
+    >
+      <span className="chart-swatch-frame">
+        <ChartImage key={version} item={item} version={version} thumbnail />
+        <span className="chart-order-pill">#{item.display_order}</span>
+        {item.note && <span className="chart-note-pill">หมายเหตุ</span>}
+      </span>
+      <span className="chart-card-body">
+        <span className="chart-card-th">{primary}</span>
+        <span className="chart-card-en">{secondary ?? "\u00A0"}</span>
+        <span className="chart-card-meta">
+          <span className="chart-temp-pill">{tempLabel}</span>
+          <span className={`chart-atmo-pill ${atmoClass}`}>{atmoLabel}</span>
+        </span>
+      </span>
+    </button>
+  );
+}
+
+function ChartPagination({
+  page,
+  totalPages,
+  pageSize,
+  totalItems,
+  start,
+  end,
+  onPageChange,
+  onPageSizeChange,
+}: {
+  page: number;
+  totalPages: number;
+  pageSize: ColorChartPageSize;
+  totalItems: number;
+  start: number;
+  end: number;
+  onPageChange: (next: number) => void;
+  onPageSizeChange: (next: ColorChartPageSize) => void;
+}) {
+  const slots = buildPaginationSlots(page, totalPages);
+  const sizeId = useId();
+  return (
+    <nav className="chart-pagination" aria-label="เปลี่ยนหน้าชาร์ตสี">
+      <p className="chart-page-summary">
+        แสดง <strong>{start}–{end}</strong> จาก <strong>{totalItems}</strong> สี
+      </p>
+      <div className="chart-page-controls">
+        <button
+          type="button"
+          className="chart-page-btn chart-page-nav"
+          disabled={page <= 1}
+          onClick={() => onPageChange(page - 1)}
+          aria-label="หน้าก่อนหน้า"
+        >
+          <ChevronIcon direction="prev" />
+          <span>ก่อนหน้า</span>
+        </button>
+        <div className="chart-page-numbers">
+          {slots.map((slot, index) =>
+            slot === "ellipsis" ? (
+              <span key={`ellipsis-${index}`} className="chart-page-ellipsis" aria-hidden="true">…</span>
+            ) : (
+              <button
+                key={slot}
+                type="button"
+                className={`chart-page-btn${slot === page ? " is-current" : ""}`}
+                aria-current={slot === page ? "page" : undefined}
+                aria-label={`หน้า ${slot}`}
+                onClick={() => onPageChange(slot)}
+              >
+                {slot}
+              </button>
+            ),
+          )}
+        </div>
+        <button
+          type="button"
+          className="chart-page-btn chart-page-nav"
+          disabled={page >= totalPages}
+          onClick={() => onPageChange(page + 1)}
+          aria-label="หน้าถัดไป"
+        >
+          <span>ถัดไป</span>
+          <ChevronIcon direction="next" />
+        </button>
+      </div>
+      <label className="chart-page-size" htmlFor={sizeId}>
+        <span>ต่อหน้า</span>
+        <select
+          id={sizeId}
+          aria-label="จำนวนสีต่อหน้า"
+          value={pageSize}
+          onChange={(event) => onPageSizeChange(Number(event.target.value) as ColorChartPageSize)}
+        >
+          {COLOR_CHART_PAGE_SIZES.map((size) => (
+            <option key={size} value={size}>{size} สี</option>
+          ))}
+        </select>
+      </label>
+    </nav>
   );
 }
 
@@ -212,7 +383,7 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
           </>
         )}
         {item && <ReferenceTemperature item={item} canSet={canSetTemperature} api={api} reload={reload}
-          onChanged={fields => onChanged(item.id, { kind: 'temperature', fields })} />}
+          onChanged={fields => onChanged(item.id, { kind: "temperature", fields })} />}
       </div>
       {item && canManage && !editing && (
         <div className="modal-foot">
@@ -231,11 +402,15 @@ export default function ColorChartPanel({ api, user }: { api: Api; user: Session
   const canManage = canManageColorChart(user.permissions);
   const [items, setItems] = useState<ColorChartItem[]>([]);
   const [query, setQuery] = useState("");
+  const [atmosphere, setAtmosphere] = useState<ColorAtmosphereFilter>("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState<ColorChartPageSize>(DEFAULT_COLOR_CHART_PAGE_SIZE);
   const [selection, setSelection] = useState<number | "new" | null>(null);
   const [imageVersions, setImageVersions] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const latest = useRef(0);
+
   const refresh = useCallback(async () => {
     const version = ++latest.current;
     setLoading(true);
@@ -250,8 +425,10 @@ export default function ColorChartPanel({ api, user }: { api: Api; user: Session
       }
       return result.items;
     } catch (cause) {
-      if (latest.current === version) setError(cause instanceof TypeError ? "เชื่อมต่อเพื่อโหลดชาร์ตสีไม่สำเร็จ" :
-        cause instanceof Error ? cause.message : "โหลดชาร์ตสีไม่สำเร็จ");
+      if (latest.current === version) {
+        setError(cause instanceof TypeError ? "เชื่อมต่อเพื่อโหลดชาร์ตสีไม่สำเร็จ" :
+          cause instanceof Error ? cause.message : "โหลดชาร์ตสีไม่สำเร็จ");
+      }
       return null;
     } finally {
       if (latest.current === version) setLoading(false);
@@ -263,13 +440,22 @@ export default function ColorChartPanel({ api, user }: { api: Api; user: Session
     return () => { latest.current++; };
   }, [refresh]);
 
-  const visibleItems = filterColorChart(items, query);
+  let countO = 0;
+  let countR = 0;
+  for (const item of items) {
+    const code = colorAtmosphereCode(item);
+    if (code === "O") countO++;
+    else if (code === "R") countR++;
+  }
+
+  const visibleItems = filterColorChart(items, query, atmosphere);
+  const paged = paginateColorChart(visibleItems, page, pageSize);
   const selectedItem = items.find((item) => item.id === selection);
   const savedItemAwaitingRefresh = typeof selection === "number" && !selectedItem;
 
   async function onChanged(id: number, change: Change) {
-    if (change.kind === 'temperature') {
-      setItems(current=>current.map(item=>item.id===id?{...item,...change.fields}:item));
+    if (change.kind === "temperature") {
+      setItems((current) => current.map((item) => item.id === id ? { ...item, ...change.fields } : item));
     }
     if (change.kind === "save") {
       if (selection === "new") {
@@ -294,12 +480,65 @@ export default function ColorChartPanel({ api, user }: { api: Api; user: Session
     <section className="panel chart-panel" aria-label="รายการชาร์ตสี">
       <div className="panel-toolbar chart-toolbar">
         <label className="search">
-          <span aria-hidden="true">⌕</span>
-          <input type="search" aria-label="ค้นหาชื่อสีกระเบื้อง" placeholder="ค้นหาชื่อสีกระเบื้อง…" value={query}
-            onChange={(event) => setQuery(event.target.value)} />
+          <SearchIcon />
+          <input
+            type="search"
+            aria-label="ค้นหาชื่อสีกระเบื้อง"
+            placeholder="ค้นหาชื่อสีกระเบื้อง…"
+            value={query}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
+          />
         </label>
-        {canManage && <button type="button" className="button primary" disabled={savedItemAwaitingRefresh} onClick={() => setSelection("new")}>เพิ่มรายการ</button>}
+        <div className="chart-filter-group" role="group" aria-label="กรองชั้นบรรยากาศการเผา">
+          <button
+            type="button"
+            className={`chart-filter-pill${atmosphere === "all" ? " is-active" : ""}`}
+            aria-pressed={atmosphere === "all"}
+            onClick={() => {
+              setAtmosphere("all");
+              setPage(1);
+            }}
+          >
+            ทั้งหมด <span className="chart-filter-count">{items.length}</span>
+          </button>
+          <button
+            type="button"
+            className={`chart-filter-pill${atmosphere === "O" ? " is-active" : ""}`}
+            aria-pressed={atmosphere === "O"}
+            onClick={() => {
+              setAtmosphere("O");
+              setPage(1);
+            }}
+          >
+            O ออกซิเจน <span className="chart-filter-count">{countO}</span>
+          </button>
+          <button
+            type="button"
+            className={`chart-filter-pill${atmosphere === "R" ? " is-active" : ""}`}
+            aria-pressed={atmosphere === "R"}
+            onClick={() => {
+              setAtmosphere("R");
+              setPage(1);
+            }}
+          >
+            R รีดักชัน <span className="chart-filter-count">{countR}</span>
+          </button>
+        </div>
+        {canManage && (
+          <button
+            type="button"
+            className="button primary"
+            disabled={savedItemAwaitingRefresh}
+            onClick={() => setSelection("new")}
+          >
+            เพิ่มรายการ
+          </button>
+        )}
       </div>
+
       {error && (
         <InlineAlert
           tone="error"
@@ -309,32 +548,56 @@ export default function ColorChartPanel({ api, user }: { api: Api; user: Session
           action={<button type="button" className="button secondary" onClick={() => void refresh()}>ลองใหม่</button>}
         />
       )}
+
       {loading && <p className="result-summary" role="status">กำลังโหลดชาร์ตสี…</p>}
-      {visibleItems.length > 0 ? (
-        <table className="chart-table">
-          <thead><tr><th scope="col">ลำดับ</th><th scope="col">ภาพ</th><th scope="col">ชื่อสีกระเบื้อง</th></tr></thead>
-          <tbody>
-            {visibleItems.map((item) => (
-              <tr key={item.id}>
-                <td>{item.display_order}</td>
-                <td><ChartImage key={imageVersions[item.id] ?? 0} item={item} version={imageVersions[item.id] ?? 0} thumbnail /></td>
-                <td>
-                  <button type="button" className="chart-entry" onClick={() => setSelection(item.id)}>{item.name}</button>
-                  <div>อุณหภูมิอ้างอิง: {referenceTemperatureLabel(item.reference_temperature_c, item.reference_temperature_max_c)}</div>
-                  <div>ชั้นบรรยากาศการเผา: {item.atmosphere_name_th ?? "ยังไม่ระบุ"}</div>
-                  {item.note && <div><span className="badge muted-badge">มีหมายเหตุ</span></div>}
-                </td>
-              </tr>
+
+      {paged.items.length > 0 ? (
+        <>
+          <div className="chart-grid" role="list" aria-label="รายการสีกระเบื้อง">
+            {paged.items.map((item) => (
+              <div key={item.id} role="listitem" className="chart-grid-item">
+                <ColorChartCard
+                  item={item}
+                  version={imageVersions[item.id] ?? 0}
+                  onSelect={setSelection}
+                />
+              </div>
             ))}
-          </tbody>
-        </table>
+          </div>
+          <ChartPagination
+            page={paged.page}
+            totalPages={paged.totalPages}
+            pageSize={pageSize}
+            totalItems={paged.totalItems}
+            start={paged.start}
+            end={paged.end}
+            onPageChange={setPage}
+            onPageSizeChange={(nextSize) => {
+              setPageSize(nextSize);
+              setPage(1);
+            }}
+          />
+        </>
       ) : !loading && !error && (
-        <p className="result-summary">{query.trim() ? "ไม่พบชื่อสีกระเบื้องที่ค้นหา" : "ยังไม่มีรายการชาร์ตสี"}</p>
+        <p className="result-summary">
+          {query.trim() || atmosphere !== "all" ? "ไม่พบชื่อสีกระเบื้องตามเงื่อนไขที่เลือก" : "ยังไม่มีรายการชาร์ตสี"}
+        </p>
       )}
+
       {(selectedItem || (selection === "new" && canManage)) && (
-        <ChartDialog key={selection} api={api} item={selectedItem} version={selectedItem ? imageVersions[selectedItem.id] ?? 0 : 0}
-          canManage={canManage} reload={refresh} canSetTemperature={canSetColorReferenceTemperature(user.permissions)} refreshError={error} onRetryRefresh={() => void refresh()}
-          onClose={() => setSelection(null)} onChanged={onChanged} />
+        <ChartDialog
+          key={selection}
+          api={api}
+          item={selectedItem}
+          version={selectedItem ? imageVersions[selectedItem.id] ?? 0 : 0}
+          canManage={canManage}
+          reload={refresh}
+          canSetTemperature={canSetColorReferenceTemperature(user.permissions)}
+          refreshError={error}
+          onRetryRefresh={() => void refresh()}
+          onClose={() => setSelection(null)}
+          onChanged={onChanged}
+        />
       )}
     </section>
   );
