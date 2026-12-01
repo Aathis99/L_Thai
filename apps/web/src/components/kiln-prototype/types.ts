@@ -29,8 +29,12 @@ export function fireAtField(f: FormData): string {
 }
 export const selectedGrades = (f: FormData, prefix: string) => grades.filter(g => f.has(prefix + g));
 export const operationNames: Record<string, string> = {
-  demo: 'เริ่มชุดตัวอย่างใหม่', import: 'เพิ่มงานจากสำเนา', plan: 'วางแผน', reserve: 'เตรียมลงเบอร์', move: 'แบ่ง/ย้ายเบอร์', cancel: 'ยกเลิกเตรียม',
-  'rail-ready': 'ยืนยันเบอร์พร้อมเข้า', start: 'เข้าเผา/จุดไฟ', stop: 'ปิดไฟ', withdraw: 'นำเบอร์ออก', unload: 'เอาของลงเสร็จ', log: 'บันทึกไฟ', qc: 'คัดคุณภาพ',
+  demo: 'เริ่มชุดตัวอย่างใหม่', import: 'เพิ่มงานจากสำเนา', plan: 'จองแผนเข้าเตา', reserve: 'เตรียมลงราง', move: 'แบ่ง/ย้ายราง', cancel: 'ยกเลิกเตรียม',
+  'rail-ready': 'ยืนยันเบอร์พร้อมเข้า', start: 'เข้าเตาเผา', stop: 'ปิดไฟ', withdraw: 'นำเบอร์ออก', unload: 'เอาของลงเสร็จ',
+  'unload-summary': 'ยืนยันเอาออก + สรุปผล', 'kiln-pause': 'หยุดเตา / เช็กการเปลี่ยนแปลง', 'kiln-resume': 'กลับมาใช้งานเตา', 'kiln-config': 'ตั้งค่าเตา',
+  log: 'บันทึกไฟ', qc: 'คัดคุณภาพ',
   'repair-ready': 'ยืนยันซ่อมพร้อมเผา', allocate: 'จัดสรร/รับสต็อก', policy: 'กำหนดเกรด', settings: 'ตั้งค่าทดลอง', correct: 'แก้ไขข้อมูล',
-  'plan-edit': 'แก้แผน', 'plan-cancel': 'ยกเลิกแผน',
+  'plan-edit': 'แก้แผนเข้าเตา', 'plan-cancel': 'ยกเลิกแผน',
+  'qc-document-open': 'เปิดใบ QC', 'qc-draft-save': 'บันทึกร่างผลคัด', 'qc-draft-delete': 'ยกเลิกร่างผลคัด', 'qc-draft-confirm': 'ยืนยันผลคัด QC',
+  'qc-document-correct': 'แก้ผลคัดใบ QC', 'qc-document-issue': 'ออกฉบับทางการใบ QC',
 };
