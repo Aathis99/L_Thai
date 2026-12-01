@@ -17,8 +17,11 @@ export function validateColorChartNote(value: unknown): string | null {
 }
 
 export function listColorChart(db: Db) {
-  return all(db, `SELECT e.id,e.display_order,e.name,e.note,(i.entry_id IS NOT NULL) AS has_image,r.temperature_c AS reference_temperature_c
+  return all(db, `SELECT e.id,e.display_order,e.name,e.note,(i.entry_id IS NOT NULL) AS has_image,
+    r.temperature_c AS reference_temperature_c,r.temperature_max_c AS reference_temperature_max_c,
+    e.atmosphere_code,a.name_th AS atmosphere_name_th
     FROM color_chart_entries e LEFT JOIN color_chart_images i ON i.entry_id=e.id
+    LEFT JOIN firing_atmospheres a ON a.code=e.atmosphere_code
     LEFT JOIN color_reference_temperatures r ON r.color_id=e.id ORDER BY e.display_order`);
 }
 

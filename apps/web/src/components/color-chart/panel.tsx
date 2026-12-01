@@ -4,14 +4,13 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { splitAlertCopy } from "../../lib/alerts";
 import { InlineAlert } from "../alert/inline-alert";
 import { useAlert } from "../alert/provider";
-import { canManageColorChart, filterColorChart, type ColorChartItem } from "../../lib/color-chart";
-import { canSetColorReferenceTemperature, referenceTemperatureLabel } from '../../lib/color-chart';
+import { canManageColorChart, canSetColorReferenceTemperature, filterColorChart, referenceTemperatureLabel, type ColorChartItem, type ColorReferenceTemperature } from "../../lib/color-chart";
 import ReferenceTemperature from './reference-temperature';
 import type { Api, SessionUser } from "../../lib/types";
 
 const chartPath = "/color-chart";
 type Change =
-  | { kind: 'temperature'; fields: Pick<ColorChartItem,'reference_temperature_c'> }
+  | { kind: 'temperature'; fields: ColorReferenceTemperature }
   | { kind: "save"; fields: Pick<ColorChartItem, "name" | "note"> }
   | { kind: "delete" | "upload-image" | "delete-image" };
 
@@ -182,6 +181,7 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
         ) : item && (
           <>
             <h3>{item.name}</h3>
+            <p>ชั้นบรรยากาศการเผา: {item.atmosphere_name_th ?? "ยังไม่ระบุ"}</p>
             <ChartImage key={version} item={item} version={version} />
             {item.note && (
               <div className="chart-note">
@@ -212,7 +212,7 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
           </>
         )}
         {item && <ReferenceTemperature item={item} canSet={canSetTemperature} api={api} reload={reload}
-          onChanged={value=>onChanged(item.id,{kind:'temperature',fields:{reference_temperature_c:value}})} />}
+          onChanged={fields => onChanged(item.id, { kind: 'temperature', fields })} />}
       </div>
       {item && canManage && !editing && (
         <div className="modal-foot">
@@ -320,7 +320,8 @@ export default function ColorChartPanel({ api, user }: { api: Api; user: Session
                 <td><ChartImage key={imageVersions[item.id] ?? 0} item={item} version={imageVersions[item.id] ?? 0} thumbnail /></td>
                 <td>
                   <button type="button" className="chart-entry" onClick={() => setSelection(item.id)}>{item.name}</button>
-                  <div>อุณหภูมิอ้างอิง (°C): {referenceTemperatureLabel(item.reference_temperature_c)}</div>
+                  <div>อุณหภูมิอ้างอิง: {referenceTemperatureLabel(item.reference_temperature_c, item.reference_temperature_max_c)}</div>
+                  <div>ชั้นบรรยากาศการเผา: {item.atmosphere_name_th ?? "ยังไม่ระบุ"}</div>
                   {item.note && <div><span className="badge muted-badge">มีหมายเหตุ</span></div>}
                 </td>
               </tr>

@@ -67,7 +67,7 @@ export async function handleColorChartRoute(req: Request, res: Response, access:
       const change = await saveReferenceTemperature(db, id, value);
       await audit(db, actor.username, 'แก้อุณหภูมิอ้างอิงของสี', JSON.stringify({color_id:id,...change}));
     });
-    res.json({id,reference_temperature_c:value});
+    res.json({ id, reference_temperature_c: value.temperature_c, reference_temperature_max_c: value.temperature_max_c });
     return true;
   }
   const imageMatch = req.path.match(COLOR_CHART_IMAGE_PATH);
