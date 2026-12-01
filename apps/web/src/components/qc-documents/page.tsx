@@ -7,19 +7,26 @@ import type {QcDocumentEntry,QcReport,QcReportVersion} from '../../../../api/src
 import {InlineAlert} from '../alert/inline-alert';
 import {useAlert} from '../alert/provider';
 import {Field} from '../fields';
+import {UnloadSummaryCard} from '../kiln/summary-card';
 import {Card,Choice,Facts,Section} from '../pressing/shared';
+import {QcAllocationsTab} from './allocations-tab';
 import EntryForm from './entry-form';
+import {QcRepairTab} from './repair-tab';
 import ReportView from './report';
 import SourceOrder from './source-order';
 import {matchesQc,outcomeLabels,qcDateTime,reportStatus,reportRevisionLabel,thaiDateRange,refreshedEditor,sourceLabel,qcErrorMessage} from './helpers';
 import './print.css';
 
+const QC_TABS=['ใบตรวจสอบคุณภาพ (LT-PD-S-01)','จัดสรรออเดอร์ / รับสต็อก','ซ่อม / เผาซ้ำ'] as const;
+type QcTab=typeof QC_TABS[number];
+
 function isConcurrentConflict(status:number|undefined,message:string){
  return status===409&&/(ฉบับ|แก้ไข|เปลี่ยน|อัปเดต|โหลดล่าสุด|stale|revision|version)/i.test(message);
 }
 
-export default function QcDocumentsPage({api,user,openOperations}:{api:Api;user:SessionUser;openOperations:()=>void}){
+export default function QcDocumentsPage({api,user,openFiringPlanner}:{api:Api;user:SessionUser;openFiringPlanner?:()=>void}){
  const {toast}=useAlert();
+ const [activeTab,setActiveTab]=useState<QcTab>('ใบตรวจสอบคุณภาพ (LT-PD-S-01)');
  const [data,setData]=useState<Data>(),[selected,setSelected]=useState<number>(),[query,setQuery]=useState(''),[kiln,setKiln]=useState(''),[status,setStatus]=useState(''),[from,setFrom]=useState(''),[to,setTo]=useState('');
  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[errorStale,setErrorStale]=useState(false),[editor,setEditor]=useState<{entry?:QcDocumentEntry;epoch?:number}|null>(null);
  const [preview,setPreview]=useState<{content:QcReport;version?:QcReportVersion;superseded?:boolean;worksheet?:boolean}|null>(null);
@@ -31,11 +38,11 @@ export default function QcDocumentsPage({api,user,openOperations}:{api:Api;user:
  const mutate=async(command:Command):Promise<Data|undefined>=>{
   if(!data||busy)return;setBusy(true);setError('');setErrorStale(false);const key=JSON.stringify(command);
   if(request.current?.key!==key)request.current={key,body:{request_id:crypto.randomUUID(),revision:data.revision,catalog_version:data.catalogVersion,command}};
-  try{const next=await api<Data>('/kiln/action','POST',request.current.body);setData(next);request.current=null;toast.success('บันทึกใบ QC เรียบร้อย');return next;}
+  try{const next=await api<Data>('/kiln/action','POST',request.current.body);setData(next);request.current=null;toast.success('บันทึกข้อมูล QC เรียบร้อย');return next;}
   catch(e){
    const message=qcErrorMessage((e as Error).message),code=(e as {status?:number}|null)?.status,stale=isConcurrentConflict(code,message);
    setError(message);setErrorStale(stale);
-   if(!editor){const copy=splitAlertCopy(message,'ทำรายการใบ QC ไม่สำเร็จ');if(stale)toast.warning(copy.title,copy.detail);else toast.error(copy.title,copy.detail);}
+   if(!editor){const copy=splitAlertCopy(message,'ทำรายการ QC ไม่สำเร็จ');if(stale)toast.warning(copy.title,copy.detail);else toast.error(copy.title,copy.detail);}
    return;
   }
   finally{setBusy(false);}
@@ -47,23 +54,35 @@ export default function QcDocumentsPage({api,user,openOperations}:{api:Api;user:
   else if(result.kind==='replace'){setEditor({entry:result.entry,epoch:(editor?.epoch??0)+1});toast.warning('มีการแก้ไขผลคัดนี้แล้ว','โหลดค่าล่าสุดแทนค่าที่เปิดค้างไว้ กรุณาตรวจทานและกรอกใหม่');}
   else toast.info('โหลดข้อมูลล่าสุดแล้ว','กรุณาตรวจทานก่อนส่งอีกครั้ง');
  }catch(e){setError((e as Error).message);setErrorStale(false);}};
- if(!data)return <Section title="ใบตรวจสอบคุณภาพ">{error?<InlineAlert tone="error" title="โหลดใบ QC ไม่สำเร็จ" detail={error} action={<button className="button secondary" onClick={()=>void reload()}>โหลดใหม่</button>} />:<p role="status">กำลังโหลดใบ QC…</p>}</Section>;
+ if(!data)return <Section title="ใบตรวจสอบคุณภาพ">{error?<InlineAlert tone="error" title="โหลดข้อมูล QC ไม่สำเร็จ" detail={error} action={<button className="button secondary" onClick={()=>void reload()}>โหลดใหม่</button>} />:<p role="status">กำลังโหลดข้อมูล QC…</p>}</Section>;
  const documents=data.state.qcDocuments??[],doc=documents.find(d=>d.id===selected),report=doc?data.qcReports?.[doc.id]:undefined;
  const button=(label:string,command:Command,permission='qc')=>can(permission)&&<button className="button secondary" disabled={busy} onClick={()=>void mutate(command)}>{label}</button>;
- return <div className="qc-documents">
-  <div className="pressing-actions"><button className="button secondary" disabled={busy} onClick={()=>void reload()}>โหลดข้อมูลล่าสุด</button><button className="button secondary" onClick={openOperations}>จัดสรร / ซ่อม</button></div>
-  {error&&!editor&&<InlineAlert tone={errorStale?'warning':'error'} {...splitAlertCopy(error,'ทำรายการใบ QC ไม่สำเร็จ')} action={<button className="button secondary" disabled={busy} onClick={()=>void reload()}>โหลดล่าสุดและตรวจทาน</button>} />}
-  {!doc||!report?<>
+ return <div className="qc-documents kiln-workspace">
+  <div className="kiln-tab-bar" role="tablist" aria-label="ส่วนตรวจสอบคุณภาพ">
+   <div className="kiln-tab-list">
+    {QC_TABS.map(tab=><button key={tab} type="button" role="tab" aria-selected={activeTab===tab} className={`kiln-tab-btn${activeTab===tab?' is-active':''}`} onClick={()=>{setActiveTab(tab);setError('');}}>{tab}</button>)}
+   </div>
+   <div className="kiln-tab-tools">
+    <button type="button" className="button secondary kiln-sm-btn" disabled={busy} onClick={()=>void reload()}>โหลดข้อมูลล่าสุด</button>
+   </div>
+  </div>
+  {error&&!editor&&<InlineAlert tone={errorStale?'warning':'error'} {...splitAlertCopy(error,'ทำรายการ QC ไม่สำเร็จ')} action={<button className="button secondary" disabled={busy} onClick={()=>void reload()}>โหลดล่าสุดและตรวจทาน</button>} />}
+
+  {activeTab==='จัดสรรออเดอร์ / รับสต็อก'?<QcAllocationsTab data={data} busy={busy} canAllocate={can('allocate')} canStock={can('stock')} canCorrect={can('correct')} onMutate={mutate} />:null}
+  {activeTab==='ซ่อม / เผาซ้ำ'?<QcRepairTab data={data} busy={busy} canQc={can('qc')} canCorrect={can('correct')} onMutate={mutate} onOpenFiringPlanner={openFiringPlanner} />:null}
+
+  {activeTab==='ใบตรวจสอบคุณภาพ (LT-PD-S-01)'?(!doc||!report?<>
+   <Section title="งานออกเตาที่พร้อมเปิดใบ QC"><div className="pressing-cards">{(data.qcCandidates??[]).map(candidate=><Card key={candidate.groupKey} title={`${candidate.kiln?candidate.kiln+(candidate.rail?` ราง ${candidate.rail} · `:' · '):''}รอบ #${candidate.roundId} · ${candidate.loads[0].name}`} meta={<p>{candidate.loads.map(l=>l.reference).join(' / ')}</p>} actions={can('qc')&&<button className="button primary" disabled={busy} onClick={async()=>{const next=await mutate({op:'qc-document-open',loadId:candidate.loads[0].id});const saved=next?.state.qcDocuments?.find(d=>d.groupKey===candidate.groupKey);if(saved)setSelected(saved.id);}}>เปิดใบ QC</button>}><p>{candidate.loads[0].clay} {candidate.loads[0].clayColor} · {candidate.loads[0].color||'ไม่มีสี'}</p><UnloadSummaryCard summary={candidate.unloadSummary} roundId={candidate.roundId} startedAt={candidate.startedAt} unloadedAt={candidate.unloadedAt} compact /></Card>)}</div>{!data.qcCandidates?.length&&<p className="helper">ยังไม่มีงานที่พร้อมเปิดใบ QC เมื่อกดยืนยันเอาออกจากหน้างานเตา งานจะส่งมาขึ้นคิวที่นี่ทันที</p>}</Section>
    <Section title="ใบตรวจสอบคุณภาพ LT-PD-S-01"><p>หนึ่งใบต่อรอบเผาและสินค้า/ดิน/สีเดียวกัน แยกยอดตามออเดอร์ต้นทาง</p>
     <div className="qc-filters"><Field label="ค้นเลข QC / ออเดอร์ / ใบสั่งผลิต" value={query} onChange={e=>setQuery(e.target.value)} /><Choice label="เตา" name="kiln" value={kiln} onChange={setKiln} empty="ทุกเตา" options={data.state.kilns.map(k=>({value:k.name,label:k.name}))} /><Choice label="สถานะ" name="status" value={status} onChange={setStatus} empty="ทุกสถานะ" options={['ร่าง','กำลังคัด','คัดครบ รอออกฉบับทางการ','คัดครบ รอข้อมูล/ร่างค้าง','ฉบับทางการ'].map(s=>({value:s,label:s}))} /><Field label="สร้างตั้งแต่" type="date" value={from} onChange={e=>setFrom(e.target.value)} /><Field label="ถึงวันที่" type="date" value={to} onChange={e=>setTo(e.target.value)} /></div>
     <div className="qc-table-scroll"><table className="qc-table"><thead><tr><th>เลข QC / ออเดอร์</th><th>เตา / ชิ้นงาน</th><th>เข้า / ออก</th><th>ยืนยันแล้ว</th><th>ยังไม่คัด</th><th>สถานะ</th><th>เปิด</th></tr></thead><tbody>
      {documents.filter(d=>{const r=data.qcReports?.[d.id],day=new Date(Date.parse(d.createdAt)+7*3600000).toISOString().slice(0,10);return r&&matchesQc(r,query)&&(!kiln||r.kiln===kiln)&&(!status||reportStatus(r)===status)&&(!from||day>=from)&&(!to||day<=to);}).slice().reverse().map(d=>{const r=data.qcReports![d.id];return <tr key={d.id}><td><strong>{d.number}</strong><br/>{r.orders.map(o=>o.reference).join(' / ')}</td><td>{r.kiln} · รอบ #{r.roundId}<br/>{r.name}<br/>{r.clay} {r.clayColor} · {r.color||'ไม่มีสี'}</td><td>{r.input.toLocaleString('th-TH')}</td><td>{r.confirmed.toLocaleString('th-TH')}</td><td>{r.pending.toLocaleString('th-TH')}</td><td>{reportStatus(r)}</td><td><button className="button secondary" onClick={()=>{setSelected(d.id);setError('');setErrorStale(false);}}>เปิดใบ</button></td></tr>;})}
-    </tbody></table></div>{documents.length===0&&<p>ยังไม่มีใบ QC เปิดใบจากงานที่เอาของลงแล้วด้านล่าง</p>}
+    </tbody></table></div>{documents.length===0&&<p className="helper">ยังไม่มีใบ QC เปิดใบจากงานออกเตาด้านบน</p>}
    </Section>
-   <Section title="งานออกเตาที่พร้อมเปิดใบ QC"><div className="pressing-cards">{(data.qcCandidates??[]).map(candidate=><Card key={candidate.groupKey} title={`รอบ #${candidate.roundId} · ${candidate.loads[0].name}`} meta={<p>{candidate.loads.map(l=>l.reference).join(' / ')}</p>} actions={can('qc')&&<button className="button primary" disabled={busy} onClick={async()=>{const next=await mutate({op:'qc-document-open',loadId:candidate.loads[0].id});const saved=next?.state.qcDocuments?.find(d=>d.groupKey===candidate.groupKey);if(saved)setSelected(saved.id);}}>เปิดใบ QC</button>}><p>{candidate.loads[0].clay} {candidate.loads[0].clayColor} · {candidate.loads[0].color||'ไม่มีสี'}</p></Card>)}</div>{!data.qcCandidates?.length&&<p>ยังไม่มีงานที่พร้อมเปิดใบ QC ให้เอาของลงจากเตาให้เสร็จก่อน</p>}</Section>
   </>:<>
    <Section title={`${doc.number} · ${reportStatus(report)}`} action={<button className="button secondary" onClick={()=>{setSelected(undefined);setEditor(null);}}>กลับรายการใบ QC</button>}>
     <Facts values={{'เตา / เบอร์ / รอบ':`${report.kiln} / ${report.rail} / #${report.roundId}`,'ชิ้นงาน':report.name,'ดิน / สี':`${report.clay} ${report.clayColor} · ${report.color||'ไม่มีสี'}`,'วันที่เข้า / ออก':`${qcDateTime(report.startedAt)} / ${qcDateTime(report.withdrawnAt)}`,'ตรวจช่วงวันที่':thaiDateRange(report.entries.map(e=>e.at)),'เข้าเตา':report.input.toLocaleString('th-TH'),'ออกเตา (อ้างยอดเข้า)':report.output.toLocaleString('th-TH'),'ยืนยันแล้ว':report.confirmed.toLocaleString('th-TH'),'ยังไม่คัด':report.pending.toLocaleString('th-TH'),'ร่างที่ยังไม่ยืนยัน':report.draftPieces.toLocaleString('th-TH')}} />
+    <UnloadSummaryCard summary={report.unloadSummary} roundId={report.roundId} startedAt={report.startedAt} unloadedAt={report.unloadedAt} />
     <p><strong>อ้างอิงออเดอร์:</strong> {report.orders.map(o=>o.reference).join(' / ')}</p>
     <div className="pressing-actions">{can('qc')&&<button className="button primary" disabled={busy||report.pending===0} onClick={()=>{setError('');setErrorStale(false);setEditor({});}}>เพิ่มผลคัด</button>}<button className="button secondary" onClick={()=>setPreview({content:report,worksheet:true})}>พิมพ์ใบจดหน้างาน</button><button className="button secondary" onClick={()=>setPreview({content:report})}>ดู / พิมพ์ร่าง</button>{report.ready&&<button className="button primary" disabled={busy} onClick={async()=>{const next=await mutate({op:'qc-document-issue',documentId:doc.id});const latest=next?.state.qcDocuments?.find(d=>d.id===doc.id)?.reports.at(-1);if(latest)setPreview({content:latest.content,version:latest});}}>{report.officialCurrent?'พิมพ์ฉบับทางการซ้ำ':'สร้างฉบับทางการ'}</button>}</div>
     {!report.ready&&<InlineAlert tone="warning" title="ยังไม่ครบเงื่อนไขก่อนออกฉบับทางการ" detail={report.missing.join(' · ')} />}
@@ -78,7 +97,7 @@ export default function QcDocumentsPage({api,user,openOperations}:{api:Api;user:
    })}</div>{doc.entries.length===0&&<p>ยังไม่มีผลคัด เพิ่มข้อมูลจากกระดาษแล้วบันทึกร่างเพื่อตรวจทาน</p>}</Section>
    <Section title="ฉบับเอกสารและประวัติการแก้ไข">{doc.reports.map(version=><p key={version.revision}>{reportRevisionLabel(version.revision)} · {qcDateTime(version.createdAt)} · {version.createdBy} <button className="button secondary" onClick={()=>setPreview({content:version.content,version,superseded:!report.officialCurrent||version!==doc.reports.at(-1)})}>ดูฉบับนี้</button></p>)}{doc.corrections.map((correction,i)=><p key={i}>{qcDateTime(correction.at)} · {correction.actor} · {correction.reason}</p>)}{!doc.reports.length&&!doc.corrections.length&&<p>ยังไม่มีฉบับทางการหรือการแก้ไข</p>}</Section>
    {editor&&<EntryForm key={`${editor.entry?.id??'new'}:${editor.epoch??0}`} document={doc} unloadedAt={report.unloadedAt} workers={data.qcWorkers??[]} entry={editor.entry} busy={busy} error={error} stale={errorStale} onSave={async command=>!!(await mutate(command))} onClose={()=>setEditor(null)} onReload={reload} refreshed={(editor.epoch??0)>0} />}
-  </>}
+  </>):null}
   {preview&&<ReportView report={preview.content} version={preview.version} superseded={preview.superseded} worksheet={preview.worksheet} onClose={()=>setPreview(null)} />}
   {sourceOrder&&<SourceOrder api={api} orderKey={sourceOrder} onClose={()=>setSourceOrder(undefined)} />}
  </div>;

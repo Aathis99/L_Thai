@@ -135,3 +135,28 @@ test('buildWeekDays returns 7 consecutive ISO dates and validateUploadFiles enfo
   assert.match(validateUploadFiles([{ type: 'application/pdf', size: 1024 }], 0) || '', /JPEG|PNG|WebP/);
   assert.match(validateUploadFiles([{ type: 'image/png', size: 9 * 1024 * 1024 }], 0) || '', /8/);
 });
+
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
+
+test('kiln UI exposes exactly 4 tabs, QC page exposes 3 unified tabs, and none use window.alert/window.confirm', () => {
+  const kilnDir = join(import.meta.dirname, '..', 'src', 'components', 'kiln');
+  const qcDir = join(import.meta.dirname, '..', 'src', 'components', 'qc-documents');
+  const panelSource = readFileSync(join(kilnDir, 'panel.tsx'), 'utf8');
+  assert.match(panelSource, /\['ภาพรวม',\s*'วางแผน',\s*'ประวัติ',\s*'ตั้งค่า'\]/);
+  assert.doesNotMatch(panelSource, /รอบเผาและไฟ|รายงาน/);
+
+  const qcPageSource = readFileSync(join(qcDir, 'page.tsx'), 'utf8');
+  assert.match(qcPageSource, /ใบตรวจสอบคุณภาพ \(LT-PD-S-01\)/);
+  assert.match(qcPageSource, /จัดสรรออเดอร์ \/ รับสต็อก/);
+  assert.match(qcPageSource, /ซ่อม \/ เผาซ้ำ/);
+  assert.match(qcPageSource, /UnloadSummaryCard/);
+
+  for (const dir of [kilnDir, qcDir]) {
+    for (const file of readdirSync(dir)) {
+      if (!file.endsWith('.tsx') && !file.endsWith('.ts')) continue;
+      const content = readFileSync(join(dir, file), 'utf8');
+      assert.doesNotMatch(content, /\bwindow\.(alert|confirm)\b/, `${file} must use System-Wide Alert`);
+    }
+  }
+});
