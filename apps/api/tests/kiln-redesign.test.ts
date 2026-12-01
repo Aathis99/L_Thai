@@ -236,3 +236,170 @@ test('unload-summary validates timestamp, enum fields, and max 3 images', () => 
     /3/,
   );
 });
+
+import { randomUUID } from 'node:crypto';
+import type { TestContext } from 'node:test';
+import pg from 'pg';
+import sharp from 'sharp';
+import { migrate, one, transaction } from '../src/database.js';
+import { saveType, createOrder } from '../src/pressing/catalog.js';
+import { recordEntry, recordIssue } from '../src/pressing/stock.js';
+import { recordGlazing } from '../src/finishing/glazing.js';
+import { createApplication } from '../src/app.js';
+import { hashPassword } from '../src/auth.js';
+import { readWorkflow, saveWorkflow } from '../src/kiln-workflow/store.js';
+
+const liveDay = new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Bangkok', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+const liveAt = (time: string) => `${liveDay}T${time}:00+07:00`;
+
+async function liveFixture(t: TestContext) {
+  const url = process.env.DATABASE_URL;
+  assert.ok(url, 'DATABASE_URL must point to an isolated QA database');
+  const admin = new pg.Pool({ connectionString: url });
+  assert.match((await one(admin, 'SELECT current_database() db')).db, /^lthai_.*_qa$/);
+  const schema = 'kiln_redesign_test_' + randomUUID().replaceAll('-', '');
+  await admin.query('CREATE SCHEMA ' + schema);
+  const pool = new pg.Pool({ connectionString: url, options: '-c search_path=' + schema });
+  t.after(async () => {
+    await pool.end();
+    await admin.query('DROP SCHEMA ' + schema + ' CASCADE');
+    await admin.end();
+  });
+  await migrate(pool);
+  const actor = await one(pool, "INSERT INTO users(username,name,password_hash,role_id) VALUES('kiln_op','Kiln Op','unused',1) RETURNING id,username");
+  const employee = await one(pool, "INSERT INTO employees(code,first_name,last_name) VALUES('E01','ช่าง','เตา') RETURNING id");
+  const type = await saveType(pool, { width: 2, length: 8, clay: 'ขาว', pieces_per_rack: 100, rest_days: 0, destination: 'color', pieces_per_sqm: 50 });
+  const color = await one(pool, "INSERT INTO color_chart_entries(display_order,name,normalized_name,atmosphere_code) VALUES(1,'ขาวครีม','ขาวครีม','O') RETURNING id");
+  await pool.query('INSERT INTO color_reference_temperatures(color_id,temperature_c,temperature_max_c) VALUES($1,1235,NULL)', [color.id]);
+  const order = await createOrder(pool, { type_id: type, purpose: 'customer', customer_reference: 'OD-LIVE-01', customer_pieces: 100, allowance_percent: 20, color_id: color.id });
+  await recordEntry(pool, { request_id: 'press-1', order_id: order, pressed_on: '2026-11-01', employee_id: employee.id, full_racks: 2, loose_pieces: 0 }, actor);
+  const src = await one(pool, 'SELECT id FROM pressing_stock_sources');
+  const issue = await recordIssue(pool, { request_id: 'issue-1', order_id: order, type_id: type, destination: 'color', confirmed_ready: true, lines: [{ source_id: src.id, pieces: 120, allocation: 'order' }] }, actor);
+  await recordGlazing(pool, { request_id: 'glaze-1', issue_id: issue, worked_on: liveDay, worker_ids: [employee.id], pieces: 120, pressing_waste: 0, glazing_waste: 0, good_pieces: 120 }, actor);
+  return { pool, actor, employee, order, sourceId: 'order:' + order };
+}
+
+test('live workflow joins color chart temp/atmosphere, auto-enables A+, saves unload-summary with WebP images, exposes them to QC, and enforces permissions', async (t) => {
+  if (!process.env.DATABASE_URL) { t.skip('DATABASE_URL not set'); return; }
+  const f = await liveFixture(t);
+  await f.pool.query('UPDATE users SET password_hash=$1 WHERE id=$2', [await hashPassword('kiln-pass-123'), f.actor.id]);
+
+  // 1. Initial read: 8 kilns (5 & 7 disabled), color chart temp & O, A+ unconditional
+  const initial = await readWorkflow(f.pool);
+  assert.deepEqual(initial.state.kilns.map((k) => k.id), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual(initial.state.kilns.filter((k) => !k.active).map((k) => k.id), [5, 7]);
+  assert.equal(initial.sources[0].colorTempMin, 1235);
+  assert.equal(initial.sources[0].colorTempMax, null);
+  assert.equal(initial.sources[0].atmosphere, 'O');
+  assert.ok(initial.sources[0].accepted.includes('A+'));
+  assert.ok(initial.state.stockGrades.includes('A+'));
+
+  const { server } = createApplication(f.pool);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(async () => { server.closeAllConnections(); await new Promise<void>((resolve) => server.close(() => resolve())); });
+  const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
+
+  const login = await fetch(base + '/login', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username: f.actor.username, password: 'kiln-pass-123' }),
+  });
+  assert.equal(login.status, 200);
+  const cookie = login.headers.get('set-cookie')!.split(';')[0];
+  const act = async (command: any, requestId = randomUUID()) => {
+    const state = await (await fetch(base + '/kiln/state', { headers: { cookie } })).json() as any;
+    const res = await fetch(base + '/kiln/action', {
+      method: 'POST',
+      headers: { cookie, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ request_id: requestId, revision: state.revision, catalog_version: state.catalogVersion, command }),
+    });
+    return { status: res.status, body: await res.json() as any };
+  };
+
+  // 2. Plan & direct start without settings/policy/rail-ready
+  let res = await act({ op: 'plan', sourceId: f.sourceId, kilnId: 1, rail: 1, date: liveDay, unit: 'pieces', input: 100, pieces: 100 });
+  assert.equal(res.status, 201);
+  const planId = res.body.state.plans[0].id;
+
+  res = await act({ op: 'start', kilnId: 1, rail: 1, at: liveAt('08:00'), planLoads: [{ planId, pieces: 100 }] });
+  assert.equal(res.status, 201);
+  const roundId = res.body.state.rounds[0].id;
+  assert.equal(res.body.state.rounds[0].temperature, 1235);
+  assert.equal(res.body.state.rounds[0].atmosphere, 'O');
+
+  // 3. Pause & resume
+  assert.equal((await act({ op: 'kiln-pause', kilnId: 1, reason: 'เช็กไฟ' })).status, 201);
+  assert.equal((await act({ op: 'kiln-resume', kilnId: 1 })).status, 201);
+
+  // 4. Unload-summary with 2 real PNG images (and reject 4 images first)
+  const pngBuf = await sharp({ create: { width: 32, height: 32, channels: 3, background: { r: 120, g: 160, b: 140 } } }).png().toBuffer();
+  const imgPayload = { data: pngBuf.toString('base64'), contentType: 'image/png' };
+  const tooMany = await act({ op: 'unload-summary', roundId, at: liveAt('14:00'), overall: 'good', colorResult: 'match', note: '', images: [imgPayload, imgPayload, imgPayload, imgPayload] });
+  assert.equal(tooMany.status, 400);
+
+  const unloadReqId = randomUUID();
+  const unloadState = await (await fetch(base + '/kiln/state', { headers: { cookie } })).json() as any;
+  const unloadBody = {
+    request_id: unloadReqId,
+    revision: unloadState.revision,
+    catalog_version: unloadState.catalogVersion,
+    command: {
+      op: 'unload-summary',
+      roundId,
+      at: liveAt('14:00'),
+      overall: 'good',
+      colorResult: 'match',
+      note: 'สีขาวครีมสวย',
+      images: [imgPayload, imgPayload],
+    },
+  };
+  const unloadRes = await fetch(base + '/kiln/action', {
+    method: 'POST',
+    headers: { cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify(unloadBody),
+  });
+  assert.equal(unloadRes.status, 201);
+  const afterUnload = await unloadRes.json() as any;
+  const imageIds: number[] = afterUnload.state.rounds[0].unloadSummary.imageIds;
+  assert.equal(imageIds.length, 2);
+
+  // Replay with same request_id is idempotent and does not duplicate images
+  const replayRes = await fetch(base + '/kiln/action', {
+    method: 'POST',
+    headers: { cookie, 'Content-Type': 'application/json' },
+    body: JSON.stringify(unloadBody),
+  });
+  assert.equal(replayRes.status, 201);
+  assert.equal((await replayRes.json() as any).replayed, true);
+  assert.equal((await one(f.pool, 'SELECT count(*)::int n FROM kiln_round_images')).n, 2);
+
+  // Audit event payload stripped raw base64
+  const lastEvent = await one(f.pool, 'SELECT payload::text raw FROM kiln_workflow_events ORDER BY id DESC LIMIT 1');
+  assert.ok(!lastEvent.raw.includes(imgPayload.data), 'Raw base64 must not be stored in kiln_workflow_events');
+
+  // Image endpoint requires auth and serves WebP
+  assert.equal((await fetch(`${base}/kiln/images/${imageIds[0]}`)).status, 401);
+  const imgRes = await fetch(`${base}/kiln/images/${imageIds[0]}`, { headers: { cookie } });
+  assert.equal(imgRes.status, 200);
+  assert.match(imgRes.headers.get('content-type') || '', /image\/webp/);
+
+  // QC candidate and opened QC report carry unloadSummary
+  assert.equal(afterUnload.qcCandidates.length, 1);
+  assert.equal(afterUnload.qcCandidates[0].unloadSummary.overall, 'good');
+  assert.deepEqual(afterUnload.qcCandidates[0].unloadSummary.imageIds, imageIds);
+
+  const openQc = await act({ op: 'qc-document-open', loadId: afterUnload.state.rounds[0].loads[0].id });
+  assert.equal(openQc.status, 201);
+  const docId = openQc.body.state.qcDocuments[0].id;
+  assert.equal(openQc.body.qcReports[docId].unloadSummary.colorResult, 'match');
+  assert.deepEqual(openQc.body.qcReports[docId].unloadSummary.imageIds, imageIds);
+
+  // Permission check: kiln-config requires finishing.temperature, plan-edit allowed for finishing.fire
+  await f.pool.query('UPDATE roles SET permissions=$1 WHERE id=1', [JSON.stringify(['finishing.read', 'finishing.fire'])]);
+  const deniedConfig = await act({ op: 'kiln-config', kilnId: 5, active: true });
+  assert.equal(deniedConfig.status, 403);
+  const allowedPlan = await act({ op: 'plan', sourceId: f.sourceId, kilnId: 2, rail: 1, date: liveDay, unit: 'pieces', input: 20, pieces: 20 });
+  assert.equal(allowedPlan.status, 201);
+  const allowedEdit = await act({ op: 'plan-edit', planId: allowedPlan.body.state.plans.at(-1).id, kilnId: 2, rail: 2, date: liveDay, pieces: 15 });
+  assert.equal(allowedEdit.status, 201);
+});

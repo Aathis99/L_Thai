@@ -21,7 +21,7 @@ function grouped(s:Model):QcCandidate[]{
   const item=rootItem(s,load.sourceId);
   const identity=item.productId??(item.typeId?`type:${item.typeId}`:`source:${item.id}`);
   const groupKey=JSON.stringify([round.id,identity,item.typeId??item.id,item.clayTypeId??item.clay,item.clayColorId??item.clayColor??null,item.colorId??(item.color?item.id:null)]);
-  const group=groups.get(groupKey)??{groupKey,roundId:round.id,loads:[]};
+  const group=groups.get(groupKey)??{groupKey,roundId:round.id,kiln:s.kilns.find(k=>k.id===round.kilnId)?.name??`เตา ${round.kilnId}`,rail:round.rail,startedAt:round.startedAt,unloadedAt:round.unloadedAt,unloadSummary:round.unloadSummary,loads:[]};
   const repair=/^repair:(\d+):(underfired|touchup)$/.exec(load.sourceId),parent=repair?s.qcDocuments?.find(d=>d.entries.some(e=>e.lines.some(l=>l.qcId===Number(repair[1])))):undefined;
   group.loads.push({id:load.id,sourceId:load.sourceId,orderKey:item.orderKey,reference:item.reference,name:item.name,clay:item.clay,clayColor:item.clayColor,color:item.color,code:item.purpose==='stock'?(repair?'OSP':'OS'):(repair?'ODP':'OD'),...(repair?{parentQcId:Number(repair[1]),parentDocumentId:parent?.id,parentDocumentNumber:parent?.number,repairKind:repair[2] as 'underfired'|'touchup'}:{})});
   groups.set(groupKey,group);
@@ -80,7 +80,7 @@ export function documentReport(s:Model,doc:QcDocument):QcReport{
  const first=doc.loads[0];if(!first?.name||!first.clay||doc.loads.some(l=>!l.reference))missing.push('ข้อมูลสินค้า/ดิน/ออเดอร์ยังไม่ครบ');
  const actualDefects=[...symptoms].map(([name,pieces])=>({name,pieces}));
  return {formVersion:1,sources:doc.loads.map(l=>({...l,pieces:loadById(s,l.id).pieces})),printSymptoms:[...symptomNames,...actualDefects.filter(d=>!symptomNames.includes(d.name)).map(d=>d.name)].map(name=>({name,pieces:symptoms.get(name)??0})),number:doc.number,roundId:doc.roundId,kiln:s.kilns.find(k=>k.id===round.kilnId)?.name??String(round.kilnId),rail:round.rail,name:first.name,clay:first.clay,clayColor:first.clayColor??'',color:first.color,
-  startedAt:round.startedAt,withdrawnAt:round.withdrawnAt??'',unloadedAt:round.unloadedAt??'',input,output:input,confirmed,pending:input-confirmed,draftPieces,counts,
+  startedAt:round.startedAt,withdrawnAt:round.withdrawnAt??'',unloadedAt:round.unloadedAt??'',...(round.unloadSummary?{unloadSummary:round.unloadSummary}:{}),input,output:input,confirmed,pending:input-confirmed,draftPieces,counts,
   defects:actualDefects,orders:[...orders.values()],entries,ready:missing.length===0,missing,
   officialCurrent:missing.length===0&&doc.reports.at(-1)?.dataVersion===doc.version};
 }

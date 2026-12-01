@@ -99,7 +99,7 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
           fail("ต้องส่งข้อมูล JSON", 415);
       }
       if (imageUpload) next();
-      else if(req.method==='POST' && req.path==='/api/raw-clay/action') parseRawClay(req,res,next);
+      else if(req.method==='POST' && (req.path==='/api/raw-clay/action' || req.path==='/api/kiln/action')) parseRawClay(req,res,next);
       else parseJson(req, res, next);
     } catch (error) {
       next(error);

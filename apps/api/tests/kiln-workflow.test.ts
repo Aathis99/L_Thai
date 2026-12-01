@@ -55,7 +55,7 @@ async function fixture(t:TestContext,destination='color',purpose='customer'){
 test('production starts empty, preserves existing rows and rejects demo or source quantity overrides',async t=>{
  const f=await fixture(t);const before=await one(f.pool,'SELECT count(*) n FROM pressing_orders');await migrate(f.pool);
  const d=await readWorkflow(f.pool);assert.equal(d.revision,0);assert.equal(d.state.rounds.length,0);assert.equal(d.history.length,0);
- assert.equal(d.sources[0].available,120);assert.equal(d.sources[0].synthetic,false);assert.equal(d.state.stockGrades.length,0);
+ assert.equal(d.sources[0].available,120);assert.equal(d.sources[0].synthetic,false);assert.deepEqual(d.state.stockGrades,['A+']);
  assert.equal(d.sources[0].shapeRange,undefined);assert.deepEqual(await one(f.pool,'SELECT count(*) n FROM pressing_orders'),before);
  await assert.rejects(f.save({op:'demo',confirm:'RESET-QA'}),/ทดลอง|ไม่รองรับ/);
  await assert.rejects(f.save({op:'settings',sourceId:f.sourceId,ready:999}),/ต้นทาง|ไม่รองรับ/);

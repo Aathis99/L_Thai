@@ -113,7 +113,7 @@ export function normalizeKilnState(input: Model): Model {
     const capacitySqm = existing && typeof existing.capacitySqm === 'number' && Number.isFinite(existing.capacitySqm) && existing.capacitySqm > 0
       ? existing.capacitySqm
       : DEFAULT_CAPACITY_SQM;
-    const rails = existing && Number.isInteger(existing.rails) && existing.rails >= 1 ? existing.rails : DEFAULT_RAILS;
+    const rails = existing && typeof existing.rails === 'number' && Number.isInteger(existing.rails) && existing.rails >= 1 ? existing.rails : DEFAULT_RAILS;
     return {
       id: kilnId,
       name: existing?.name || `เตา ${kilnId}`,
