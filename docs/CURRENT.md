@@ -2,6 +2,13 @@
 
 อัปเดต: 1 ธันวาคม 2026
 
+## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — หน้าชาร์ตสี Swatch Card Grid + Ideal Pagination และภาพชาร์ตสี 88/90 สี
+
+- ผู้ใช้ตรวจรับและสั่ง merge เข้า `main` และ deploy ขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) เมื่อ 1 ธันวาคม 2026: รวม `new_feature` (`471560f`) เข้า `main` แบบ `--no-ff` (`82b5233`), push `origin/main`, และรีซิงก์ `new_feature` ให้ตรงกับ `main` เพื่อพัฒนาต่อตามกติกาใน `AGENTS.md`
+- สำรองฐานหลักสดก่อน deploy ที่ `data/backups/color-chart-ui-release-20261201-141555-433/lthai.dump` (SHA-256 `CAEDA3C21AC9BA418FA927391E88508CF4D15E87AC1F793A84EEF237E1743149`, `446` entries) ไม่มี DB migration เพิ่มเติมและไม่มีการ restore QA ทับ `lthai`
+- Build และ deploy `lthai-docker` (`api`, `web`) จาก `main` (`82b5233`) บน `D:/LThai` ผ่านและ healthy ครบทั้ง 3 บริการ (`pg`, `api`, `web`): `GET http://127.0.0.1:3001/` ตอบ `200`, `/api/health` ตอบ `{"ok":true,"database":"postgresql"}`, `/api/color-chart` ปฏิเสธผู้ไม่เข้าสู่ระบบ `401` และตรวจฐาน `lthai` ยืนยันข้อมูลเดิมครบ (`90` สี, `88` ภาพ, `2` บัญชีผู้ใช้เดิม, `37` พนักงาน, เหลือเฉพาะฐาน `lthai` และ `postgres` ไม่มีชุด QA ค้าง)
+- ขั้นถัดไป: ใช้งานหน้าชาร์ตสีโฉมใหม่ได้ที่ `http://127.0.0.1:3001` → หมวดหมู่ → ชาร์ตสี; งานพัฒนาหรือแก้ไขรอบถัดไปทั้งหมดทำบน branch `new_feature` (ซิงก์ตรงกับ `main` แล้ว) ใน worktree `d:\LThai-ag-fortest`
+
 ## พัฒนาและตรวจรับบน QA แล้วบน branch `new_feature` — หน้าชาร์ตสีแบบ Swatch Card Grid + Ideal Pagination
 
 - ออกแบบและพัฒนาหน้า **หมวดหมู่ → ชาร์ตสี** (`apps/web/src/lib/color-chart.ts`, `apps/web/src/components/color-chart/panel.tsx`, `apps/web/src/app/globals.css`, `apps/web/tests/color-chart.test.ts`) ตามข้อยุติ Q1–Q4 (เฉพาะฝั่งเว็บ ไม่แก้ API/สิทธิ์/ฐานข้อมูล) และคงหน้าต่างรายละเอียด `ChartDialog` พร้อมภาพเต็ม `900×330` เดิมครบถ้วน
