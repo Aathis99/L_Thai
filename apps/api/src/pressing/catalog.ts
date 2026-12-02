@@ -85,7 +85,8 @@ export async function saveType(db: Db, body: Body, id?: number): Promise<number>
 export async function removeType(db: Db, id: number): Promise<boolean> {
   const { referenced } = await one(db, `SELECT EXISTS (SELECT 1 FROM pressing_orders WHERE type_id=$1)
     OR EXISTS (SELECT 1 FROM pressing_stock_sources WHERE type_id=$1)
-    OR EXISTS (SELECT 1 FROM pressing_sort_results WHERE type_id=$1) AS referenced`, [id]);
+    OR EXISTS (SELECT 1 FROM pressing_sort_results WHERE type_id=$1)
+    OR EXISTS (SELECT 1 FROM finished_stock_movements WHERE type_id=$1) AS referenced`, [id]);
   const query = referenced ? 'UPDATE pressing_types SET active=false WHERE id=$1 RETURNING id'
     : 'DELETE FROM pressing_types WHERE id=$1 RETURNING id';
   if (!(await one(db, query, [id]))) fail('ไม่พบประเภทกระเบื้อง', 404);

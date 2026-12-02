@@ -7,6 +7,7 @@ import {transition,sources,summarize,rootItem,loadById,normalizeKilnState,type G
 import {differences} from '../kiln-prototype/store.js';
 import {encodeImage} from '../raw-clay/images.js';
 import {assertMeshSources,meshState} from '../tile-catalog/mesh.js';
+import {assertFinishedStockNonNegative} from '../stock/finished.js';
 import {documentCandidates,documentReport,historicalQcGroup,synchronizeDocuments,transitionDocument} from '../qc-documents/model.js';
 import {formatEmployeeName} from '../employee-names.js';
 import type {QcWorker} from '../qc-documents/types.js';
@@ -216,6 +217,7 @@ export async function saveWorkflow(db:Db,body:any,actor:Recorder){
  for(const item of state.items as LiveItem[])if(used.has(item.id))await db.query('INSERT INTO kiln_workflow_sources VALUES($1,$2,$3) ON CONFLICT(source_id) DO NOTHING',[item.id,item.orderId,item.typeId]);
  const input=await debitSources(db,state);
  await projectAllocations(db,state,actor);
+ await assertFinishedStockNonNegative(db);
  await assertMeshSources(db);
  if(await one(db,`SELECT 1 FROM finished_stock_receipts r WHERE r.voided_at IS NULL AND EXISTS (
   SELECT 1 FROM firing_qc_loads x JOIN firing_loads l ON l.id=x.load_id JOIN finishing_order_balances b ON b.id=l.order_id

@@ -3,6 +3,7 @@ import { all, audit, one, type Db } from '../database.js';
 import { calendarDate, integer, pressingText } from '../pressing/catalog.js';
 import { requireRound } from './firing.js';
 import { finishingRequest, type Body, type Recorder } from './requests.js';
+import { assertFinishedStockNonNegative } from '../stock/finished.js';
 
 export function listQc(db: Db) {
   return all(db, `SELECT q.*,to_char(q.sorted_on,'YYYY-MM-DD') AS sorted_on,
@@ -175,6 +176,7 @@ export function voidReceipt(db: Db, body: Body, actor: Recorder) {
   return finishingRequest(db, 'stock-void', body, { id, reason }, async () => {
     const receipt = await one(db, 'UPDATE finished_stock_receipts SET voided_at=now() WHERE id=$1 AND voided_at IS NULL RETURNING id', [id]);
     if (!receipt) fail('ไม่พบรายการรับเข้าที่ยังย้อนยอดได้', 404);
+    await assertFinishedStockNonNegative(db);
     await audit(db, actor.username, 'ย้อนรับเข้าสต็อกสินค้าสำเร็จ', id + ' · ' + reason);
     return id;
   });

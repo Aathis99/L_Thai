@@ -2,6 +2,41 @@
 
 อัปเดต: 2 ธันวาคม 2026
 
+## พัฒนาและทดสอบบน QA แล้วบน branch `new_feature` — ศูนย์รวมสต็อกโรงงาน (Centralized Stock Hub)
+
+- พัฒนาโมดูล **ศูนย์รวมสต็อกโรงงาน (Centralized Stock Hub)** ครบทั้งฝั่งหลังบ้านและหน้าเว็บบน branch `new_feature` ตาม [เอกสารออกแบบ](superpowers/specs/2026-12-02-stock-hub-design.md), [แผนพัฒนา](superpowers/plans/2026-12-02-stock-hub.md), [ADR 0013](adr/0013-centralized-stock-hub-and-inventory-ledger.md) และ [MASTER.md](../design-system/lthai/MASTER.md) โดยยังไม่แตะ `main` หรือฐานหลัก `lthai`:
+  - **หลังบ้าน & ฐานข้อมูล (`apps/api/src/stock/{schema,numbers,images,finished,store,routes}.ts` + เชื่อม `database.ts`, `app.ts`, `kiln-workflow/store.ts`, `finishing/qc.ts`, `pressing/catalog.ts`):**
+    - เพิ่มตาราง `stock_categories` (ตั้งต้น 4 หมวด `FUEL`, `SUPPLIES`, `CHEMICALS`, `PARTS`), `stock_items` (รหัสอัตโนมัติ `<CAT_CODE>-001` และคำนวณทศนิยม 3 ตำแหน่งด้วยจำนวนเต็มมิลลิหน่วย), `stock_item_images` (บีบอัด WebP ≤ 512 KiB, ตรวจ APNG/ภาพเคลื่อนไหว/MIME, `Cache-Control: private, max-age=60` + `ETag`/`304`), `stock_movements` และ `finished_stock_movements`
+    - เพิ่มสิทธิ์ 2 ระดับ `stock.read` / `stock.manage` (ให้ `role_id=1` อัตโนมัติ, คงความเข้ากันได้กับ `finishing.read` แบบ redacted และ `pressing.read`, ไม่ส่งเลขบัตร/ประกันสังคมในรายชื่อพนักงาน)
+    - ป้องกันยอดติดลบทั้งฝั่งคลังทั่วไปและสต็อกกระเบื้อง รวมถึงบล็อกการลดยอดจัดสรร QC (`saveWorkflow` / `voidReceipt`) เมื่อมีการเบิกสต็อกกระเบื้องออกไปแล้ว และป้องกันการลบ `pressing_types` ที่ถูกอ้างอิงใน `finished_stock_movements`
+  - **หน้าเว็บ (`apps/web/src/lib/stock.ts`, `apps/web/src/components/stock/{panel,overview-tab,general-tab,finished,history-tab,modals}.tsx`, `apps/web/src/app/globals.css`):**
+    - ธีม Warm Low-Glare Sage (Light/Dark), System-Wide Alert (`InlineAlert`, `useAlert().toast`, `confirm` — ไม่มี `window.alert`/`window.confirm`), แถบ KPI 4 การ์ด, แถบหมวดหมู่ยืดหยุ่น + ปุ่มจัดการหมวดหมู่, การ์ดสรุปอ่านอย่างเดียว `วัตถุดิบดิน` และ `สต็อกดินปั๊ม`, ตารางแจ้งเตือนหมด/ใกล้หมด
+    - ตาราง **แบบที่ 2 (ภาพขนาดย่อ 44×44 px + คลิกขยาย Lightbox)** ทั้งคลังทั่วไปและสต็อกกระเบื้อง (ดึงภาพสีจาก `color_chart_images` อัตโนมัติ) พร้อมค้นหา/กรอง, รับเข้า–เบิกออก–ปรับยอด–ยกเลิกรายการพร้อมเหตุผล และประวัติรับ–เบิกรวม
+- สำรองและตั้งชุด QA แยกแล้ว (ไม่แตะระบบหลัก `lthai-docker` พอร์ต `3001` หรือฐานหลัก `lthai`):
+  - **ไฟล์สำรองฐานหลัก:** `data/backups/stock-hub-qa-20261202-112945-957/lthai.dump` (SHA-256 `0E66D396D92674867807B2980686E8C6BA09BBBA736FE4470139999B880A8617`, `2,584,255` bytes)
+  - **ฐาน QA & ชุด Docker แยก (`lthai-stock-qa`):** รันแยกด้วย `.qa/stock-hub/compose.qa.yaml` + `.qa/stock-hub/.env.qa` (นอก Git, แยก network `lthai-stock-qa_default` และ volume `lthai-stock-qa_stock_qa_pgdata` ออกจาก `lthai-docker` 100%) ประกอบด้วย `lthai-stock-qa-qa-pg-1` (`127.0.0.1:5497`, ฐาน `lthai_stock_qa`), `lthai-stock-qa-qa-api-1` (ภายใน `qa-api:4000`) และ `lthai-stock-qa-qa-web-1` (**`http://127.0.0.1:3197`**) ทั้ง 3 container healthy ครบ พร้อมยืนยันฐานหลัก `lthai-docker-pg-1` คงเหลือเฉพาะฐาน `lthai`/`postgres` และข้อมูลเดิม 100% (`employees=37`, `colors=90`, `color_images=88`, `users=2`, `stock_categories=NULL`)
+  - **บัญชี QA ชั่วคราว:** เก็บนอก Git ที่ `.qa/stock-hub/qa-account.txt` (`qa_stock`) พร้อมข้อมูลตัวอย่าง 3 รายการคลังทั่วไป (รวมรูปสินค้า `ไม้กวาดดอกหญ้า`) และสต็อกกระเบื้อง 1 รายการ (`80` แผ่น) ให้ตรวจรับได้ทันที
+- ผลตรวจสดหลังแก้ล่าสุด:
+  - `npm run check`: ผ่าน (`0 errors`)
+  - `npm run test --workspace=@lthai/api` บนฐาน QA `lthai_stock_qa` (`KILN_QA_MODE=true`): ผ่าน **196/196** (ข้าม 9 ตามเงื่อนไขเดิม, ล้ม 0)
+  - `npm run test --workspace=@lthai/web`: ผ่าน **150/150** (รวม static guard ของ System-Wide Alert), `npm run test:legacy`: ผ่าน **14/14**, `npm run build` (API + เว็บ): ผ่าน
+  - ตรวจเบราว์เซอร์จริงบน `http://127.0.0.1:3197` ผ่านครบทั้ง 9 ขั้นตอน (**0 console errors, 0 page errors, 0 failed network requests**) ทั้ง Light/Dark Mode, Desktop `1440×900` และ Mobile `375×812` (ไม่ล้นแนวนอน), อัปโหลด/แสดงภาพ + Lightbox, ค้นหา, รับเข้า–เบิกออก–กันยอดติดลบ–ปรับยอด–ยกเลิกรายการ และสต็อกกระเบื้องพร้อมภาพชาร์ตสี
+- ขั้นถัดไป: ผู้ใช้ตรวจรับโมดูลศูนย์รวมสต็อกที่ `http://127.0.0.1:3197` แล้วแจ้งยืนยันว่าจะเก็บข้อมูลหรือแก้จุดไหนเพิ่มเติม ก่อนสำรองฐานหลักอีกรอบและ merge/deploy ขึ้น `lthai-docker` (`3001`) พร้อมเก็บกวาดฐานและเซิร์ฟเวอร์ QA
+
+## ออกแบบเสร็จและผ่านตรวจทานแล้ว — ศูนย์รวมสต็อกโรงงาน (Centralized Stock Hub) บน branch `new_feature`
+
+- สรุปความต้องการครบทั้ง 2 รอบ (Q1–Q9) พร้อมแบบจำลองโต้ตอบและผ่านการตรวจทานกับโค้ด/สคีมาฐานข้อมูลจริง (Builder Review) เรียบร้อยแล้ว ยังไม่ได้เขียนโค้ดหรือรัน migration:
+  - **เอกสารออกแบบฉบับสมบูรณ์:** `docs/superpowers/specs/2026-12-02-stock-hub-design.md`
+  - **ADR 0013:** `docs/adr/0013-centralized-stock-hub-and-inventory-ledger.md`
+  - **คำศัพท์โดเมน:** อัปเดตเพิ่มคำศัพท์คลังทั่วไปและบัญชีเคลื่อนไหวแล้วใน `GLOSSARY.md`
+- ข้อยุติหลักที่ผู้ใช้ยืนยันแล้ว (ไม่ต้องถามซ้ำ):
+  - **รูปแบบ UI:** ตาราง **แบบที่ 2 (มีภาพสินค้าขนาดย่อ 44×44 px + คลิกขยาย Lightbox)** โดย `สต็อกกระเบื้อง` ดึงภาพสีจาก `color_chart_images` อัตโนมัติ และ `คลังทั่วไป` แนบรูปได้ 0–1 รูป (บีบอัด WebP เก็บใน `stock_item_images` บน PostgreSQL)
+  - **โครงสร้างแท็บ:** `ภาพรวมสต็อก` (KPI 4 การ์ด + การ์ดสรุปทุกหมวด + การ์ดอ่านอย่างเดียว `วัตถุดิบดิน`/`สต็อกดินปั๊ม` + ตารางแจ้งเตือนหมด/ใกล้หมด), `สต็อกกระเบื้อง` (ยอดสุทธิ QC + ยอดยกมา/ปรับยอด − เบิกออก พร้อมค้นหา/กรอง), `สต็อกดินปั๊ม` (`PressingPanel stockOnly`), แท็บแยกตามหมวดหมู่คลังทั่วไป (ตั้งต้น 4 หมวด: `น้ำมันและเชื้อเพลิง`, `อุปกรณ์และของใช้`, `น้ำยาและสารเคมี`, `อะไหล่และซ่อมบำรุง` เพิ่ม/แก้/ปิดได้), และ `ประวัติรับ–เบิก`
+  - **กติกาธุรกิจ:** ตัดยอดทันที 1 ขั้นตอน ห้ามยอดติดลบ (รวมกันลดยอดจัดสรร QC ใน `kiln-workflow/store.ts` จนติดลบ), คีย์ผิดใช้การยกเลิกรายการพร้อมเหตุผล (คืนยอดอัตโนมัติ ไม่ลบประวัติ), สินค้าที่เคยเคลื่อนไหวแล้วใช้ปิดใช้งานแทนลบถาวร
+  - **สิทธิ์ 2 ระดับ:** `stock.read` (ดูสต็อกและประวัติ) และ `stock.manage` (จัดการสต็อก รับเข้า–เบิกออก ปรับยอด ยกเลิกรายการ และทะเบียน/หมวดหมู่) โดยผู้ดูแลระบบ (`role_id=1`) ได้รับอัตโนมัติ
+- สถานะระบบหลัก: `lthai-docker` (`http://127.0.0.1:3001`, PostgreSQL `5434`) healthy ปกติ ยังไม่มีฐานหรือเซิร์ฟเวอร์ QA ค้างอยู่
+- ขั้นถัดไป: ในแท็บแชทใหม่บน branch `new_feature` ให้เขียนแผนพัฒนา (`docs/superpowers/plans/2026-12-02-stock-hub.md`), สำรองฐาน `lthai` → กู้คืนลงฐาน QA แยก `lthai_stock_qa`, พัฒนาตามสเปกด้วย TDD + `vercel-react-best-practices` + `MASTER.md`, ทดสอบอัตโนมัติ + เบราว์เซอร์จริงบน QA และส่งให้ผู้ใช้ตรวจรับก่อนนำขึ้นระบบหลัก
+
 ## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ปรับ UX/UI `ตรวจสอบคุณภาพ(QC)` (Chip Picker อาการเสีย + จัดสรรอัจฉริยะ 500+40) และแก้บั๊ก `410` หน้า `สต็อก → สินค้าสำเร็จ`
 
 - ผู้ใช้ตรวจรับบน QA และสั่งนำขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) เมื่อ 2 ธันวาคม 2026: รวม `new_feature` (`0684015`) เข้า `main` แบบ `--no-ff` (`885a16f`), push `origin/main`, และรีซิงก์ `new_feature` ให้ตรงกับ `main` เพื่อพัฒนาต่อตามกติกาใน `AGENTS.md`

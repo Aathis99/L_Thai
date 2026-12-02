@@ -176,7 +176,12 @@ export default function RecordTable({
     rows = records.audit.filter(match).map((item) => ({
       id: item.id,
       cells: [
-        new Date(item.created_at).toLocaleString("th-TH"),
+        new Date(item.created_at).toLocaleString("th-TH", {
+          timeZone: "Asia/Bangkok",
+          dateStyle: "short",
+          timeStyle: "short",
+          hourCycle: "h23",
+        }),
         item.actor,
         item.action,
         <span className="code" key="target">
