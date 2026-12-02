@@ -2,6 +2,17 @@
 
 อัปเดต: 2 ธันวาคม 2026
 
+## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ศูนย์รวมสต็อกโรงงาน (Centralized Stock Hub) และกฎรูปแบบเวลา 24 ชั่วโมง
+
+- ผู้ใช้ตรวจรับบนชุด Docker QA (`lthai-stock-qa`, พอร์ต `3197`) และสั่งขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) พร้อมล้างข้อมูลและชุดทดสอบ QA เมื่อ 2 ธันวาคม 2026: รวม `new_feature` (`5a381d8`) เข้า `main` แบบ `--no-ff` (`e34611d`), push `origin/main`, และซิงก์ `new_feature` ให้ตรงกับ `main` เพื่อพัฒนาต่อตามกติกาใน `AGENTS.md`
+- สำรองฐานหลักสดก่อน deploy ที่ `data/backups/stock-hub-release-20261202-144423-569/lthai.dump` (SHA-256 `8F3317A9FE4399D03CA1895AE85638EFA319543E6C434D920D30180A93C36E4F`, `2,584,255` bytes) และเก็บสำรองก่อน QA ที่ `data/backups/stock-hub-qa-20261202-112945-957/lthai.dump` ไว้นอก Git ไม่มีการ restore ฐาน QA ทับ `lthai` และไม่นำข้อมูลทดลองหรือบัญชี QA เข้าฐานหลัก
+- Build และ deploy `lthai-docker` (`api`, `web`) จาก `main` (`e34611d`) บน `D:/LThai` ผ่านและ healthy ครบทั้ง 3 บริการ (`pg`, `api`, `web`):
+  - `GET http://127.0.0.1:3001/` ตอบ `200`, `/api/health` ตอบ `{"ok":true,"database":"postgresql"}`, `/api/stock/state` ปฏิเสธผู้ไม่เข้าสู่ระบบ `401`
+  - ยืนยันฐาน `lthai` หลัง migration อัตโนมัติ: สร้างตารางสต็อกใหม่ครบ พร้อม 4 หมวดตั้งต้น (`FUEL`, `SUPPLIES`, `CHEMICALS`, `PARTS`), ให้สิทธิ์ `stock.read`/`stock.manage` แก่ผู้ดูแลระบบ (`role_id=1`), ไม่มีรายการทดลอง (`stock_items=0`, `stock_movements=0`, `finished_stock_movements=0`) และข้อมูลเดิมครบ 100% (`employees=37`, `colors=90`, `color_images=88`, `users=2`)
+  - เพิ่มกฎถาวร **24-Hour Time Rule** ใน `AGENTS.md` และ `design-system/lthai/MASTER.md` พร้อม `Clock24hField` (`วันที่ + ชม. 00–23 + นาที 00–59`), `hourCycle: 'h23'` ทุกจุดแสดงเวลา และ static guard test ป้องกัน `<input type="datetime-local">` / `type="time"`
+- เก็บกวาดชุด QA เรียบร้อยแล้ว: ลบ container `lthai-stock-qa-qa-{web,api,pg}-1`, volume `lthai-stock-qa_stock_qa_pgdata`, network `lthai-stock-qa_default`, image `lthai-stock-qa-qa-{api,web}` และโฟลเดอร์ชั่วคราว `.qa/stock-hub` เหลือเฉพาะ `lthai-docker` เป็น stack เดียวของ LThai และเหลือเฉพาะฐาน `lthai` / `postgres` ใน `lthai-docker-pg-1`
+- ขั้นถัดไป: ใช้งานศูนย์รวมสต็อกโรงงานได้ที่ `http://127.0.0.1:3001` → เมนู `สต็อก`; งานพัฒนาหรือแก้ไขรอบถัดไปทั้งหมดทำบน branch `new_feature` (ซิงก์ตรงกับ `main` แล้ว) ใน worktree `d:\LThai-ag-fortest`
+
 ## พัฒนาและทดสอบบน QA แล้วบน branch `new_feature` — ศูนย์รวมสต็อกโรงงาน (Centralized Stock Hub)
 
 - พัฒนาโมดูล **ศูนย์รวมสต็อกโรงงาน (Centralized Stock Hub)** ครบทั้งฝั่งหลังบ้านและหน้าเว็บบน branch `new_feature` ตาม [เอกสารออกแบบ](superpowers/specs/2026-12-02-stock-hub-design.md), [แผนพัฒนา](superpowers/plans/2026-12-02-stock-hub.md), [ADR 0013](adr/0013-centralized-stock-hub-and-inventory-ledger.md) และ [MASTER.md](../design-system/lthai/MASTER.md) โดยยังไม่แตะ `main` หรือฐานหลัก `lthai`:
