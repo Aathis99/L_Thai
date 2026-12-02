@@ -2852,4 +2852,204 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
+
+  /* ── QC UX Upgrade (Tab badges, searchable worker checkboxes, Chip Picker for 23 defects) ── */
+  .qc-tab-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    padding: 0 7px;
+    margin-left: 6px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 700;
+    background: #1f5e4b;
+    color: #ffffff;
+  }
+  [data-theme="dark"] .qc-tab-badge {
+    background: #78c2a4;
+    color: #111a16;
+  }
+  .qc-picker-box {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px;
+    margin: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .qc-picker-box legend {
+    font-weight: 700;
+    padding: 0 6px;
+  }
+  .qc-search-input {
+    width: 100%;
+    min-height: 40px;
+    padding: 7px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-main);
+  }
+  .qc-worker-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+    max-height: 200px;
+    overflow-y: auto;
+    padding-right: 4px;
+  }
+  .qc-worker-chip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 40px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    cursor: pointer;
+    font-size: 14px;
+  }
+  .qc-worker-chip.is-selected {
+    border-color: var(--color-factory-green);
+    background: #e4f2ea;
+    color: #18563a;
+  }
+  [data-theme="dark"] .qc-worker-chip.is-selected {
+    border-color: #78c2a4;
+    background: #1c3428;
+    color: #9be0bc;
+  }
+  .qc-load-card {
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    background: var(--surface-raised);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .qc-load-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .qc-live-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 14px;
+    padding: 8px 12px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-size: 14px;
+  }
+  .qc-remain-done {
+    color: #18563a;
+  }
+  .qc-remain-over {
+    color: #992e2b;
+  }
+  [data-theme="dark"] .qc-remain-done {
+    color: #9be0bc;
+  }
+  [data-theme="dark"] .qc-remain-over {
+    color: #f4a8a4;
+  }
+  .qc-defect-section {
+    border-top: 1px solid var(--border);
+    padding-top: 10px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .qc-defect-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .qc-selected-defects {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .qc-defect-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .qc-defect-name {
+    font-weight: 700;
+  }
+  .qc-defect-controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .qc-defect-empty {
+    margin: 0;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px dashed var(--border);
+    font-size: 14px;
+    color: var(--text-muted);
+  }
+  .qc-chip-toolbar,
+  .qc-custom-symptom {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .qc-chip-toolbar .qc-search-input,
+  .qc-custom-symptom .qc-search-input {
+    flex: 1 1 220px;
+  }
+  .qc-chip-palette {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+  }
+  .qc-symptom-chip {
+    min-height: 36px;
+    padding: 5px 12px;
+    border-radius: 999px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-main);
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .qc-symptom-chip:hover {
+    border-color: var(--color-factory-green);
+  }
+  .qc-symptom-chip.is-active {
+    background: var(--color-factory-green);
+    border-color: var(--color-factory-green);
+    color: #ffffff;
+  }
+  [data-theme="dark"] .qc-symptom-chip.is-active {
+    background: #78c2a4;
+    border-color: #78c2a4;
+    color: #111a16;
+  }
+  @media (max-width: 640px) {
+    .qc-worker-grid {
+      grid-template-columns: 1fr;
+    }
+  }
 }
