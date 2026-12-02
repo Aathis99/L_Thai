@@ -1931,4 +1931,925 @@
       transition: none;
     }
   }
+
+  /* ── Kiln Redesign (4-status board, 7-day booking grid, unload summary & photos) ── */
+  .kiln-workspace {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .kiln-num {
+    font-variant-numeric: tabular-nums;
+  }
+  .kiln-num-col {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .kiln-kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .kiln-kpi-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .kiln-kpi-card span {
+    font-size: 13.5px;
+    color: var(--text-muted);
+  }
+  .kiln-kpi-card strong {
+    font-size: 22px;
+    line-height: 1.25;
+    color: var(--text-main);
+  }
+  .kiln-kpi-card strong small {
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--text-muted);
+  }
+
+  .kiln-tab-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 8px 10px;
+  }
+  .kiln-tab-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .kiln-tab-btn {
+    min-height: 40px;
+    padding: 6px 14px;
+    border-radius: 8px;
+    border: 1px solid transparent;
+    background: transparent;
+    color: var(--text-muted);
+    font-weight: 600;
+  }
+  .kiln-tab-btn:hover {
+    background: var(--surface-raised);
+    color: var(--text-main);
+  }
+  .kiln-tab-btn.is-active {
+    background: #e2efe9;
+    color: #184c3c;
+    border-color: #b8dec7;
+  }
+  [data-theme="dark"] .kiln-tab-btn.is-active {
+    background: #1f352c;
+    color: #a3dfc6;
+    border-color: #2f5943;
+  }
+  .kiln-tab-tools {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .kiln-sm-btn {
+    min-height: 36px;
+    padding: 5px 12px;
+    font-size: 14px;
+  }
+
+  .kiln-legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+  .kiln-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    font-size: 13.5px;
+    font-weight: 700;
+    border: 1px solid transparent;
+    white-space: nowrap;
+  }
+  .kiln-status-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    flex-shrink: 0;
+  }
+  .kiln-status-green {
+    background: #e4f2ea;
+    color: #18563a;
+    border-color: #b8dec7;
+  }
+  .kiln-status-green .kiln-status-dot { background: #1e7a4c; }
+  .kiln-status-gray {
+    background: #e5e9ec;
+    color: #2e3a40;
+    border-color: #bac3c9;
+  }
+  .kiln-status-gray .kiln-status-dot { background: #54626b; }
+  .kiln-status-yellow {
+    background: #fbf0dc;
+    color: #7c4a03;
+    border-color: #e7ca94;
+  }
+  .kiln-status-yellow .kiln-status-dot { background: #b87409; }
+  .kiln-status-red {
+    background: #fce8e6;
+    color: #992e2b;
+    border-color: #eabbb7;
+  }
+  .kiln-status-red .kiln-status-dot { background: #c0392b; }
+
+  [data-theme="dark"] .kiln-status-green {
+    background: #1c3428;
+    color: #9be0bc;
+    border-color: #2f5943;
+  }
+  [data-theme="dark"] .kiln-status-green .kiln-status-dot { background: #64d199; }
+  [data-theme="dark"] .kiln-status-gray {
+    background: #2c3236;
+    color: #d6dfe4;
+    border-color: #4a555c;
+  }
+  [data-theme="dark"] .kiln-status-gray .kiln-status-dot { background: #9aa8b2; }
+  [data-theme="dark"] .kiln-status-yellow {
+    background: #382c19;
+    color: #f0c982;
+    border-color: #634c26;
+  }
+  [data-theme="dark"] .kiln-status-yellow .kiln-status-dot { background: #e8b34d; }
+  [data-theme="dark"] .kiln-status-red {
+    background: #3e2222;
+    color: #f4a8a4;
+    border-color: #6e3a38;
+  }
+  [data-theme="dark"] .kiln-status-red .kiln-status-dot { background: #ea7872; }
+
+  .kiln-board-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    margin-bottom: 16px;
+  }
+  .kiln-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left-width: 5px;
+    border-radius: 12px;
+    padding: 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .kiln-card-green { border-left-color: #1e7a4c; }
+  .kiln-card-gray { border-left-color: #54626b; }
+  .kiln-card-yellow { border-left-color: #b87409; }
+  .kiln-card-red { border-left-color: #c0392b; }
+  [data-theme="dark"] .kiln-card-green { border-left-color: #64d199; }
+  [data-theme="dark"] .kiln-card-gray { border-left-color: #9aa8b2; }
+  [data-theme="dark"] .kiln-card-yellow { border-left-color: #e8b34d; }
+  [data-theme="dark"] .kiln-card-red { border-left-color: #ea7872; }
+
+  .kiln-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .kiln-card-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .kiln-card-title h3 {
+    margin: 0;
+  }
+  .kiln-card-head-right {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .kiln-cap-tag {
+    font-size: 13.5px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .kiln-rails-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .kiln-rail-box {
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .kiln-rail-box.is-firing {
+    background: #e5e9ec;
+    border-color: #9aa8b2;
+  }
+  [data-theme="dark"] .kiln-rail-box.is-firing {
+    background: #272d31;
+    border-color: #5a6871;
+  }
+  .kiln-rail-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .kiln-capacity-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+    font-size: 13.5px;
+  }
+  .kiln-capacity-row strong.is-over {
+    color: #992e2b;
+  }
+  [data-theme="dark"] .kiln-capacity-row strong.is-over {
+    color: #f4a8a4;
+  }
+  .kiln-bar-track {
+    height: 7px;
+    border-radius: 999px;
+    background: var(--border);
+    overflow: hidden;
+  }
+  .kiln-bar-fill {
+    height: 100%;
+    background: var(--color-factory-green);
+    border-radius: 999px;
+  }
+  .kiln-bar-fill.is-over {
+    background: #c0392b;
+  }
+  [data-theme="dark"] .kiln-bar-fill {
+    background: #78c2a4;
+  }
+  [data-theme="dark"] .kiln-bar-fill.is-over {
+    background: #ea7872;
+  }
+
+  .kiln-pill-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  .kiln-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    border: 1px solid transparent;
+  }
+  .kiln-pill-neutral { background: var(--surface); color: var(--text-main); border-color: var(--border); }
+  .kiln-pill-green { background: #e4f2ea; color: #18563a; border-color: #b8dec7; }
+  .kiln-pill-gray { background: #d6dde2; color: #222c31; border-color: #aeb8bf; }
+  .kiln-pill-yellow { background: #fbf0dc; color: #7c4a03; border-color: #e7ca94; }
+  .kiln-pill-red { background: #fce8e6; color: #992e2b; border-color: #eabbb7; }
+  [data-theme="dark"] .kiln-pill-green { background: #1c3428; color: #9be0bc; border-color: #2f5943; }
+  [data-theme="dark"] .kiln-pill-gray { background: #363e44; color: #e2e9ed; border-color: #54626b; }
+  [data-theme="dark"] .kiln-pill-yellow { background: #382c19; color: #f0c982; border-color: #634c26; }
+  [data-theme="dark"] .kiln-pill-red { background: #3e2222; color: #f4a8a4; border-color: #6e3a38; }
+
+  .kiln-rail-warning {
+    margin: 0;
+    padding: 6px 8px;
+    border-radius: 6px;
+    font-size: 13.5px;
+    background: #fbf0dc;
+    color: #7c4a03;
+    border: 1px solid #e7ca94;
+  }
+  [data-theme="dark"] .kiln-rail-warning {
+    background: #382c19;
+    color: #f0c982;
+    border-color: #634c26;
+  }
+  .kiln-rail-items {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 14px;
+  }
+  .kiln-rail-items li {
+    display: flex;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .kiln-rail-item-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .kiln-empty-hint,
+  .kiln-rail-time {
+    margin: 0;
+    font-size: 13.5px;
+    color: var(--text-muted);
+  }
+  .kiln-rail-actions {
+    margin-top: auto;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-top: 4px;
+  }
+
+  .kiln-disabled-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 10px;
+  }
+  .kiln-disabled-card {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid #eabbb7;
+    background: #fdf5f4;
+  }
+  [data-theme="dark"] .kiln-disabled-card {
+    border-color: #6e3a38;
+    background: #2b1d1d;
+  }
+  .kiln-disabled-card p {
+    margin: 2px 0 0;
+  }
+
+  /* ── Planner 7-day booking grid ── */
+  .kiln-planner {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .kiln-ready-strip {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .kiln-ready-chip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 9px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+  }
+  .kiln-ready-chip-main {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .kiln-ready-meta {
+    font-size: 14px;
+    color: var(--text-muted);
+  }
+  .kiln-week-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .kiln-planner-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+    margin-bottom: 12px;
+  }
+  .kiln-planner-toolbar .field {
+    flex: 1 1 260px;
+    max-width: 420px;
+    margin: 0;
+  }
+  .kiln-booking-scroll {
+    overflow-x: auto;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+  }
+  .kiln-booking-table {
+    width: 100%;
+    min-width: 920px;
+    border-collapse: separate;
+    border-spacing: 0;
+  }
+  .kiln-booking-table th,
+  .kiln-booking-table td {
+    padding: 6px;
+    border-right: 1px solid var(--border);
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .kiln-booking-table thead th {
+    text-align: center;
+    padding: 8px 6px;
+  }
+  .kiln-booking-table thead th span {
+    display: block;
+    font-size: 13px;
+    font-weight: 500;
+  }
+  .kiln-booking-table th.is-today,
+  .kiln-booking-table td.is-today {
+    background: #eef6f1;
+  }
+  [data-theme="dark"] .kiln-booking-table th.is-today,
+  [data-theme="dark"] .kiln-booking-table td.is-today {
+    background: #1d2b24;
+  }
+  .kiln-sticky-col {
+    position: sticky;
+    left: 0;
+    z-index: 2;
+    min-width: 140px;
+    background: var(--surface-raised);
+    text-align: left;
+  }
+  .kiln-row-label {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+  }
+  .kiln-row-label small {
+    color: var(--text-muted);
+    font-weight: 500;
+  }
+  .kiln-cell-btn {
+    width: 100%;
+    min-height: 78px;
+    padding: 7px 8px;
+    border-radius: 7px;
+    border: 1px dashed transparent;
+    background: transparent;
+    color: var(--text-main);
+    text-align: left;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    transition: background-color 120ms ease, border-color 120ms ease;
+  }
+  .kiln-cell-btn:hover {
+    background: var(--surface-raised);
+    border-color: var(--color-factory-green);
+  }
+  .kiln-cell-btn.is-booked {
+    background: var(--surface);
+    border: 1px solid #b8dec7;
+    justify-content: flex-start;
+  }
+  [data-theme="dark"] .kiln-cell-btn.is-booked {
+    border-color: #2f5943;
+  }
+  .kiln-cell-btn.is-firing {
+    background: #e5e9ec;
+    border: 1px solid #9aa8b2;
+    justify-content: flex-start;
+  }
+  [data-theme="dark"] .kiln-cell-btn.is-firing {
+    background: #2c3236;
+    border-color: #54626b;
+  }
+  .kiln-cell-btn.has-warning {
+    border-color: #d99b26;
+  }
+  .kiln-cell-content {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+  }
+  .kiln-cell-top {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 4px;
+    font-size: 13.5px;
+  }
+  .kiln-warn-icon {
+    color: #b87409;
+    font-weight: 700;
+  }
+  .kiln-cell-lines {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .kiln-cell-line {
+    font-size: 13px;
+    line-height: 1.3;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .kiln-cell-more {
+    font-size: 13px;
+    color: var(--text-muted);
+  }
+  .kiln-cell-foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .kiln-mini-tag {
+    font-size: 12.5px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--surface-raised);
+    color: var(--text-muted);
+  }
+  .kiln-mini-tag.is-reserved {
+    background: #e4f2ea;
+    color: #18563a;
+    font-weight: 600;
+  }
+  [data-theme="dark"] .kiln-mini-tag.is-reserved {
+    background: #1c3428;
+    color: #9be0bc;
+  }
+  .kiln-cell-empty {
+    font-size: 13.5px;
+    color: var(--text-muted);
+    text-align: center;
+    opacity: 0.72;
+  }
+
+  /* ── Modals, Unload Form & Post-Firing Summary ── */
+  .kiln-modal-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .kiln-round-recap {
+    background: var(--surface-raised);
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .kiln-round-recap-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+  }
+  .kiln-mini-list {
+    margin: 0;
+    padding-left: 18px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    font-size: 14.5px;
+  }
+  .kiln-load-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .kiln-booked-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .kiln-booked-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .kiln-booked-item p {
+    margin: 2px 0 0;
+  }
+  .kiln-booked-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .kiln-add-plan-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border);
+  }
+  .kiln-add-plan-form h4 {
+    margin: 0;
+    font-size: 16px;
+  }
+  .kiln-form-grid-2 {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .kiln-form-grid-3 {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .kiln-inline-submit {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .kiln-plan-picker {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .kiln-plan-pick-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .kiln-plan-pick-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+  }
+  .kiln-plan-pick-row.is-checked {
+    border-color: var(--color-factory-green);
+    background: var(--surface-raised);
+  }
+  .kiln-inline-sub {
+    display: block;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+  .kiln-qty-input {
+    width: 110px;
+    min-height: 40px;
+    padding: 6px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--text-main);
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+  .kiln-capacity-summary {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+  }
+
+  .kiln-radio-group {
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 10px 12px;
+    margin: 0;
+  }
+  .kiln-radio-group legend {
+    font-weight: 700;
+    padding: 0 6px;
+  }
+  .kiln-radio-cards {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+    margin-top: 6px;
+  }
+  .kiln-radio-card {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 12px;
+    min-height: 44px;
+    border-radius: 8px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    cursor: pointer;
+    font-weight: 600;
+  }
+  .kiln-radio-card.is-selected {
+    border-color: var(--color-factory-green);
+    background: #e4f2ea;
+    color: #18563a;
+  }
+  [data-theme="dark"] .kiln-radio-card.is-selected {
+    border-color: #78c2a4;
+    background: #1c3428;
+    color: #9be0bc;
+  }
+
+  .kiln-upload-box {
+    border: 1px solid var(--border);
+    border-radius: 9px;
+    padding: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .kiln-upload-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .kiln-upload-head p {
+    margin: 2px 0 0;
+  }
+  .kiln-file-trigger {
+    position: relative;
+    overflow: hidden;
+    display: inline-flex;
+    align-items: center;
+  }
+  .kiln-file-trigger input[type="file"] {
+    position: absolute;
+    inset: 0;
+    opacity: 0;
+    cursor: pointer;
+  }
+  .kiln-upload-previews {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .kiln-upload-preview {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px;
+    background: var(--surface-raised);
+  }
+  .kiln-upload-preview img {
+    width: 100%;
+    height: 110px;
+    object-fit: cover;
+    border-radius: 6px;
+  }
+  .kiln-remove-img {
+    min-height: 32px;
+    padding: 3px 8px;
+    font-size: 13.5px;
+  }
+
+  .kiln-summary-box {
+    margin-top: 10px;
+    padding: 10px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+  }
+  .kiln-summary-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .kiln-summary-meta,
+  .kiln-summary-note {
+    margin: 0;
+    font-size: 14px;
+  }
+  .kiln-summary-meta {
+    color: var(--text-muted);
+  }
+  .kiln-photo-strip {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 4px;
+  }
+  .kiln-photo-thumb {
+    padding: 0;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    overflow: hidden;
+    width: 96px;
+    height: 72px;
+    background: var(--surface);
+  }
+  .kiln-photo-thumb img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .kiln-lightbox-body {
+    display: grid;
+    place-items: center;
+    background: #141816;
+  }
+  .kiln-lightbox-img {
+    max-width: 100%;
+    max-height: 68dvh;
+    object-fit: contain;
+    border-radius: 6px;
+  }
+
+  .kiln-history {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .kiln-history-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 12px;
+  }
+  .kiln-filter-compact {
+    min-width: 180px;
+    margin: 0;
+  }
+  .kiln-rounds-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .kiln-diff-row {
+    overflow-wrap: anywhere;
+    padding: 4px 0;
+    border-top: 1px solid var(--border);
+  }
+  .kiln-settings {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .kiln-settings-table-wrap {
+    overflow-x: auto;
+  }
+
+  @media (max-width: 1120px) {
+    .kiln-kpi-strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    .kiln-board-grid {
+      grid-template-columns: 1fr;
+    }
+  }
+  @media (max-width: 720px) {
+    .kiln-rails-grid,
+    .kiln-form-grid-2,
+    .kiln-form-grid-3,
+    .kiln-radio-cards,
+    .kiln-upload-previews {
+      grid-template-columns: 1fr;
+    }
+    .kiln-kpi-strip {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
 }

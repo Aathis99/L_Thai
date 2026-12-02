@@ -1,3 +1,4 @@
+import type {UnloadSummary} from '../kiln-prototype/model.js';
 export type DocumentOutcome='A+'|'waste'|'underfired'|'touchup';
 export const symptomNames=['เศษ','มุมเข้า','มุมออก','ฉีกข้าง','อลูมิน่า','งอ','เปิด','แอ่น','หัก','ฉีก','แร่','เศษไม้','รู','กระจก','ดิน','เหล็ก','ร้าวหลัง','ฟอง','เศษชุบ','หยด','ซิลิกอน','หด','ไม่สุก'];
 export type DocumentCounts=Record<DocumentOutcome,number>;
@@ -15,7 +16,7 @@ export interface QcReportOrder {orderKey:string;reference:string;loadIds:number[
 export interface QcReport {
  formVersion:1;sources:QcDocumentLoad[];printSymptoms:{name:string;pieces:number}[];
  number:string;roundId:number;kiln:string;rail:number;name:string;clay:string;clayColor:string;color:string;
- startedAt:string;withdrawnAt:string;unloadedAt:string;input:number;output:number;confirmed:number;pending:number;draftPieces:number;
+ startedAt:string;withdrawnAt:string;unloadedAt:string;unloadSummary?:UnloadSummary;input:number;output:number;confirmed:number;pending:number;draftPieces:number;
  counts:DocumentCounts;defects:{name:string;pieces:number}[];orders:QcReportOrder[];entries:QcDocumentEntry[];
  ready:boolean;missing:string[];officialCurrent:boolean;
 }
@@ -25,5 +26,5 @@ export interface QcDocument {
  loads:QcDocumentLoad[];entries:QcDocumentEntry[];reports:QcReportVersion[];
  corrections:{at:string;actor:string;reason:string}[];
 }
-export interface QcCandidate {groupKey:string;roundId:number;loads:QcDocumentLoad[]}
+export interface QcCandidate {groupKey:string;roundId:number;kiln?:string;rail?:number;startedAt?:string;unloadedAt?:string;unloadSummary?:UnloadSummary;loads:QcDocumentLoad[]}
 export interface QcDocumentContext {now:string;actor:string;workers:QcWorker[]}

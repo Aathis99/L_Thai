@@ -3,8 +3,9 @@ import {createHash} from 'node:crypto';
 import {fail,text} from '../auth.js';
 import {all,one,transaction,audit,type Db} from '../database.js';
 import {listSources,setRange} from '../finishing/firing.js';
-import {transition,sources,summarize,rootItem,loadById,type Item,type Model,type Command} from '../kiln-prototype/model.js';
+import {transition,sources,summarize,rootItem,loadById,normalizeKilnState,type Grade,type Item,type Model,type Command} from '../kiln-prototype/model.js';
 import {differences} from '../kiln-prototype/store.js';
+import {encodeImage} from '../raw-clay/images.js';
 import {assertMeshSources,meshState} from '../tile-catalog/mesh.js';
 import {documentCandidates,documentReport,historicalQcGroup,synchronizeDocuments,transitionDocument} from '../qc-documents/model.js';
 import {formatEmployeeName} from '../employee-names.js';
@@ -16,6 +17,19 @@ type Debit={reservation_id:number;source_id:string;issue_id:number;batch_id:numb
 const key=(v:{issue_id:number;batch_id:number|null})=>`${v.issue_id}:${v.batch_id??'breeze'}`;
 const day=(at:string)=>new Date(Date.parse(at)+7*3600000).toISOString().slice(0,10);
 const catalogVersion=(items:Item[])=>createHash('sha256').update(JSON.stringify(items)).digest('hex');
+
+function sanitizeCommandForAudit(c:Command):Command{
+ if(c.op!=='unload-summary'||!Array.isArray(c.images))return c;
+ return {
+  ...c,
+  images:c.images.map((img:any)=>({
+   contentType:typeof img?.contentType==='string'?img.contentType:'',
+   size:typeof img?.data==='string'?img.data.length:0,
+   sha256:typeof img?.data==='string'?createHash('sha256').update(img.data).digest('hex'):'',
+  })),
+ };
+}
+
 async function qcWorkers(db:Db):Promise<QcWorker[]>{
  const rows=await all(db,'SELECT id,code,prefix,first_name,last_name,active FROM employees WHERE archived=0 ORDER BY code');
  return rows.map(row=>({id:row.id,code:row.code,name:formatEmployeeName(row),active:!!row.active}));
@@ -24,9 +38,12 @@ async function qcWorkers(db:Db):Promise<QcWorker[]>{
 async function catalog(db:Db):Promise<LiveItem[]>{
  const orders=await all(db,`SELECT o.*,t.width,t.length,t.name,t.clay AS type_clay,t.pieces_per_sqm AS type_rate,
   c.minimum clay_min,c.maximum clay_max,g.minimum color_min,g.maximum color_max,h.minimum shape_min,h.maximum shape_max,
+  ce.atmosphere_code AS color_atmosphere,crt.temperature_c AS color_temp_min,crt.temperature_max_c AS color_temp_max,
   coalesce(p.accepted,'[]') accepted,
   coalesce((SELECT sum(a.pieces) FROM firing_qc_allocations a WHERE a.order_id=o.id AND a.voided_at IS NULL),0)::integer legacy_ready
   FROM pressing_orders o JOIN pressing_types t ON t.id=o.type_id
+  LEFT JOIN color_chart_entries ce ON ce.id=o.color_id
+  LEFT JOIN color_reference_temperatures crt ON crt.color_id=o.color_id
   LEFT JOIN firing_clay_ranges c ON c.clay=coalesce(o.production_clay,t.clay)
   LEFT JOIN firing_color_ranges g ON g.color_id=o.color_id LEFT JOIN firing_shape_ranges h ON h.type_id=t.id
   LEFT JOIN kiln_order_grade_policies p ON p.order_id=o.id ORDER BY o.id`);
@@ -34,6 +51,11 @@ async function catalog(db:Db):Promise<LiveItem[]>{
   FROM kiln_workflow_debits d JOIN kiln_workflow_sources s ON s.source_id=d.source_id GROUP BY s.order_id`);
  return orders.map(o=>{
   const batches=ready.filter(v=>v.order_id===o.id);
+  const existingAccepted:Grade[]=Array.isArray(o.accepted)?o.accepted:[];
+  const accepted:Grade[]=o.purpose==='customer'
+   ?(existingAccepted.includes('A+')?existingAccepted:['A+',...existingAccepted])
+   :existingAccepted;
+  const atmosphere=o.color_atmosphere==='O'||o.color_atmosphere==='R'?o.color_atmosphere:null;
   return {id:'order:'+o.id,orderKey:'order:'+o.id,orderId:o.id,typeId:o.type_id,colorId:o.color_id,
    reference:o.customer_reference||`สั่งเก็บสต็อก #${o.id}`,name:o.product_snapshot?`${o.product_snapshot.product_code} · ${o.product_snapshot.name}${o.requires_mesh?' · ติดตาข่าย':''}`:`${o.width??''}×${o.length??''} ${o.name??''}`.trim(),
    productId:o.product_id,productName:o.product_snapshot?.name??null,productCode:o.product_snapshot?.product_code??null,requiresMesh:o.requires_mesh,clayColor:o.production_clay_color,clayTypeId:o.clay_type_id,clayColorId:o.clay_color_id,
@@ -42,12 +64,16 @@ async function catalog(db:Db):Promise<LiveItem[]>{
    ready:batches.reduce((n,b)=>n+Number(b.waiting_pieces),0)+(held.find(h=>h.order_id===o.id)?.pieces??0),
    readyOn:batches.map(b=>b.ready_on).sort()[0]??new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',dateStyle:'short'}).format(new Date()),
    clayRange:o.clay_min?[o.clay_min,o.clay_max]:undefined,colorRange:o.color_min?[o.color_min,o.color_max]:undefined,
-   shapeRange:o.shape_min?[o.shape_min,o.shape_max]:undefined,accepted:o.accepted,synthetic:false};
+   shapeRange:o.shape_min?[o.shape_min,o.shape_max]:undefined,
+   colorTempMin:o.color_temp_min!==null&&o.color_temp_min!==undefined?Number(o.color_temp_min):null,
+   colorTempMax:o.color_temp_max!==null&&o.color_temp_max!==undefined?Number(o.color_temp_max):null,
+   atmosphere,
+   accepted,synthetic:false};
  });
 }
 async function readLocked(db:Db){
  const row=await one(db,'SELECT revision,state FROM kiln_workflow_state WHERE id=1');
- const state:Model={...row.state,items:await catalog(db)};
+ const state:Model=normalizeKilnState({...row.state,items:await catalog(db)});
  const events=await all(db,`SELECT id,revision,actor,recorded_at,payload->'command' command,before_state,after_state FROM kiln_workflow_events ORDER BY id DESC LIMIT 100`);
  const summary=summarize(state),mesh=await meshState(db);
  const meshOrders=new Set(mesh.orders.map(o=>o.id));
@@ -60,6 +86,11 @@ async function readLocked(db:Db){
 }
 export function readWorkflow(db:Db):ReturnType<typeof readLocked>{
  return db instanceof pg.Pool?transaction(db,client=>readLocked(client)):readLocked(db);
+}
+export async function readRoundImage(db:Db,imageId:number):Promise<Buffer>{
+ const row=await one(db,'SELECT bytes FROM kiln_round_images WHERE id=$1',[imageId]);
+ if(!row)fail('ไม่พบรูปภาพหลังเผา',404);
+ return row.bytes;
 }
 function origins(rows:Debit[]){return Object.fromEntries(rows.map(d=>[`${d.reservation_id}:${key(d)}`,d.pieces]));}
 
@@ -115,12 +146,13 @@ export async function saveWorkflow(db:Db,body:any,actor:Recorder){
  if(!c||typeof c!=='object'||Array.isArray(c)||['demo','import'].includes(c.op))fail('ไม่รองรับข้อมูลทดลองในระบบใช้งานจริง');
  if(c.ready!==undefined||c.rate!==undefined)fail('ยอดและอัตราต้นทางจริงต้องแก้ที่ทะเบียนหรือส่วนงานต้นทาง');
  if(!Number.isInteger(body.revision)||body.revision<0)fail('ฉบับข้อมูลไม่ถูกต้อง');
- const payload={revision:body.revision,catalog_version:body.catalog_version,command:c};
+ const sanitizedCommand=sanitizeCommandForAudit(c);
+ const payload={revision:body.revision,catalog_version:body.catalog_version,command:sanitizedCommand};
  const existing=await one(db,'SELECT payload=$2::jsonb matches FROM kiln_workflow_events WHERE request_id=$1',[requestId,JSON.stringify(payload)]);
  if(existing){if(!existing.matches)fail('รหัสคำขอถูกใช้กับข้อมูลอื่นแล้ว',409);return {...await readLocked(db),replayed:true};}
  const row=await one(db,'SELECT revision,state FROM kiln_workflow_state WHERE id=1 FOR UPDATE');
  if(row.revision!==body.revision)fail('มีผู้อื่นแก้ข้อมูลแล้ว กรุณาโหลดล่าสุด',409);
- const before:Model={...row.state,items:await catalog(db)};
+ const before:Model=normalizeKilnState({...row.state,items:await catalog(db)});
  if(body.catalog_version!==catalogVersion(before.items))fail('ข้อมูลต้นทางหรือทะเบียนเปลี่ยนแล้ว กรุณาโหลดล่าสุด',409);
  if(c.op==='start'){
   const legacy=await all(db,`SELECT kiln FROM firing_rounds r WHERE finished_on IS NULL AND EXISTS(SELECT 1 FROM firing_loads l WHERE l.round_id=r.id AND l.pieces>0)`);
@@ -144,7 +176,27 @@ export async function saveWorkflow(db:Db,body:any,actor:Recorder){
   text(c.reason,'เหตุผลแก้ไข',true,1000);
   if((c.qcs??[]).some((q:any)=>owned.includes(q.id)&&((q.counts?.['A-']??0)!==0||(q.counts?.B??0)!==0)))fail('ผลคัดในใบ QC ใช้ A- หรือ B ไม่ได้');
  }
- let state=c.op.startsWith('qc-')?transitionDocument(before,c,{now:new Date().toISOString(),actor:actor.username,workers:await qcWorkers(db)}):transition(before,effective);
+ const now=new Date().toISOString();
+ let rawImages:{data:unknown;contentType:unknown}[]=[];
+ if(c.op==='unload-summary'&&c.images!==undefined){
+  if(!Array.isArray(c.images))fail('รายการรูปภาพหลังเผาไม่ถูกต้อง');
+  if(c.images.length>3)fail('แนบรูปภาพหลังเผาได้สูงสุด 3 รูป');
+  rawImages=c.images;
+ }
+ const commandForTransition=c.op==='unload-summary'?{...effective,images:undefined}:effective;
+ let state=c.op.startsWith('qc-')
+  ?transitionDocument(before,c,{now,actor:actor.username,workers:await qcWorkers(db)})
+  :transition(before,commandForTransition,{actor:actor.username,now,imageIds:[]});
+ if(c.op==='unload-summary'&&rawImages.length>0){
+  const round=state.rounds.find(r=>r.id===c.roundId)!;
+  const imageIds:number[]=[];
+  for(let i=0;i<rawImages.length;i++){
+   const encoded=await encodeImage(rawImages[i]?.data,rawImages[i]?.contentType);
+   const inserted=await one(db,'INSERT INTO kiln_round_images(round_id,position,bytes) VALUES($1,$2,$3) RETURNING id',[round.id,i+1,encoded]);
+   imageIds.push(inserted.id);
+  }
+  round.unloadSummary!.imageIds=imageIds;
+ }
  const current=state.items.find(i=>i.id===c.sourceId) as LiveItem|undefined;
  if(c.op==='settings'){
   if(!current)fail('ไม่พบต้นทางจริง');
@@ -158,7 +210,7 @@ export async function saveWorkflow(db:Db,body:any,actor:Recorder){
  state=transition(state,{op:'correct'});
  state=synchronizeDocuments(before,state);
  if(c.op==='correct')for(const doc of state.qcDocuments??[]){
-  if(doc.version!==before.qcDocuments?.find(d=>d.id===doc.id)?.version)doc.corrections.push({at:new Date().toISOString(),actor:actor.username,reason:text(c.reason,'เหตุผลแก้ไข',true,1000)});
+  if(doc.version!==before.qcDocuments?.find(d=>d.id===doc.id)?.version)doc.corrections.push({at:now,actor:actor.username,reason:text(c.reason,'เหตุผลแก้ไข',true,1000)});
  }
  const used=new Set(state.plans.map(p=>p.sourceId));if(current)used.add(current.id);
  for(const item of state.items as LiveItem[])if(used.has(item.id))await db.query('INSERT INTO kiln_workflow_sources VALUES($1,$2,$3) ON CONFLICT(source_id) DO NOTHING',[item.id,item.orderId,item.typeId]);

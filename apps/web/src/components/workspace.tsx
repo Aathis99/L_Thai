@@ -6,6 +6,7 @@ import { useAlert } from "./alert/provider";
 import Auth from "./auth";
 import CategoryPanel from "./category/panel";
 import KilnArea from "./kiln-prototype/area";
+import type { KilnTab } from "./kiln/panel";
 import GlazingPage from "./finishing/glazing";
 import Dialog, { type DialogState } from "./dialog";
 import ThemeToggle from "./theme-toggle";
@@ -131,6 +132,7 @@ export default function Workspace() {
   const [view, setView] = useState<WorkspaceView | null>("employees");
   const [stockTab, setStockTab] = useState<StockTab>();
   const [qcRound, setQcRound] = useState<number>();
+  const [kilnTab, setKilnTab] = useState<KilnTab>();
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState("current");
   const { toast, clearToasts } = useAlert();
@@ -261,10 +263,11 @@ export default function Workspace() {
     return () => window.removeEventListener("focus", onFocus);
   }, [mode, refresh]);
 
-  async function navigate(next: WorkspaceView, options?: { stockTab?: StockTab; roundId?: number }) {
+  async function navigate(next: WorkspaceView, options?: { stockTab?: StockTab; roundId?: number; kilnTab?: KilnTab }) {
     clearToasts();
     if (next === "stock") setStockTab(options?.stockTab);
     if (next === "qc") setQcRound(options?.roundId);
+    if (next === "firing") setKilnTab(options?.kilnTab);
     setView(next);
     setCollapsedGroups((current) => {
       const updated = ensureGroupExpanded(current, groupForView(next));
@@ -623,7 +626,9 @@ export default function Workspace() {
             )}
             {view === "glazing" && showFinishing && <GlazingPage api={api} user={user} />}
             {(view==='firing'||view==='qc')&&showFinishing&&<KilnArea api={api} user={user} qc={view==='qc'} qa={process.env.NEXT_PUBLIC_KILN_QA==='true'}
-              initialRoundId={view==='qc'?qcRound:undefined} openQc={roundId=>void navigate('qc',{roundId})} openStock={()=>void navigate('stock',{stockTab:'finished'})}/>}
+              initialRoundId={view==='qc'?qcRound:undefined} initialKilnTab={view==='firing'?kilnTab:undefined}
+              openQc={roundId=>void navigate('qc',{roundId})} openStock={()=>void navigate('stock',{stockTab:'finished'})}
+              openFiringPlanner={()=>void navigate('firing',{kilnTab:'วางแผน'})}/>}
             {view === "stock" && showStock && <StockPanel api={api} user={user} initialTab={stockTab} />}
             {view === "raw-clay" && canOpenView(user, "raw-clay") && <RawClayPanel api={api} user={user} />}
             {recordView && (
