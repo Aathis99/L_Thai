@@ -21,7 +21,7 @@ export function refreshedEditor(original:QcDocumentEntry|undefined,latest:QcDocu
 export function printedSymptoms(actual:{name:string;pieces:number}[]){return [...symptomNames,...actual.filter(d=>!symptomNames.includes(d.name)).map(d=>d.name)].map(name=>({name,pieces:actual.find(d=>d.name===name)?.pieces??0}));}
 export const localQcTime=(value?:string)=>new Date((value?Date.parse(value):Date.now())+7*3600000).toISOString().slice(0,16);
 export const qcDate=(value:string)=>value?new Date(value).toLocaleDateString('th-TH',{timeZone:'Asia/Bangkok'}):'—';
-export const qcDateTime=(value:string)=>value?new Date(value).toLocaleString('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'short',timeStyle:'short'}):'—';
+export const qcDateTime=(value:string)=>value?new Date(value).toLocaleString('th-TH',{timeZone:'Asia/Bangkok',dateStyle:'short',timeStyle:'short',hourCycle:'h23'}):'—';
 export function thaiDateRange(values:string[]){const dates=[...new Set(values.filter(Boolean).map(v=>new Date(Date.parse(v)+7*3600000).toISOString().slice(0,10)))].sort();return dates.length===0?'—':dates.length===1?qcDate(dates[0]+'T00:00:00+07:00'):qcDate(dates[0]+'T00:00:00+07:00')+' – '+qcDate(dates.at(-1)!+'T00:00:00+07:00');}
 export function reportStatus(r:QcReport){return r.officialCurrent?'ฉบับทางการ':r.ready?'คัดครบ รอออกฉบับทางการ':r.confirmed===0?'ร่าง':r.pending>0?'กำลังคัด':'คัดครบ รอข้อมูล/ร่างค้าง';}
 export function matchesQc(r:QcReport,query:string){const haystack=[r.number,r.name,r.clay,r.clayColor,r.color,r.kiln,...r.orders.flatMap(o=>[o.orderKey,o.reference])].join(' ').toLocaleLowerCase();return haystack.includes(query.trim().toLocaleLowerCase());}

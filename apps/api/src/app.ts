@@ -16,6 +16,7 @@ import {
   type Db,
 } from "./database.js";
 import { COLOR_CHART_IMAGE_PATH, handleColorChartRoute } from "./color-chart/routes.js";
+import { STOCK_ITEM_IMAGE_PATH, handleStockRoute } from "./stock/routes.js";
 import { handlePressingRoute } from "./pressing/routes.js";
 import { handleFinishingRoute } from "./finishing/routes.js";
 import { handleKilnPrototype } from "./kiln-prototype/routes.js";
@@ -42,6 +43,7 @@ type Options = {
 };
 export interface SessionRouteAccess {
   db: Db;
+  has(permission: string): boolean;
   require(permission: string): void;
   mutate<T>(
     permission: string,
@@ -88,8 +90,9 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
       "Referrer-Policy": "no-referrer",
     });
     try {
-      const imageUpload = req.method === "PUT" && req.path.startsWith("/api/") &&
-        COLOR_CHART_IMAGE_PATH.test(req.path.slice("/api".length));
+      const apiSubpath = req.path.startsWith("/api/") ? req.path.slice("/api".length) : "";
+      const imageUpload = req.method === "PUT" && apiSubpath !== "" &&
+        (COLOR_CHART_IMAGE_PATH.test(apiSubpath) || STOCK_ITEM_IMAGE_PATH.test(apiSubpath));
       if (!hosts.has(new URL("http://" + req.get("host")).hostname))
         fail("Host ไม่ได้รับอนุญาต", 403);
       if (!["GET", "HEAD"].includes(req.method)) {
@@ -240,6 +243,7 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
     };
     const routeAccess = (readPermission: string): SessionRouteAccess => ({
       db: pool,
+      has: (permission: string) => user.permissions.includes(permission),
       require: requirePermission,
       async mutate(permission, run) {
         requirePermission(readPermission);
@@ -270,6 +274,10 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
     if (
       (path === "/color-chart" || path.startsWith("/color-chart/")) &&
       (await handleColorChartRoute(req, res, routeAccess("color_chart.read")))
+    ) return;
+    if (
+      (path === "/stock" || path.startsWith("/stock/")) &&
+      (await handleStockRoute(req, res, routeAccess("stock.read")))
     ) return;
     if (path === "/me" && method === "GET")
       return void res.json({ user, permissions: PERMISSIONS });

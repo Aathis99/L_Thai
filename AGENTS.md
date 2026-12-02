@@ -18,4 +18,6 @@ Update `docs/CURRENT.md` when the goal, deployment status, or next action change
 
 Keep `.env`, Excel inputs, private staging data and database backups outside Git.
 
+**24-Hour Time Rule (Mandatory Across All Modules):** Every date/time input and every time display in LThai MUST use strict **24-hour format (`00:00–23:59`, Thailand `Asia/Bangkok` `+07:00`)** only. Never use native `<input type="datetime-local">` or `<input type="time">` (which render 12-hour AM/PM on English OS/browser locales); always use a 24-hour date + `ชม. (00–23)` + `นาที (00–59)` selector (such as `Clock24hField` / `.clock-box`) and pass `hourCycle: 'h23'` to all `Intl.DateTimeFormat` / `toLocaleString` time formatters.
+
 Project skills are in `.agents/skills/`. If there is no Skill invocation tool, open the relevant `SKILL.md` and follow its instructions using the available tools.

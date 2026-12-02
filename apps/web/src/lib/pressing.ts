@@ -163,6 +163,7 @@ const timestampFormat = new Intl.DateTimeFormat("th-TH", {
   timeZone: "Asia/Bangkok",
   dateStyle: "short",
   timeStyle: "short",
+  hourCycle: "h23",
 });
 const countFormat = new Intl.NumberFormat("th-TH");
 

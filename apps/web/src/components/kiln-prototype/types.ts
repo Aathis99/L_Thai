@@ -12,7 +12,7 @@ export interface Data {
   history: { id: number; revision: number; actor: string; recorded_at: string; command: Command; changes: { field: string; before: string; after: string }[] }[];
 }
 export const qty = (n: number) => n.toLocaleString('th-TH', { maximumFractionDigits: 3 });
-export const dateTime = (at?: string) => at ? new Date(at).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'short' }) : '—';
+export const dateTime = (at?: string) => at ? new Date(at).toLocaleString('th-TH', { timeZone: 'Asia/Bangkok', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' }) : '—';
 export const nowLocal = () => new Date(Date.now() + 7 * 3600000).toISOString().slice(0, 16);
 export const day = () => nowLocal().slice(0, 10);
 export const fieldText = (f: FormData, key: string) => String(f.get(key) ?? '').trim();

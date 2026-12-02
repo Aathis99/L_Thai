@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { Clock24hField } from '../clock-24h';
 import { Field } from '../fields';
 import { Choice, Check } from '../pressing/shared';
 import { type Data, type Source, type Qc, grades, outcomeNames, qty, day, nowLocal, fieldNumber, fieldText } from './types';
@@ -6,7 +7,14 @@ import { type Data, type Source, type Qc, grades, outcomeNames, qty, day, nowLoc
 export function NumberInput({ name, label, value = 0, min = 0, step = 1 }: { name: string; label: string; value?: number; min?: number; step?: number }) {
   return <Field name={name} label={label} type="number" min={min} step={step} defaultValue={value} required />;
 }
-export function TimeInput({ value = nowLocal() }: { value?: string }) { return <Field name="at" label="วันเวลาที่เกิดจริง (เวลาไทย)" type="datetime-local" defaultValue={value} required />; }
+export function TimeInput({ value = nowLocal() }: { value?: string }) {
+  const [clock, setClock] = useState(() => ({
+    date: value.slice(0, 10),
+    hour: value.slice(11, 13) || '00',
+    minute: value.slice(14, 16) || '00',
+  }));
+  return <Clock24hField label="วันเวลาที่เกิดจริง (เวลาไทย)" value={clock} onChange={setClock} hiddenName="at" />;
+}
 export function FireTimeInput({ value = nowLocal(),label='วันเวลาที่เกิดจริง (เวลาไทย)' }: { value?: string;label?:string }) {
   const [date, setDate] = useState(value.slice(0, 10));
   const [hour, setHour] = useState(value.slice(11, 13));

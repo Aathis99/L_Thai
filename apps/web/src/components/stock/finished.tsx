@@ -1,130 +1,445 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+"use client";
+
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { splitAlertCopy } from "../../lib/alerts";
-import { finishingTileName, type FinishingTile } from "../../lib/finishing";
 import { count, timestamp } from "../../lib/pressing";
-import { finishedStockTotals } from "../../lib/stock";
+import {
+  colorSwatchImageUrl,
+  finishedSkuKey,
+  formatStockQty,
+  formatStockTime,
+  STOCK_CLAY_OPTIONS,
+  type ColorChartOption,
+  type FinishedBalance,
+  type FinishedMovement,
+  type FinishedReceipt,
+  type StockState,
+  type TileProductOption,
+  type TileTypeOption,
+} from "../../lib/stock";
 import type { Api } from "../../lib/types";
 import { InlineAlert } from "../alert/inline-alert";
-import { Card, Facts, Section } from "../pressing/shared";
+import { Section } from "../pressing/shared";
+import type { ImagePreviewTarget } from "./modals";
 
-type FinishedItem = {
-  type_id: number;
-  product_id?: number | null;
-  product_name?: string | null;
-  product_code?: string | null;
-  production_clay_color?: string | null;
-  clay: string;
-  color_name: string | null;
-  grade?: string | null;
-};
+function tileDisplayName(
+  item: {
+    product_name?: string | null;
+    product_code?: string | null;
+    type_id: number;
+    type_width?: number | null;
+    type_length?: number | null;
+    type_name?: string | null;
+    clay: string;
+    production_clay_color?: string | null;
+  },
+  typesMap: Map<number, TileTypeOption>,
+): string {
+  const type = typesMap.get(item.type_id);
+  const w = item.type_width ?? type?.width;
+  const l = item.type_length ?? type?.length;
+  const tName = item.type_name ?? type?.name;
+  const sizeLabel = [w && l ? `${w}×${l}` : null, tName].filter(Boolean).join(" ").trim();
+  const base = item.product_name
+    ? `${item.product_code ? `${item.product_code} · ` : ""}${item.product_name}`
+    : sizeLabel || `ประเภท #${item.type_id}`;
+  return [
+    base,
+    `ดิน${item.clay}`,
+    item.production_clay_color ? `สีเนื้อดิน ${item.production_clay_color}` : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
 
-type Receipt = FinishedItem & {
-  id: number;
-  qc_id: number;
-  color_id: number | null;
-  pieces: number;
-  recorded_by_username: string;
-  recorded_at: string;
-  voided_at: string | null;
-  workflow?: boolean;
-};
+const FINISHED_MOVE_LABELS = {
+  opening: "ยอดยกมา",
+  out: "เบิกออก",
+  adjust: "ปรับยอด",
+} as const;
 
-export default function FinishedStock({ api }: { api: Api; canManage: boolean }) {
-  const [data, setData] = useState<{ types: FinishingTile[]; receipts: Receipt[] }>();
+export default function FinishedStock({
+  api,
+  state,
+  canManage,
+  onOpenMove,
+  onOpenVoid,
+  onPreviewImage,
+}: {
+  api: Api;
+  state?: StockState;
+  canManage: boolean;
+  onOpenMove?: (mode: "opening" | "out" | "adjust", balance?: FinishedBalance) => void;
+  onOpenVoid?: (movement: FinishedMovement) => void;
+  onPreviewImage?: (target: ImagePreviewTarget) => void;
+}) {
+  const [standalone, setStandalone] = useState<StockState | null>(null);
   const [error, setError] = useState("");
   const latest = useRef(0);
 
-  const refresh = useCallback(async () => {
+  const [query, setQuery] = useState("");
+  const [clayFilter, setClayFilter] = useState("");
+  const [colorFilter, setColorFilter] = useState("");
+  const [gradeFilter, setGradeFilter] = useState("");
+  const [historyTab, setHistoryTab] = useState<"movements" | "receipts">("movements");
+
+  const refreshStandalone = useCallback(async () => {
     const version = ++latest.current;
     setError("");
-    const list = async <T,>(resource: string) => (await api<{ items: T[] }>(`/finishing/${resource}`)).items;
     try {
-      const [types, receipts] = await Promise.all([
-        list<FinishingTile>("types"),
-        list<Receipt>("stock"),
-      ]);
-      if (version === latest.current) setData({ types, receipts });
+      const next = await api<StockState>("/stock/state");
+      if (version === latest.current) setStandalone(next);
     } catch (cause) {
       if (version === latest.current) {
-        setError(cause instanceof Error ? cause.message : "โหลดสต็อกสินค้าสำเร็จไม่สำเร็จ");
+        setError(cause instanceof Error ? cause.message : "โหลดสต็อกกระเบื้องไม่สำเร็จ");
       }
     }
   }, [api]);
 
   useEffect(() => {
-    const onFocus = () => void refresh();
-    void refresh();
-    window.addEventListener("focus", onFocus);
+    if (state) return;
+    void refreshStandalone();
     return () => {
       latest.current++;
-      window.removeEventListener("focus", onFocus);
     };
-  }, [refresh]);
+  }, [refreshStandalone, state]);
 
-  const totals = finishedStockTotals(data?.receipts ?? []);
-  const tile = (item: FinishedItem) =>
-    [
-      item.product_name ? `${item.product_code ?? ""} · ${item.product_name}` : null,
-      finishingTileName(data?.types ?? [], item.type_id, item.clay),
-      item.production_clay_color ? `สีที่ผสม ${item.production_clay_color}` : null,
-    ]
-      .filter(Boolean)
-      .join(" · ");
+  const activeState = state ?? standalone;
+  const typesMap = useMemo(
+    () => new Map((activeState?.tile_types ?? []).map((t) => [t.id, t])),
+    [activeState?.tile_types],
+  );
+
+  const balances = activeState?.finished_balances ?? [];
+  const receipts = activeState?.finished_receipts ?? [];
+  const movements = activeState?.finished_movements ?? [];
+
+  const colorNames = useMemo(() => {
+    const set = new Set<string>();
+    for (const row of balances) set.add(row.color_name ?? "บรีส");
+    return [...set].toSorted((a, b) => a.localeCompare(b, "th"));
+  }, [balances]);
+
+  const grades = useMemo(() => {
+    const set = new Set<string>();
+    for (const row of balances) set.add(row.grade ?? "ไม่ระบุ");
+    return [...set].toSorted((a, b) => a.localeCompare(b, "th"));
+  }, [balances]);
+
+  const filteredBalances = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return balances.filter((row) => {
+      if (clayFilter && row.clay !== clayFilter) return false;
+      const colorLabel = row.color_name ?? "บรีส";
+      if (colorFilter && colorLabel !== colorFilter) return false;
+      const gradeLabel = row.grade ?? "ไม่ระบุ";
+      if (gradeFilter && gradeLabel !== gradeFilter) return false;
+      if (q) {
+        const text = `${tileDisplayName(row, typesMap)} ${colorLabel} ${gradeLabel}`.toLowerCase();
+        if (!text.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [balances, clayFilter, colorFilter, gradeFilter, query, typesMap]);
+
+  const totalFilteredPieces = useMemo(
+    () => filteredBalances.reduce((sum, row) => sum + row.pieces, 0),
+    [filteredBalances],
+  );
+
+  if (error) {
+    return <InlineAlert tone="error" {...splitAlertCopy(error, "โหลดสต็อกกระเบื้องไม่สำเร็จ")} />;
+  }
+  if (!activeState) {
+    return <p role="status">กำลังโหลดสต็อกกระเบื้อง…</p>;
+  }
 
   return (
     <div className="pressing-stack">
-      <div className="pressing-navigation">
-        <button type="button" className="button secondary" onClick={() => void refresh()}>
-          โหลดรายการใหม่
-        </button>
-      </div>
-      {error ? <InlineAlert tone="error" {...splitAlertCopy(error, "โหลดสต็อกสินค้าสำเร็จไม่สำเร็จ")} /> : null}
-      {!data && !error ? <p role="status">กำลังโหลดสต็อกสินค้าสำเร็จ…</p> : null}
-      {data ? (
-        <>
-          <InlineAlert
-            tone="info"
-            title="ยอดรับเข้าสินค้าสำเร็จส่งตรงจากหน้า ตรวจสอบคุณภาพ(QC)"
-            detail="ยืนยันรับส่วนเกินเกรด A+ เข้าสต็อก หรือแก้ไขยอดจัดสรรได้ที่เมนู ตรวจสอบคุณภาพ(QC) → จัดสรรออเดอร์ / รับสต็อก"
-          />
-          <Section title="สต็อกสินค้าสำเร็จคงเหลือ">
-            {totals.length === 0 ? <p className="helper">ยังไม่มียอดสินค้าสำเร็จ</p> : null}
-            <div className="pressing-cards">
-              {totals.map((item) => (
-                <Card key={item.id} title={tile(item)}>
-                  <p>
-                    {item.color_name ?? "บรีส"} · เกรด {item.grade ?? "ยังไม่ระบุ (ข้อมูลเดิม)"}
-                  </p>
-                  <Facts values={{ "ยอดรับเข้าสุทธิ (แผ่น)": count(item.pieces) }} />
-                </Card>
+      <InlineAlert
+        tone="info"
+        title="ยอดคงเหลือสุทธิ = รับเข้าจาก QC + ยอดยกมา/ปรับยอด − ยอดเบิกออก"
+        detail="รายการรับเข้าจากการผลิตส่งตรงจากเมนู ตรวจสอบคุณภาพ(QC) → จัดสรรออเดอร์ / รับสต็อก และสามารถเบิกจ่าย ปรับยอด หรือตั้งยอดยกมาได้ที่หน้านี้"
+      />
+
+      <Section
+        title={`สต็อกกระเบื้องคงเหลือ (${filteredBalances.length} รายการ · ${formatStockQty(totalFilteredPieces)} แผ่น)`}
+        action={
+          canManage && onOpenMove ? (
+            <button type="button" className="button primary" onClick={() => onOpenMove("opening")}>
+              + ตั้งยอดยกมา
+            </button>
+          ) : undefined
+        }
+      >
+        <div className="stock-toolbar">
+          <label className="search stock-search-box">
+            <span aria-hidden="true">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+                <circle cx="11" cy="11" r="7" />
+                <path d="m20 20-3.5-3.5" />
+              </svg>
+            </span>
+            <input
+              aria-label="ค้นหาสต็อกกระเบื้อง"
+              placeholder="ค้นหารหัสแบบ ขนาด ประเภทดิน หรือชื่อสี…"
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+          </label>
+
+          <div className="stock-select-filters">
+            <select aria-label="กรองประเภทดิน" value={clayFilter} onChange={(event) => setClayFilter(event.target.value)}>
+              <option value="">ดินทั้งหมด</option>
+              {STOCK_CLAY_OPTIONS.map((clay) => (
+                <option key={clay} value={clay}>ดิน{clay}</option>
               ))}
-            </div>
-          </Section>
-          <Section title="ประวัติรับเข้าสินค้าสำเร็จ">
-            {data.receipts.length === 0 ? <p className="helper">ยังไม่มีรายการรับเข้า</p> : null}
-            <div className="pressing-cards">
-              {data.receipts.map((item) => (
-                <Card
-                  key={item.id}
-                  title={`${item.workflow ? "QC · " : ""}รับเข้า #${Math.abs(item.id)} · ${count(item.pieces)} แผ่น`}
-                  meta={item.voided_at ? <span className="badge neutral">ย้อนแล้ว</span> : undefined}
-                >
-                  <p>
-                    {tile(item)} · {item.color_name ?? "บรีส"} · ผลคัด #{item.qc_id}
-                  </p>
-                  <p className="helper">
-                    เกรด {item.grade ?? "ยังไม่ระบุ (ข้อมูลเดิม)"}
-                    {item.workflow ? " · ปรับยอดรายการนี้ได้ที่ ตรวจสอบคุณภาพ(QC) → จัดสรรออเดอร์ / รับสต็อก" : ""}
-                  </p>
-                  <p className="helper">
-                    {item.recorded_by_username} · {timestamp(item.recorded_at)}
-                  </p>
-                </Card>
+            </select>
+            <select aria-label="กรองสีเคลือบ" value={colorFilter} onChange={(event) => setColorFilter(event.target.value)}>
+              <option value="">สีทั้งหมด</option>
+              {colorNames.map((name) => (
+                <option key={name} value={name}>{name}</option>
               ))}
+            </select>
+            <select aria-label="กรองเกรด" value={gradeFilter} onChange={(event) => setGradeFilter(event.target.value)}>
+              <option value="">เกรดทั้งหมด</option>
+              {grades.map((grade) => (
+                <option key={grade} value={grade}>เกรด {grade}</option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        {filteredBalances.length === 0 ? (
+          <p className="helper">
+            {balances.length === 0 ? "ยังไม่มียอดสต็อกกระเบื้องคงเหลือ" : "ไม่พบรายการกระเบื้องตามตัวกรอง"}
+          </p>
+        ) : (
+          <div className="table-wrap">
+            <table className="stock-table">
+              <thead>
+                <tr>
+                  <th className="stock-thumb-col">สี</th>
+                  <th>แบบกระเบื้อง / ดิน / สี</th>
+                  <th>เกรด</th>
+                  <th className="num-col">คงเหลือ (แผ่น)</th>
+                  <th className="num-col">พื้นที่โดยประมาณ (ตร.ม.)</th>
+                  {canManage && onOpenMove ? <th>ทำรายการ</th> : null}
+                </tr>
+              </thead>
+              <tbody>
+                {filteredBalances.map((item) => {
+                  const key = finishedSkuKey(item);
+                  const title = tileDisplayName(item, typesMap);
+                  const sqm = item.pieces_per_sqm && item.pieces_per_sqm > 0
+                    ? item.pieces / item.pieces_per_sqm
+                    : null;
+                  const swatchSrc = item.has_color_image && item.color_id
+                    ? colorSwatchImageUrl(item.color_id, item.color_image_etag)
+                    : null;
+                  return (
+                    <tr key={key}>
+                      <td className="stock-thumb-col">
+                        {swatchSrc ? (
+                          <button
+                            type="button"
+                            className="stock-thumb-btn swatch"
+                            aria-label={`ดูภาพสี ${item.color_name ?? ""}`}
+                            onClick={() =>
+                              onPreviewImage?.({
+                                src: swatchSrc,
+                                title: item.color_name ?? "ภาพตัวอย่างสี",
+                                subtitle: title,
+                              })
+                            }
+                          >
+                            <img src={swatchSrc} alt={item.color_name ?? "สีกระเบื้อง"} loading="lazy" decoding="async" />
+                          </button>
+                        ) : (
+                          <span className="stock-thumb-placeholder" aria-hidden="true">
+                            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7">
+                              <rect x="3" y="3" width="8" height="8" rx="1.5" />
+                              <rect x="13" y="3" width="8" height="8" rx="1.5" />
+                              <rect x="3" y="13" width="8" height="8" rx="1.5" />
+                              <rect x="13" y="13" width="8" height="8" rx="1.5" />
+                            </svg>
+                          </span>
+                        )}
+                      </td>
+                      <td>
+                        <strong>{title}</strong>
+                        <span className="subtext">{item.color_name ?? "บรีส (ไม่เคลือบสี)"}</span>
+                      </td>
+                      <td>
+                        <span className="stock-pill ok">
+                          <i aria-hidden="true" />
+                          {item.grade ?? "ข้อมูลเดิม"}
+                        </span>
+                      </td>
+                      <td className="num-col">
+                        <strong>{formatStockQty(item.pieces)}</strong>
+                      </td>
+                      <td className="num-col">
+                        {sqm !== null ? sqm.toLocaleString("th-TH", { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : "—"}
+                      </td>
+                      {canManage && onOpenMove ? (
+                        <td>
+                          <div className="stock-row-actions">
+                            <button type="button" className="button secondary" onClick={() => onOpenMove("out", item)}>
+                              − เบิกออก
+                            </button>
+                            <button type="button" className="button warning" onClick={() => onOpenMove("adjust", item)}>
+                              ปรับยอด
+                            </button>
+                          </div>
+                        </td>
+                      ) : null}
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
+
+      <Section
+        title="ประวัติสต็อกกระเบื้อง"
+        action={
+          <div className="stock-filter-pills" role="tablist" aria-label="ประเภทประวัติสต็อกกระเบื้อง">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={historyTab === "movements"}
+              className={`button ${historyTab === "movements" ? "tab-selected" : "secondary"}`}
+              onClick={() => setHistoryTab("movements")}
+            >
+              เบิก / ปรับยอด / ยกมา ({movements.length})
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={historyTab === "receipts"}
+              className={`button ${historyTab === "receipts" ? "tab-selected" : "secondary"}`}
+              onClick={() => setHistoryTab("receipts")}
+            >
+              รับเข้าจาก QC ({receipts.length})
+            </button>
+          </div>
+        }
+      >
+        {historyTab === "movements" ? (
+          movements.length === 0 ? (
+            <p className="helper">ยังไม่มีรายการเบิกออก ปรับยอด หรือตั้งยอดยกมาของสต็อกกระเบื้อง</p>
+          ) : (
+            <div className="table-wrap">
+              <table className="stock-table">
+                <thead>
+                  <tr>
+                    <th>วันเวลา</th>
+                    <th>ประเภท</th>
+                    <th>รายการกระเบื้อง</th>
+                    <th className="num-col">จำนวน (แผ่น)</th>
+                    <th>ผู้ขอเบิก / แผนก</th>
+                    <th>อ้างอิง / หมายเหตุ</th>
+                    <th>ผู้บันทึก</th>
+                    {canManage && onOpenVoid ? <th>ยกเลิก</th> : null}
+                  </tr>
+                </thead>
+                <tbody>
+                  {movements.map((move) => (
+                    <tr key={move.id} className={move.voided_at ? "stock-row-voided" : undefined}>
+                      <td className="whitespace-nowrap">{formatStockTime(move.occurred_at)}</td>
+                      <td>
+                        <span className={`stock-pill ${move.voided_at ? "inactive" : move.movement_type === "out" ? "low" : move.movement_type === "adjust" ? "warn" : "ok"}`}>
+                          <i aria-hidden="true" />
+                          {move.voided_at ? "ยกเลิกแล้ว" : FINISHED_MOVE_LABELS[move.movement_type]}
+                        </span>
+                      </td>
+                      <td>
+                        <strong>{tileDisplayName(move, typesMap)}</strong>
+                        <span className="subtext">
+                          {move.color_name ?? "บรีส"} · เกรด {move.grade ?? "ไม่ระบุ"}
+                        </span>
+                      </td>
+                      <td className="num-col">
+                        <strong className={move.pieces_delta > 0 ? "stock-delta-pos" : "stock-delta-neg"}>
+                          {move.pieces_delta > 0 ? "+" : ""}
+                          {formatStockQty(move.pieces_delta)}
+                        </strong>
+                      </td>
+                      <td>
+                        {move.employee_name ?? "—"}
+                        {move.department ? <span className="subtext">{move.department}</span> : null}
+                      </td>
+                      <td>
+                        {move.reference || move.note || "—"}
+                        {move.reference && move.note ? <span className="subtext">{move.note}</span> : null}
+                        {move.voided_at && move.void_reason ? (
+                          <span className="subtext stock-void-note">
+                            ยกเลิกโดย {move.voided_by_username}: {move.void_reason}
+                          </span>
+                        ) : null}
+                      </td>
+                      <td className="whitespace-nowrap">{move.recorded_by_username}</td>
+                      {canManage && onOpenVoid ? (
+                        <td>
+                          {!move.voided_at ? (
+                            <button type="button" className="button danger-soft" onClick={() => onOpenVoid(move)}>
+                              ยกเลิก
+                            </button>
+                          ) : (
+                            <span className="helper">—</span>
+                          )}
+                        </td>
+                      ) : null}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
-          </Section>
-        </>
-      ) : null}
+          )
+        ) : receipts.length === 0 ? (
+          <p className="helper">ยังไม่มีรายการรับเข้าจาก QC</p>
+        ) : (
+          <div className="table-wrap">
+            <table className="stock-table">
+              <thead>
+                <tr>
+                  <th>วันเวลา</th>
+                  <th>ที่มา</th>
+                  <th>รายการกระเบื้อง</th>
+                  <th>เกรด</th>
+                  <th className="num-col">รับเข้า (แผ่น)</th>
+                  <th>ผู้บันทึก</th>
+                </tr>
+              </thead>
+              <tbody>
+                {receipts.map((item) => (
+                  <tr key={item.id} className={item.voided_at ? "stock-row-voided" : undefined}>
+                    <td className="whitespace-nowrap">{timestamp(item.recorded_at)}</td>
+                    <td>
+                      <span className={`stock-pill ${item.voided_at ? "inactive" : "ok"}`}>
+                        <i aria-hidden="true" />
+                        {item.voided_at ? "ย้อนแล้ว" : item.workflow ? `QC #${item.qc_id}` : `รับเข้า #${Math.abs(item.id)}`}
+                      </span>
+                    </td>
+                    <td>
+                      <strong>{tileDisplayName(item, typesMap)}</strong>
+                      <span className="subtext">{item.color_name ?? "บรีส"}</span>
+                    </td>
+                    <td>{item.grade ?? "ข้อมูลเดิม"}</td>
+                    <td className="num-col">
+                      <strong className="stock-delta-pos">+{count(item.pieces)}</strong>
+                    </td>
+                    <td className="whitespace-nowrap">{item.recorded_by_username}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </Section>
     </div>
   );
 }
