@@ -388,3 +388,24 @@ test("Final Review Important #2 & #3: PipelineSection formats negative reversals
   const pillBlock = css.match(/\.nav-beta-pill\s*\{[^}]+\}/)?.[0] ?? "";
   assert.doesNotMatch(pillBlock, /font-size:\s*12px/);
 });
+
+test("ExecutivePanel renders Excel Download inline SVG icon and compact 'ส่งออก Excel (CSV)' label", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { default: ExecutivePanel } = await import("../src/components/executive/panel.tsx");
+
+  const html = renderToStaticMarkup(
+    createElement(ExecutivePanel, {
+      api: (async () => {
+        throw new Error("not called in SSR");
+      }) as never,
+    }),
+  );
+
+  assert.match(html, /class="button primary exec-export-btn"/);
+  assert.match(html, /<span>ส่งออก Excel \(CSV\)<\/span>/);
+  assert.match(html, /class="exec-export-icon"[^>]*aria-hidden="true"/);
+  assert.match(html, /d="M7\.5 11\.5l5 6"/);
+  assert.match(html, /d="M15 18\.5 18 21\.5 21 18\.5"/);
+  assert.doesNotMatch(html, /<span>ส่งออก CSV สรุปช่วงนี้<\/span>/);
+});

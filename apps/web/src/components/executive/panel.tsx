@@ -257,13 +257,29 @@ export default function ExecutivePanel({ api }: { api: Api }) {
               className="button primary exec-export-btn"
               disabled={loading || !data}
               onClick={handleExportCsv}
+              title="ส่งออกไฟล์ CSV สรุปช่วงเวลาที่เลือก (เปิดด้วย Excel รองรับภาษาไทยทันที)"
             >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                <polyline points="7 10 12 15 17 10" />
-                <line x1="12" y1="15" x2="12" y2="3" />
+              <svg
+                className="exec-export-icon"
+                width="20"
+                height="20"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                aria-hidden="true"
+              >
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h6" />
+                <path d="M14 2v5a1 1 0 0 0 1 1h5" />
+                <path d="M14 2l6 6v4" />
+                <path d="M7.5 11.5l5 6" />
+                <path d="M12.5 11.5l-5 6" />
+                <path d="M18 14v7" />
+                <path d="M15 18.5 18 21.5 21 18.5" />
               </svg>
-              <span>ส่งออก CSV สรุปช่วงนี้</span>
+              <span>ส่งออก Excel (CSV)</span>
             </button>
           </div>
         </div>
