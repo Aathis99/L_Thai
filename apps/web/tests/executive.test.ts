@@ -260,3 +260,57 @@ test("Executive React components render 6-stage equation, milled-clay gap, intra
   assert.match(financeHtml, /เตรียมรองรับระยะถัดไป/);
   assert.doesNotMatch(financeHtml, /<input/i);
 });
+
+test("Final Review Important #2 & #3: PipelineSection formats negative reversals/positive adjustments cleanly without double signs and nav-beta-pill meets min font size", async () => {
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { PipelineSection } = await import("../src/components/executive/pipeline-section.tsx");
+
+  const reversalOverview: ExecutiveOverviewResponse = {
+    meta: {
+      experimental: true,
+      notice: "รุ่นทดลอง",
+      generatedAt: "2026-12-02T15:00:00+07:00",
+      clay: "all",
+      missingSqmItems: 0,
+      range: {
+        preset: "today",
+        from: "2026-12-02T00:00:00+07:00",
+        to: "2026-12-02T23:59:59.999+07:00",
+        previousFrom: "2026-12-01T00:00:00+07:00",
+        previousTo: "2026-12-01T23:59:59.999+07:00",
+        timeMode: "full-day",
+        intradayFallbackStages: [],
+      },
+    },
+    kpis: {
+      rawClayReceivedKg: { value: 0, prev: 0, deltaPct: 0 },
+      pressedPieces: { value: 0, sqm: 0, prev: 0, deltaPct: 0 },
+      qcPassedGood: { value: 0, aPlus: 0, sqm: 0, passRatePct: null, prev: 0, deltaPct: 0 },
+      finishedDelivered: { value: 0, orderAllocated: 0, stockDispatched: 0, sqm: 0, prev: 0, deltaPct: 0 },
+    },
+    stages: {
+      rawClay: { unit: "kg", opening: 100, received: 0, deducted: -50, transferred: 0, closing: 150, liveBalance: 150, sqm: null, comparison: { receivedPrev: 0, receivedDeltaPct: 0, transferredPrev: 0, transferredDeltaPct: 0 }, breakdown: { adjustmentNetKg: 50, receiptDocs: 0, issueDocs: 0 } },
+      pressing: { unit: "pieces", opening: 100, received: 0, deducted: -50, transferred: -30, closing: 180, liveBalance: 180, sqm: { opening: 4, received: 0, deducted: -2, transferred: -1.2, closing: 7.2, liveBalance: 7.2 }, comparison: { receivedPrev: 0, receivedDeltaPct: 0, transferredPrev: 0, transferredDeltaPct: 0 }, breakdown: { pressedOnly: 0, openingAdded: 0, toGlazing: -30, toKilnBreeze: 0, liveResting: 0, liveReady: 180 } },
+      glazing: { unit: "pieces", opening: 100, received: -30, deducted: 0, transferred: 0, closing: 70, liveBalance: 70, sqm: { opening: 4, received: -1.2, deducted: 0, transferred: 0, closing: 2.8, liveBalance: 2.8 }, comparison: { receivedPrev: 0, receivedDeltaPct: 0, transferredPrev: 0, transferredDeltaPct: 0 }, breakdown: { issuedGross: 0, reversed: 30, pressingWaste: 0, glazingWaste: 0, glazedGood: 0, waitingGlaze: 70, waitingKiln: 0, waitingConfirmPieces: 0 } },
+      kiln: { unit: "pieces", opening: 0, received: 0, deducted: 0, transferred: 0, closing: 0, liveBalance: 0, sqm: null, comparison: { receivedPrev: 0, receivedDeltaPct: 0, transferredPrev: 0, transferredDeltaPct: 0 }, breakdown: { fromGlazing: 0, fromBreeze: 0, fromRepair: 0, breezeWaiting: 0, repairWaiting: 0, kilnStatus: { idle: 6, firing: 0, paused: 0, disabled: 2 } } },
+      qc: { unit: "pieces", opening: 0, received: 0, deducted: 0, transferred: 0, closing: 0, liveBalance: 0, sqm: null, comparison: { receivedPrev: 0, receivedDeltaPct: 0, transferredPrev: 0, transferredDeltaPct: 0 }, breakdown: { passedGood: 0, aPlus: 0, otherGrades: 0, waste: 0, underfired: 0, touchup: 0, toOrder: 0, toStock: 0, draftPieces: 0, passRatePct: null, meshCompleted: 0, meshWaiting: 0 } },
+      finishedStock: { unit: "pieces", opening: 0, received: 0, deducted: 0, transferred: 0, closing: 0, liveBalance: 0, sqm: null, comparison: { receivedPrev: 0, receivedDeltaPct: 0, transferredPrev: 0, transferredDeltaPct: 0 }, breakdown: { fromQc: 0, opening: 0, adjustNet: 0, dispatched: 0 } },
+    },
+    drilldowns: { rawClay: [], pressing: [], glazing: [], kiln: [], qc: [], finishedStock: [] },
+    alerts: { wasteSummary: [], topDefects: [], openOrders: [] },
+    generalStock: { categories: [], lowStockItems: [], topMovements: [] },
+  };
+
+  const html = renderToStaticMarkup(createElement(PipelineSection, { data: reversalOverview }));
+  assert.doesNotMatch(html, /\+-/);
+  assert.doesNotMatch(html, /−-/);
+  assert.doesNotMatch(html, /-2 ตร\.ม\./);
+  assert.match(html, /\+50 แผ่น/);
+  assert.match(html, /2 ตร\.ม\./);
+
+  // Re-graded Important #3: MASTER.md disallows readable text <= 12px
+  const css = readFileSync(fileURLToPath(new URL("../src/app/globals.css", import.meta.url)), "utf8");
+  const pillBlock = css.match(/\.nav-beta-pill\s*\{[^}]+\}/)?.[0] ?? "";
+  assert.doesNotMatch(pillBlock, /font-size:\s*12px/);
+});

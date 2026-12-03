@@ -612,3 +612,77 @@ test('GET /api/executive/overview enforces 401/403, allows executive.read-only w
   assert.deepEqual(intraRes.body.meta.range.intradayFallbackStages, ['pressing', 'glazing']);
   assert.equal(intraRes.body.kpis.pressedPieces.value, 200);
 });
+
+test('Final Review Important #1: mesh orders do not split glazing/finished drill-downs into negative closing rows and legacy QC updates drill-down', () => {
+  const now = new Date('2026-12-02T18:00:00+07:00');
+  const range = resolveExecutiveRange({ preset: 'today' }, now);
+  const input = emptyOverviewInput();
+
+  input.pressingTypes = [{ id: 1, name: 'โมเสก 2x2', clay: 'แดง', piecesPerSqm: 25, destination: 'color' }];
+  input.pressingOrders = [{
+    id: 201, typeId: 1, clay: 'แดง', purpose: 'customer', customerReference: 'OD-MESH-201',
+    customerPieces: 100, targetPieces: 120, colorId: 1, colorName: 'น้ำเงิน',
+    piecesPerSqm: 25, productName: 'โมเสก 2x2', productCode: 'M-22', requiresMesh: true,
+  }];
+  input.pressingIssuesMeta = [{
+    id: 301, typeId: 1, orderId: 201, clay: 'แดง', destination: 'color',
+    issuedAt: '2026-12-02T09:00:00+07:00', finishingReady: true, finishingConfirmedPieces: 100, piecesPerSqm: 25,
+  }];
+  input.pressingIssueLines = [{ id: 1, issueId: 301, sourceId: 1, pieces: 100 }];
+  input.glazingBatches = [{
+    id: 401, issueId: 301, orderId: 201, typeId: 1, clay: 'แดง', colorName: 'น้ำเงิน',
+    workedOn: '2026-12-02', recordedAt: '2026-12-02T10:00:00+07:00',
+    pieces: 100, pressingWaste: 5, glazingWaste: 5, goodPieces: 90, piecesPerSqm: 25,
+  }];
+  // Kiln item label carries ' · ติดตาข่าย' suffix (exact kiln-workflow/store.ts behavior)
+  input.kilnState.items = [{
+    id: 'order:201', orderKey: 'order:201', reference: 'OD-MESH-201', name: 'M-22 · โมเสก 2x2 · ติดตาข่าย',
+    clay: 'แดง', color: 'น้ำเงิน', purpose: 'customer', target: 100, rate: 25, ready: 90, readyOn: '2026-12-02',
+    accepted: ['A+'], synthetic: false, typeId: 1, colorId: 1, requiresMesh: true,
+  }];
+  input.kilnState.reservations = [{ id: 1, planId: 1, sourceId: 'order:201', kilnId: 1, rail: 1, pieces: 80, status: 'loaded' }];
+  input.kilnDebits = [{ reservationId: 1, sourceId: 'order:201', issueId: 301, batchId: 401, pieces: 80, status: 'loaded' }];
+  input.kilnState.rounds = [{
+    id: 501, kilnId: 1, rail: 1, startedAt: '2026-12-02T11:00:00+07:00', unloadedAt: '2026-12-02T14:00:00+07:00',
+    logs: [], loads: [{ id: 601, reservationId: 1, sourceId: 'order:201', pieces: 80, criteria: {} }],
+  }];
+  input.kilnState.qcs = [{
+    id: 701, loadId: 601, at: '2026-12-02T15:00:00+07:00',
+    counts: { 'A+': 80, 'A-': 0, B: 0, waste: 0, underfired: 0, touchup: 0 }, defects: [], note: '',
+  }];
+  input.kilnState.allocations = [{
+    id: 801, qcId: 701, grade: 'A+', pieces: 50, destination: 'stock', at: '2026-12-02T15:30:00+07:00',
+  }];
+  // Finished stock movement uses product label without ' · ติดตาข่าย'
+  input.finishedStockMovements = [{
+    id: 901, typeId: 1, clay: 'แดง', colorName: 'น้ำเงิน', grade: 'A+', movementType: 'out',
+    piecesDelta: -20, occurredAt: '2026-12-02T16:00:00+07:00', piecesPerSqm: 25, label: 'M-22 · โมเสก 2x2',
+  }];
+  // Legacy firing QC + allocation
+  input.legacyFiringQcs = [{
+    id: 99, roundId: 9, sortedOn: '2026-12-02', recordedAt: '2026-12-02T15:00:00+07:00',
+    goodPieces: 40, wastePieces: 0, clay: 'ขาว', colorName: 'ใส', label: 'รุ่นเก่า', piecesPerSqm: 20,
+  }];
+  input.legacyFiringQcAllocations = [{
+    id: 991, qcId: 99, orderId: 201, clay: 'ขาว', pieces: 30, recordedAt: '2026-12-02T15:10:00+07:00', piecesPerSqm: 20,
+  }];
+
+  const res = computeExecutiveOverview(input, range, 'all', now);
+
+  // Stage 3 glazing drill-down must have ONE merged row with closingPieces = 100 - 10 - 80 = 10 (never split / negative!)
+  assert.equal(res.drilldowns.glazing.length, 1);
+  assert.equal(res.drilldowns.glazing[0].receivedPieces, 100);
+  assert.equal(res.drilldowns.glazing[0].toKiln, 80);
+  assert.equal(res.drilldowns.glazing[0].closingPieces, 10);
+
+  // Stage 6 finished stock drill-down must merge stock allocation (50) and stock dispatch (-20) into ONE row (closing = 30)
+  assert.equal(res.drilldowns.finishedStock.length, 1);
+  assert.equal(res.drilldowns.finishedStock[0].received, 50);
+  assert.equal(res.drilldowns.finishedStock[0].dispatched, 20);
+  assert.equal(res.drilldowns.finishedStock[0].closing, 30);
+
+  // Legacy QC allocation updates qc drill-down toOrder
+  const legacyQcRow = res.drilldowns.qc.find((r) => r.clay === 'ขาว');
+  assert.ok(legacyQcRow);
+  assert.equal(legacyQcRow.toOrder, 30);
+});

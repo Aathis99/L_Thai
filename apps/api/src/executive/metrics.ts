@@ -791,8 +791,15 @@ function computeTileStagesWindow(
   let liveGlazingTotalDeductedSqm = 0;
   let liveGlazingLoadedToKilnSqm = 0;
   const glazingDrillMap = new Map<string, GlazingDrillRow>();
-  const ensureGlazeDrill = (label: string, clay: CanonicalClay, colorName: string): GlazingDrillRow => {
-    const key = `${label}:${clay}:${colorName}`;
+  const ensureGlazeDrill = (
+    orderId: number | null,
+    typeId: number | null,
+    label: string,
+    clay: CanonicalClay,
+    colorName: string,
+  ): GlazingDrillRow => {
+    const idPart = orderId !== null ? `o:${orderId}` : typeId !== null ? `t:${typeId}` : `l:${label}`;
+    const key = `${idPart}:${clay}:${colorName || ''}`;
     let row = glazingDrillMap.get(key);
     if (!row) {
       row = {
@@ -841,7 +848,7 @@ function computeTileStagesWindow(
 
     if (meta.destination === 'color') {
       const ord = meta.orderId ? orderById.get(meta.orderId) : undefined;
-      const drill = ensureGlazeDrill(orderLabel(meta.orderId, meta.typeId), clay, ord?.colorName || '');
+      const drill = ensureGlazeDrill(meta.orderId, meta.typeId, orderLabel(meta.orderId, meta.typeId), clay, ord?.colorName || '');
       if (pos === 'before') {
         gOpen += line.pieces;
         gOpenSqm += sqm;
@@ -885,7 +892,7 @@ function computeTileStagesWindow(
 
     if (meta.destination === 'color') {
       const ord = meta.orderId ? orderById.get(meta.orderId) : undefined;
-      const drill = ensureGlazeDrill(orderLabel(meta.orderId, meta.typeId), clay, ord?.colorName || '');
+      const drill = ensureGlazeDrill(meta.orderId, meta.typeId, orderLabel(meta.orderId, meta.typeId), clay, ord?.colorName || '');
       if (pos === 'before') {
         gOpen -= rev.pieces;
         gOpenSqm -= sqm;
@@ -948,7 +955,7 @@ function computeTileStagesWindow(
 
     const pos = classifyWorkDateOrTimestamp(b.workedOn, b.recordedAt, win);
     const wasteSqm = toSqm(waste, b.piecesPerSqm);
-    const drill = ensureGlazeDrill(orderLabel(b.orderId, b.typeId), clay, b.colorName || '');
+    const drill = ensureGlazeDrill(b.orderId, b.typeId, orderLabel(b.orderId, b.typeId), clay, b.colorName || '');
     if (pos === 'before') {
       gOpen -= waste;
       gOpenSqm -= wasteSqm;
@@ -983,7 +990,10 @@ function computeTileStagesWindow(
   }
 
   const kilnNameById = new Map(input.kilnState.kilns.map((k) => [k.id, k.name]));
-  const loadMetaById = new Map<number, { clay: CanonicalClay; label: string; colorName: string; rate: number | null; orderId: number | null }>();
+  const loadMetaById = new Map<
+    number,
+    { clay: CanonicalClay; label: string; colorName: string; rate: number | null; orderId: number | null; typeId: number | null }
+  >();
   const kilnDrillRows: KilnDrillRow[] = [];
 
   // Stage 5 accumulators initialized here because unloading feeds QC directly
@@ -997,8 +1007,13 @@ function computeTileStagesWindow(
   let liveRepairGenerated = 0;
 
   const qcDrillMap = new Map<string, QcDrillRow>();
-  const ensureQcDrill = (label: string, clay: CanonicalClay, colorName: string): QcDrillRow => {
-    const key = `${label}:${clay}:${colorName}`;
+  const ensureQcDrill = (
+    idKey: string,
+    label: string,
+    clay: CanonicalClay,
+    colorName: string,
+  ): QcDrillRow => {
+    const key = `${idKey}:${clay}:${colorName || ''}`;
     let row = qcDrillMap.get(key);
     if (!row) {
       row = {
@@ -1024,21 +1039,26 @@ function computeTileStagesWindow(
   };
 
   // Resolve source item metadata for workflow loads (including synthetic repair items)
-  const resolveSourceInfo = (sourceId: string): { clay: CanonicalClay | null; label: string; colorName: string; rate: number | null; orderId: number | null; isRepair: boolean } => {
+  const resolveSourceInfo = (
+    sourceId: string,
+  ): { clay: CanonicalClay | null; label: string; colorName: string; rate: number | null; orderId: number | null; typeId: number | null; isRepair: boolean } => {
     const it = itemById.get(sourceId);
     if (it) {
       const orderId = it.orderKey.startsWith('order:') ? Number(it.orderKey.slice(6)) : null;
+      const validOrderId = orderId !== null && Number.isFinite(orderId) ? orderId : null;
+      const ord = validOrderId !== null ? orderById.get(validOrderId) : undefined;
+      const typeId = it.typeId ?? ord?.typeId ?? null;
       return {
         clay: normalizeExecutiveClay(it.clay),
-        label: it.name,
-        colorName: it.color || '',
-        rate: it.rate > 0 ? it.rate : null,
-        orderId: Number.isFinite(orderId) ? orderId : null,
+        label: validOrderId !== null && typeId !== null ? orderLabel(validOrderId, typeId) : it.name,
+        colorName: it.color || ord?.colorName || '',
+        rate: it.rate > 0 ? it.rate : (ord?.piecesPerSqm ?? null),
+        orderId: validOrderId,
+        typeId,
         isRepair: sourceId.startsWith('repair:'),
       };
     }
     if (sourceId.startsWith('repair:')) {
-      // repair:<qcId>:<kind> -> trace via qc -> load
       const parts = sourceId.split(':');
       const qcId = Number(parts[1]);
       const qc = input.kilnState.qcs.find((q) => q.id === qcId);
@@ -1055,11 +1075,12 @@ function computeTileStagesWindow(
           colorName: ord.colorName || '',
           rate: ord.piecesPerSqm,
           orderId: ord.id,
+          typeId: ord.typeId,
           isRepair: false,
         };
       }
     }
-    return { clay: null, label: sourceId, colorName: '', rate: null, orderId: null, isRepair: sourceId.startsWith('repair:') };
+    return { clay: null, label: sourceId, colorName: '', rate: null, orderId: null, typeId: null, isRepair: sourceId.startsWith('repair:') };
   };
 
   // Sort rounds chronologically so parent loads resolve before repair loads
@@ -1079,6 +1100,7 @@ function computeTileStagesWindow(
         colorName: info.colorName,
         rate: info.rate,
         orderId: info.orderId,
+        typeId: info.typeId,
       });
 
       const sqm = toSqm(load.pieces, info.rate);
@@ -1121,7 +1143,7 @@ function computeTileStagesWindow(
       // Stage 3 transfer out when glazing load starts firing
       if (glazingPieces > 0) {
         const gSqm = toSqm(glazingPieces, info.rate);
-        const drill = ensureGlazeDrill(info.label, info.clay, info.colorName);
+        const drill = ensureGlazeDrill(info.orderId, info.typeId, info.label, info.clay, info.colorName);
         if (startPos === 'before') {
           gOpen -= glazingPieces;
           gOpenSqm -= gSqm;
@@ -1156,7 +1178,8 @@ function computeTileStagesWindow(
           kTransSqm += sqm;
           qRecv += load.pieces;
           qRecvSqm += sqm;
-          ensureQcDrill(info.label, info.clay, info.colorName).unloadedPieces += load.pieces;
+          const qcKey = info.orderId !== null ? `o:${info.orderId}` : info.typeId !== null ? `t:${info.typeId}` : `l:${info.label}`;
+          ensureQcDrill(qcKey, info.label, info.clay, info.colorName).unloadedPieces += load.pieces;
         }
         qLiveUnloaded += load.pieces;
         qLiveUnloadedSqm += sqm;
@@ -1195,7 +1218,7 @@ function computeTileStagesWindow(
     if (load.batchId !== null) {
       liveGlazingLoadedToKiln += load.pieces;
       liveGlazingLoadedToKilnSqm += sqm;
-      const drill = ensureGlazeDrill(orderLabel(load.orderId, load.typeId), clay, load.colorName || '');
+      const drill = ensureGlazeDrill(load.orderId, load.typeId, orderLabel(load.orderId, load.typeId), clay, load.colorName || '');
       if (startPos === 'before') {
         gOpen -= load.pieces;
         gOpenSqm -= sqm;
@@ -1230,7 +1253,7 @@ function computeTileStagesWindow(
         kTransSqm += sqm;
         qRecv += load.pieces;
         qRecvSqm += sqm;
-        ensureQcDrill(orderLabel(load.orderId, load.typeId), clay, load.colorName || '').unloadedPieces += load.pieces;
+        ensureQcDrill(`lr:${load.roundId}`, orderLabel(load.orderId, load.typeId), clay, load.colorName || '').unloadedPieces += load.pieces;
       }
       qLiveUnloaded += load.pieces;
       qLiveUnloadedSqm += sqm;
@@ -1277,7 +1300,11 @@ function computeTileStagesWindow(
 
   // ---------------- STAGE 5: QC & ALLOCATIONS + MESH ----------------
   const defectTotals = new Map<string, number>();
-  const qcMetaById = new Map<number, { clay: CanonicalClay; label: string; colorName: string; rate: number | null; orderId: number | null }>();
+  const qcMetaById = new Map<
+    number,
+    { clay: CanonicalClay; label: string; colorName: string; rate: number | null; orderId: number | null; typeId: number | null }
+  >();
+  const legacyQcById = new Map<number, { roundId: number; clay: CanonicalClay; label: string; colorName: string }>();
 
   // Workflow confirmed QCs (single source of truth: state.qcs using q.at!)
   for (const q of input.kilnState.qcs) {
@@ -1314,7 +1341,8 @@ function computeTileStagesWindow(
       qUnderfired += underfired;
       qTouchup += touchup;
       qConfirmedTotal += total;
-      const drill = ensureQcDrill(loadMeta.label, loadMeta.clay, loadMeta.colorName);
+      const qcKey = loadMeta.orderId !== null ? `o:${loadMeta.orderId}` : loadMeta.typeId !== null ? `t:${loadMeta.typeId}` : `l:${loadMeta.label}`;
+      const drill = ensureQcDrill(qcKey, loadMeta.label, loadMeta.clay, loadMeta.colorName);
       drill.confirmedPieces += total;
       drill.passedGood += passedGood;
       drill.aPlus += aPlus;
@@ -1332,6 +1360,7 @@ function computeTileStagesWindow(
   for (const lq of input.legacyFiringQcs) {
     const clay = normalizeExecutiveClay(lq.clay);
     if (!clay || !matchesClay(clay, clayFilter)) continue;
+    legacyQcById.set(lq.id, { roundId: lq.roundId, clay, label: lq.label, colorName: lq.colorName || '' });
     qLiveDeducted += lq.wastePieces;
     qLiveDeductedSqm += toSqm(lq.wastePieces, lq.piecesPerSqm);
 
@@ -1348,7 +1377,7 @@ function computeTileStagesWindow(
       qOtherGrades += lq.goodPieces;
       qWaste += lq.wastePieces;
       qConfirmedTotal += lq.goodPieces + lq.wastePieces;
-      const drill = ensureQcDrill(lq.label, clay, lq.colorName || '');
+      const drill = ensureQcDrill(`lr:${lq.roundId}`, lq.label, clay, lq.colorName || '');
       drill.confirmedPieces += lq.goodPieces + lq.wastePieces;
       drill.passedGood += lq.goodPieces;
       drill.otherGrades += lq.goodPieces;
@@ -1377,8 +1406,15 @@ function computeTileStagesWindow(
   let fOpen = 0, fRecv = 0, fFromQc = 0, fOpeningAdded = 0, fAdjustNet = 0, fDispatched = 0, fLive = 0;
   let fOpenSqm = 0, fRecvSqm = 0, fAdjustNetSqm = 0, fDispatchedSqm = 0, fLiveSqm = 0;
   const finDrillMap = new Map<string, FinishedStockDrillRow>();
-  const ensureFinDrill = (label: string, clay: CanonicalClay, colorName: string, grade: string): FinishedStockDrillRow => {
-    const key = `${label}:${clay}:${colorName}:${grade}`;
+  const ensureFinDrill = (
+    typeId: number | null,
+    label: string,
+    clay: CanonicalClay,
+    colorName: string,
+    grade: string,
+  ): FinishedStockDrillRow => {
+    const idPart = typeId !== null ? `t:${typeId}` : `l:${label}`;
+    const key = `${idPart}:${clay}:${colorName || ''}:${grade || '-'}`;
     let row = finDrillMap.get(key);
     if (!row) {
       row = {
@@ -1422,7 +1458,8 @@ function computeTileStagesWindow(
     } else if (pos === 'in') {
       qTrans += alloc.pieces;
       qTransSqm += sqm;
-      const drill = ensureQcDrill(qm.label, qm.clay, qm.colorName);
+      const qcKey = qm.orderId !== null ? `o:${qm.orderId}` : qm.typeId !== null ? `t:${qm.typeId}` : `l:${qm.label}`;
+      const drill = ensureQcDrill(qcKey, qm.label, qm.clay, qm.colorName);
       if (alloc.destination === 'order') {
         qToOrder += alloc.pieces;
         qToOrderSqm += sqm;
@@ -1437,7 +1474,7 @@ function computeTileStagesWindow(
     if (alloc.destination === 'stock') {
       fLive += alloc.pieces;
       fLiveSqm += sqm;
-      const fDrill = ensureFinDrill(qm.label, qm.clay, qm.colorName, alloc.grade);
+      const fDrill = ensureFinDrill(qm.typeId, qm.label, qm.clay, qm.colorName, alloc.grade);
       fDrill.liveBalance += alloc.pieces;
       if (pos === 'before') {
         fOpen += alloc.pieces;
@@ -1472,6 +1509,10 @@ function computeTileStagesWindow(
       qTransSqm += sqm;
       qToOrder += la.pieces;
       qToOrderSqm += sqm;
+      const lqInfo = legacyQcById.get(la.qcId);
+      if (lqInfo) {
+        ensureQcDrill(`lr:${lqInfo.roundId}`, lqInfo.label, lqInfo.clay, lqInfo.colorName).toOrder += la.pieces;
+      }
     }
   }
 
@@ -1484,7 +1525,7 @@ function computeTileStagesWindow(
     qLiveTransferredSqm += sqm;
     fLive += lr.pieces;
     fLiveSqm += sqm;
-    const fDrill = ensureFinDrill(lr.label, clay, lr.colorName || '', 'เดิม');
+    const fDrill = ensureFinDrill(lr.typeId, lr.label, clay, lr.colorName || '', 'เดิม');
     fDrill.liveBalance += lr.pieces;
 
     const pos = classifyTimestamp(lr.recordedAt, win);
@@ -1505,6 +1546,10 @@ function computeTileStagesWindow(
       fRecvSqm += sqm;
       fDrill.received += lr.pieces;
       fDrill.closing += lr.pieces;
+      const lqInfo = legacyQcById.get(lr.qcId);
+      if (lqInfo) {
+        ensureQcDrill(`lr:${lqInfo.roundId}`, lqInfo.label, lqInfo.clay, lqInfo.colorName).toStock += lr.pieces;
+      }
     }
   }
 
@@ -1515,7 +1560,7 @@ function computeTileStagesWindow(
     const sqm = toSqm(fm.piecesDelta, fm.piecesPerSqm);
     fLive += fm.piecesDelta;
     fLiveSqm += sqm;
-    const fDrill = ensureFinDrill(fm.label, clay, fm.colorName || '', fm.grade || '-');
+    const fDrill = ensureFinDrill(fm.typeId, fm.label, clay, fm.colorName || '', fm.grade || '-');
     fDrill.liveBalance += fm.piecesDelta;
 
     const pos = classifyTimestamp(fm.occurredAt, win);

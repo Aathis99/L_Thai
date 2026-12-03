@@ -89,10 +89,32 @@ const STAGE_META: StageMeta[] = [
 function formatStageValue(
   stage: StageMetric,
   field: "opening" | "received" | "deducted" | "transferred" | "closing" | "liveBalance",
+  absolute = false,
 ): { primary: string; secondary: string | null } {
-  const val = stage[field];
+  const raw = stage[field];
+  const val = absolute ? Math.abs(raw) : raw;
+  const rawSqm = stage.sqm ? stage.sqm[field] : null;
+  const sqm = rawSqm !== null && absolute ? Math.abs(rawSqm) : rawSqm;
   if (stage.unit === "kg") return formatKgWithTon(val);
-  return formatPiecesAndSqm(val, stage.sqm ? stage.sqm[field] : null);
+  return formatPiecesAndSqm(val, sqm);
+}
+
+function formatSignedFlow(
+  stage: StageMetric,
+  field: "received" | "deducted" | "transferred",
+): { primary: string; secondary: string | null } {
+  const raw = stage[field];
+  if (raw === 0) {
+    if (field === "deducted") return { primary: "0", secondary: null };
+    const zero = formatStageValue(stage, field, true);
+    return { primary: zero.primary, secondary: null };
+  }
+  const abs = formatStageValue(stage, field, true);
+  if (field === "received") {
+    return { primary: `${raw > 0 ? "+" : "−"}${abs.primary}`, secondary: abs.secondary };
+  }
+  // deducted & transferred: positive value subtracts from balance, negative value adds back (upward adjust / net reversal)
+  return { primary: `${raw > 0 ? "−" : "+"}${abs.primary}`, secondary: abs.secondary };
 }
 
 function DeltaPill({ deltaPct }: { deltaPct: number | null }) {
@@ -416,9 +438,9 @@ export const PipelineSection = memo(function PipelineSection({
           const stage = data.stages[meta.key];
           const isOpen = expanded === meta.key;
           const opening = formatStageValue(stage, "opening");
-          const received = formatStageValue(stage, "received");
-          const deducted = formatStageValue(stage, "deducted");
-          const transferred = formatStageValue(stage, "transferred");
+          const received = formatSignedFlow(stage, "received");
+          const deducted = formatSignedFlow(stage, "deducted");
+          const transferred = formatSignedFlow(stage, "transferred");
           const closing = formatStageValue(stage, "closing");
           const live = formatStageValue(stage, "liveBalance");
           const showLiveDiff = Math.abs(stage.liveBalance - stage.closing) > 0.0005;
@@ -486,19 +508,17 @@ export const PipelineSection = memo(function PipelineSection({
                   </div>
                   <div className="exec-eq-cell positive">
                     <span className="exec-eq-label">{meta.receivedLabel}</span>
-                    <strong className="exec-eq-val">+{received.primary}</strong>
+                    <strong className="exec-eq-val">{received.primary}</strong>
                     {received.secondary ? <span className="exec-eq-sub">{received.secondary}</span> : null}
                   </div>
                   <div className="exec-eq-cell negative">
                     <span className="exec-eq-label">{meta.deductedLabel}</span>
-                    <strong className="exec-eq-val">
-                      {stage.deducted === 0 ? "0" : stage.deducted > 0 ? `−${deducted.primary}` : `+${formatStageValue({ ...stage, deducted: Math.abs(stage.deducted) }, "deducted").primary}`}
-                    </strong>
-                    {deducted.secondary && stage.deducted !== 0 ? <span className="exec-eq-sub">{deducted.secondary}</span> : null}
+                    <strong className="exec-eq-val">{deducted.primary}</strong>
+                    {deducted.secondary ? <span className="exec-eq-sub">{deducted.secondary}</span> : null}
                   </div>
                   <div className="exec-eq-cell transfer">
                     <span className="exec-eq-label">{meta.transferredLabel}</span>
-                    <strong className="exec-eq-val">−{transferred.primary}</strong>
+                    <strong className="exec-eq-val">{transferred.primary}</strong>
                     {transferred.secondary ? <span className="exec-eq-sub">{transferred.secondary}</span> : null}
                   </div>
                   <div className="exec-eq-cell closing">
