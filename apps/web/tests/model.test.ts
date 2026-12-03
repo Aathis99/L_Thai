@@ -51,32 +51,32 @@ test('employee filters keep archived records out of current and active lists', (
 
 test('sidebar defaults collapse people group only when production is visible and active view is elsewhere', () => {
   assert.deepEqual(defaultCollapsedNavGroups('production', true), {
-    production: false, master: false, people: true,
+    executive: false, production: false, master: false, people: true,
   });
   assert.deepEqual(defaultCollapsedNavGroups('people', true), {
-    production: false, master: false, people: false,
+    executive: false, production: false, master: false, people: false,
   });
   assert.deepEqual(defaultCollapsedNavGroups('people', false), {
-    production: false, master: false, people: false,
+    executive: false, production: false, master: false, people: false,
   });
 });
 
 test('readCollapsedNavGroups parses saved state safely and ignores invalid or unknown entries', () => {
-  const fallback = { production: false, master: false, people: true };
+  const fallback = { executive: false, production: false, master: false, people: true };
   assert.deepEqual(readCollapsedNavGroups(null, fallback), fallback);
   assert.deepEqual(readCollapsedNavGroups('{bad json', fallback), fallback);
   assert.deepEqual(
     readCollapsedNavGroups(JSON.stringify({ production: true, master: 'yes', people: false, extra: true }), fallback),
-    { production: true, master: false, people: false },
+    { executive: false, production: true, master: false, people: false },
   );
 });
 
 test('toggleNavGroup and ensureGroupExpanded update only the targeted group', () => {
-  const initial = { production: false, master: false, people: true };
+  const initial = { executive: false, production: false, master: false, people: true };
   const toggled = toggleNavGroup(initial, 'people');
-  assert.deepEqual(toggled, { production: false, master: false, people: false });
-  assert.deepEqual(toggleNavGroup(toggled, 'production'), { production: true, master: false, people: false });
-  assert.deepEqual(ensureGroupExpanded({ production: true, master: true, people: true }, 'production'), {
-    production: false, master: true, people: true,
+  assert.deepEqual(toggled, { executive: false, production: false, master: false, people: false });
+  assert.deepEqual(toggleNavGroup(toggled, 'production'), { executive: false, production: true, master: false, people: false });
+  assert.deepEqual(ensureGroupExpanded({ executive: true, production: true, master: true, people: true }, 'executive'), {
+    executive: false, production: true, master: true, people: true,
   });
 });
