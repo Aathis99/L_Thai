@@ -1,6 +1,27 @@
 # สถานะงานล่าสุด
 
-อัปเดต: 2 ธันวาคม 2026
+อัปเดต: 3 ธันวาคม 2026
+
+## พัฒนาและทดสอบบน Docker QA แล้วบน branch `new_feature` — ส่วนงานผู้บริหาร / ภาพรวมผู้บริหาร (รุ่นทดลอง)
+
+- ออกแบบและพัฒนาโมดูล **ภาพรวมผู้บริหาร (รุ่นทดลอง / Experimental)** ครบทั้งฝั่งหลังบ้านและหน้าเว็บบน branch `new_feature` ตาม [เอกสารออกแบบ](superpowers/specs/2026-12-02-executive-overview-design.md), [แผนพัฒนา](superpowers/plans/2026-12-02-executive-overview.md), [ADR 0014](adr/0014-executive-overview-read-model-and-time-semantics.md), [GLOSSARY.md](../GLOSSARY.md) และ [MASTER.md](../design-system/lthai/MASTER.md) โดยยังไม่แตะ `main` หรือฐานหลัก `lthai` และ **ระบุชัดเจนว่าเป็นตัวทดลองพร้อมปรับปรุงต่อยอดในอนาคต (รวมจุดเชื่อมระบบการเงิน/ต้นทุนระยะถัดไป)**:
+  - **หลังบ้าน (`apps/api/src/executive/{time,metrics,store,routes}.ts` + เชื่อม `database.ts`, `app.ts`):**
+    - Read-Model แบบอ่านอย่างเดียว **ไม่เพิ่มตารางใหม่ในฐานข้อมูล** (เพิ่มเฉพาะสิทธิ์ `executive.read` มอบให้ `role_id=1` อัตโนมัติ, ป้องกัน PII พนักงาน 100%)
+    - ยิงคิวรีทุกโมดูลแบบขนาน (`Promise.all`) ภายใต้ `GET /api/executive/overview` คำนวณสมการปริมาณ `ยกมา + ได้มา − เสีย/ปรับ − ส่งต่อ = คงเหลือ` ครบทั้ง 6 ขั้นตอน (`วัตถุดิบดิน [กก./ตัน]`, `งานปั๊ม`, `งานชุบเคลือบ`, `งานเตาเผา`, `QC & จัดสรร/ติดตาข่าย`, `สต็อกสินค้าสำเร็จ`) พร้อมสรุปคลังทั่วไป จุดต้องติดตาม (ของเสีย 5 อาการเสีย QC ออเดอร์ค้างส่ง) และแปลงดินเก่า `จ้อ → ศิลาแลง`
+    - รองรับช่วงเวลา 24 ชม. (`+07:00`) ทั้ง `วันนี้ / สัปดาห์นี้ / เดือนนี้ / ไตรมาสนี้ / ปีนี้ / กำหนดเอง`, เทียบช่วงก่อนหน้า (`deltaPct`), และกติกาลูกผสม `full-day` (`pressed_on`/`worked_on`) vs `intraday` (`recorded_at`)
+  - **หน้าเว็บ (`apps/web/src/lib/{executive,model}.ts`, `apps/web/src/components/executive/{time-bar,pipeline-section,insights-section,panel}.tsx`, `workspace.tsx`, `theme.css`, `globals.css`):**
+    - เพิ่มกลุ่มเมนูบนสุด **`สำหรับผู้บริหาร` → `ภาพรวมผู้บริหาร`** พร้อมป้าย **`ทดลอง`**, แถบ `InlineAlert` แจ้งสถานะรุ่นทดลอง, แท็บ **`การเงินและต้นทุน (เตรียมรองรับระยะถัดไป)`**, และปุ่มส่งออก CSV ขนาดใหญ่เห็นชัด (`.exec-export-btn`, `46.8px`, UTF-8 BOM รองรับ Excel ภาษาไทย + กัน formula injection)
+    - ใช้ `Clock24hField` สำหรับช่วงกำหนดเอง 24 ชม., แถบ KPI 4 การ์ด, สายพาน 6 ขั้นตอนพร้อมรอยต่อ `ดินโม่แล้ว` และคิวรอเข้าเตา (`บรีสรอเข้าเตา` / `งานซ่อมรอเผาซ้ำ`), เจาะรายละเอียดพร้อมค้นหา (`useDeferredValue`), Light/Dark Mode และรองรับ Desktop `1440px` → Mobile `375px` โดยไม่แตะ `print.css`
+- สำรองฐานหลักและตั้งชุด Docker QA แยกแล้ว (ไม่แตะระบบหลัก `lthai-docker` หรือฐานหลัก `lthai`):
+  - **ไฟล์สำรองฐานหลัก:** `data/backups/executive-qa-20261203-082431-630/lthai.dump` (SHA-256 `A63AB56A08705655A3EDCF34CAC250A66F0AF139A5BE4EA519B312F9E2B49DCE`, `2,605,585` bytes)
+  - **ชุด Docker QA แยก (`lthai-exec-qa`):** รันจาก `.qa/executive-overview/compose.qa.yaml` + `.qa/executive-overview/.env.qa` (นอก Git, แยก network `lthai-exec-qa_default` และ volume `lthai-exec-qa_exec_qa_pgdata` จาก `lthai-docker` 100%) ได้แก่ `lthai-exec-qa-qa-pg-1` (`127.0.0.1:5496`, ฐาน `lthai_exec_qa`), `lthai-exec-qa-qa-api-1` และ `lthai-exec-qa-qa-web-1` (**`http://127.0.0.1:3196`**) ทั้ง 3 container healthy ครบ พร้อมยืนยันฐานหลัก `lthai` คงเดิม 100% (`employees=37`, `colors=90`, `color_images=88`, `users=2`)
+  - **บัญชี QA ชั่วคราว:** เก็บนอก Git ที่ `.qa/executive-overview/qa-account.txt` (`qa_exec`) พร้อมข้อมูลตัวอย่างครบทั้ง 6 ขั้นตอนและคลังทั่วไปให้ทดลองดูและส่งออก CSV ได้ทันที
+- ผลตรวจสดหลังแก้จุดตรวจทาน (Senior Code Review + Browser Audit):
+  - `npm run check`: ผ่าน (`0 errors`)
+  - `npm run test --workspace=@lthai/api` บนฐาน QA `lthai_exec_qa` (`KILN_QA_MODE=true`): ผ่าน **207/207** (ข้าม 9 opt-in เดิม, ล้ม 0)
+  - `npm run test --workspace=@lthai/web`: ผ่าน **159/159** (รวม static guard 24 ชม. และ System-Wide Alert), `npm run test:legacy`: ผ่าน **14/14**, Docker QA build (`api` + `web`): ผ่านและ healthy
+  - ตรวจเบราว์เซอร์จริงบน `http://127.0.0.1:3196`: **0 console errors, 0 uncaught page errors, 0 failed API calls หลังเข้าสู่ระบบ**, ปุ่มส่งออก CSV สูง `46.8px` ส่งออกไฟล์พร้อม toast สำเร็จ, ครบทุก preset/intraday 24 ชม./ตัวกรองดิน/drill-down/แท็บการเงินระยะถัดไป, Light & Dark Mode ชัดเจน, Mobile `375×812` ไม่ล้นแนวนอน (และแก้จุดเครื่องหมาย `± ปรับยอด` ที่พบพร้อม rebuild Docker QA แล้ว)
+- ขั้นถัดไป: ผู้ใช้ทดลองใช้งานและตรวจรับ **ภาพรวมผู้บริหาร (รุ่นทดลอง)** ที่ **`http://127.0.0.1:3196`** แล้วแจ้งข้อปรับปรุงหรือยืนยันเมื่อพร้อมนำขึ้นระบบหลัก `lthai-docker` (`3001`) และเก็บกวาดชุด QA
 
 ## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ศูนย์รวมสต็อกโรงงาน (Centralized Stock Hub) และกฎรูปแบบเวลา 24 ชั่วโมง
 
