@@ -495,12 +495,28 @@ export const PipelineSection = memo(function PipelineSection({
                       <strong className="exec-eq-val">{opening.primary}</strong>
                       {opening.secondary ? <span className="exec-eq-sub">{opening.secondary}</span> : null}
                     </div>
-                    <div className="exec-eq-cell positive">
+                    <div
+                      className={
+                        stage.received > 0
+                          ? "exec-eq-cell positive"
+                          : stage.received < 0
+                            ? "exec-eq-cell negative"
+                            : "exec-eq-cell"
+                      }
+                    >
                       <span className="exec-eq-label">{meta.receivedLabel}</span>
                       <strong className="exec-eq-val">{received.primary}</strong>
                       {received.secondary ? <span className="exec-eq-sub">{received.secondary}</span> : null}
                     </div>
-                    <div className="exec-eq-cell negative">
+                    <div
+                      className={
+                        stage.deducted < 0
+                          ? "exec-eq-cell positive"
+                          : stage.deducted > 0
+                            ? "exec-eq-cell negative"
+                            : "exec-eq-cell"
+                      }
+                    >
                       <span className="exec-eq-label">{meta.deductedLabel}</span>
                       <strong className="exec-eq-val">{deducted.primary}</strong>
                       {deducted.secondary ? <span className="exec-eq-sub">{deducted.secondary}</span> : null}

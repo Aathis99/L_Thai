@@ -379,6 +379,9 @@ test("Final Review Important #2 & #3: PipelineSection formats negative reversals
   assert.doesNotMatch(html, /-2 ตร\.ม\./);
   assert.match(html, /\+50 แผ่น/);
   assert.match(html, /2 ตร\.ม\./);
+  // Positive upward adjustment in deducted column should use positive (green) tone, not negative (red)
+  assert.match(html, /class="exec-eq-cell positive"><span class="exec-eq-label">± ปรับยอด<\/span><strong class="exec-eq-val">\+50 กก\.<\/strong>/);
+  assert.doesNotMatch(html, /class="exec-eq-cell negative"><span class="exec-eq-label">± ปรับยอด<\/span><strong class="exec-eq-val">\+50 กก\.<\/strong>/);
 
   // Re-graded Important #3: MASTER.md disallows readable text <= 12px
   const css = readFileSync(fileURLToPath(new URL("../src/app/globals.css", import.meta.url)), "utf8");
