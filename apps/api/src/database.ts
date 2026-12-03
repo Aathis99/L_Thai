@@ -1,5 +1,6 @@
 import {migrateRawClay,rawClayPermissions} from './raw-clay/schema.js';
 import {migrateStock,stockPermissions} from './stock/schema.js';
+import {executivePermissions} from './executive/time.js';
 import pg from 'pg';
 import { migrateColorChart } from './color-chart/schema.js';
 import { migratePressing } from './pressing/schema.js';
@@ -40,6 +41,7 @@ export const PERMISSIONS: Record<string,string> = {
   ...colorChartPermissions,
   ...finishingPermissions,
   ...stockPermissions,
+  ...executivePermissions,
 };
 export const baselineRoles = [
   { id: 1, name: 'ผู้ดูแลระบบ', permissions: Object.keys(PERMISSIONS) },
@@ -55,7 +57,7 @@ export async function grantAdminProductionPermissions(db: Db): Promise<void> {
   const admin = await one(db, 'SELECT permissions FROM roles WHERE id=1');
   if (!admin) return;
   const permissions: string[] = JSON.parse(admin.permissions);
-  const missing = Object.keys({ ...rawClayPermissions, ...pressingPermissions, ...colorChartPermissions, ...finishingPermissions, ...stockPermissions })
+  const missing = Object.keys({ ...rawClayPermissions, ...pressingPermissions, ...colorChartPermissions, ...finishingPermissions, ...stockPermissions, ...executivePermissions })
     .filter(permission => !permissions.includes(permission));
   if (missing.length)
     await db.query('UPDATE roles SET permissions=$1 WHERE id=1', [JSON.stringify([...permissions, ...missing])]);

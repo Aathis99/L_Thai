@@ -47,7 +47,7 @@ export function matchesEmployeeFilter(
   return true;
 }
 
-export type NavGroupId = "production" | "master" | "people";
+export type NavGroupId = "executive" | "production" | "master" | "people";
 export type CollapsedNavGroups = Record<NavGroupId, boolean>;
 
 export function defaultCollapsedNavGroups(
@@ -55,6 +55,7 @@ export function defaultCollapsedNavGroups(
   hasProductionGroup: boolean,
 ): CollapsedNavGroups {
   return {
+    executive: false,
     production: false,
     master: false,
     people: hasProductionGroup && activeGroupId !== "people",
@@ -70,6 +71,7 @@ export function readCollapsedNavGroups(
     const parsed = JSON.parse(raw) as Record<string, unknown> | null;
     if (!parsed || typeof parsed !== "object") return fallback;
     return {
+      executive: typeof parsed.executive === "boolean" ? parsed.executive : fallback.executive,
       production: typeof parsed.production === "boolean" ? parsed.production : fallback.production,
       master: typeof parsed.master === "boolean" ? parsed.master : fallback.master,
       people: typeof parsed.people === "boolean" ? parsed.people : fallback.people,

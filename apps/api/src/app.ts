@@ -17,6 +17,7 @@ import {
 } from "./database.js";
 import { COLOR_CHART_IMAGE_PATH, handleColorChartRoute } from "./color-chart/routes.js";
 import { STOCK_ITEM_IMAGE_PATH, handleStockRoute } from "./stock/routes.js";
+import { handleExecutiveRoute } from "./executive/routes.js";
 import { handlePressingRoute } from "./pressing/routes.js";
 import { handleFinishingRoute } from "./finishing/routes.js";
 import { handleKilnPrototype } from "./kiln-prototype/routes.js";
@@ -278,6 +279,10 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
     if (
       (path === "/stock" || path.startsWith("/stock/")) &&
       (await handleStockRoute(req, res, routeAccess("stock.read")))
+    ) return;
+    if (
+      (path === "/executive" || path.startsWith("/executive/")) &&
+      (await handleExecutiveRoute(req, res, routeAccess("executive.read")))
     ) return;
     if (path === "/me" && method === "GET")
       return void res.json({ user, permissions: PERMISSIONS });
