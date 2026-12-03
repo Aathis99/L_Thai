@@ -1,17 +1,21 @@
 "use client";
 
-import { useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
+import { useDebouncedValue } from '../../lib/pagination';
+import type { Api } from '../../lib/types';
 import { Field } from '../fields';
 import { NumberInput } from '../kiln-prototype/forms';
 import {
   type Command,
   type Data,
+  type Source,
   fieldNumber as n,
   fieldText as t,
   outcomeNames,
   qty,
 } from '../kiln-prototype/types';
 import { Card, Facts, Modal, Section } from '../pressing/shared';
+import { PaginationBar } from '../ui/pagination';
 
 interface RepairTarget {
   qcId: number;
@@ -21,15 +25,30 @@ interface RepairTarget {
   currentReady: number;
 }
 
+interface PagedRepairRow {
+  source: Source;
+  qcId: number;
+  kind: 'underfired' | 'touchup';
+  qcAt: string;
+  totalPieces: number;
+  readyPieces: number;
+  usedPieces: number;
+  waitingPrepare: number;
+  waitingFire: number;
+}
+
 export function QcRepairTab({
-  data,
+  api,
+  reloadNonce = 0,
   busy,
   canQc,
   canCorrect,
   onMutate,
   onOpenFiringPlanner,
 }: {
+  api: Api;
   data: Data;
+  reloadNonce?: number;
   busy: boolean;
   canQc: boolean;
   canCorrect: boolean;
@@ -37,19 +56,37 @@ export function QcRepairTab({
   onOpenFiringPlanner?: () => void;
 }) {
   const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 250);
+  const [onlyPending, setOnlyPending] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [rows, setRows] = useState<PagedRepairRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [readyTarget, setReadyTarget] = useState<RepairTarget | null>(null);
   const [correctTarget, setCorrectTarget] = useState<RepairTarget | null>(null);
 
-  const qcMap = useMemo(() => new Map(data.state.qcs.map((q) => [q.id, q])), [data.state.qcs]);
+  useEffect(() => { setPage(1); }, [debouncedQuery, onlyPending, pageSize]);
 
-  const repairs = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return data.sources.filter((s) => {
-      if (!s.sourceId.startsWith('repair:')) return false;
-      if (!q) return true;
-      return `${s.reference} ${s.name} ${s.color} ${s.code} ${s.sourceId}`.toLowerCase().includes(q);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize),
+      onlyPending: String(onlyPending),
     });
-  }, [data.sources, query]);
+    if (debouncedQuery.trim()) params.set('q', debouncedQuery.trim());
+    api<{ items: PagedRepairRow[]; total: number }>(`/kiln/repairs?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        setRows(res.items);
+        setTotal(res.total);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [api, page, pageSize, onlyPending, debouncedQuery, reloadNonce]);
 
   return (
     <div className="kiln-modal-stack">
@@ -60,6 +97,10 @@ export function QcRepairTab({
           onChange={(e) => setQuery(e.target.value)}
           placeholder="พิมพ์รหัสออเดอร์ สินค้า หรือสี…"
         />
+        <label className="check-line">
+          <input type="checkbox" checked={onlyPending} onChange={(e) => setOnlyPending(e.target.checked)} />
+          <span>แสดงเฉพาะงานที่ยังมียอดรอซ่อม/รอเผาซ้ำ</span>
+        </label>
         {onOpenFiringPlanner ? (
           <button type="button" className="button secondary" onClick={onOpenFiringPlanner}>
             ไปหน้า วางแผนงานเตา เพื่อจองเผาซ้ำ
@@ -67,16 +108,13 @@ export function QcRepairTab({
         ) : null}
       </div>
 
-      <Section title="คิวซ่อมและของพร้อมกลับเข้าเตา (ไม่สุก / แต้ม)">
-        {repairs.length > 0 ? (
+      <Section title={`คิวซ่อมและของพร้อมกลับเข้าเตา (${qty(total)} รายการ)`}>
+        {rows.length > 0 ? (
+          <>
           <div className="pressing-cards">
-            {repairs.map((s) => {
-              const [, qcIdStr, kindRaw] = s.sourceId.split(':');
-              const qcId = Number(qcIdStr);
-              const kind = kindRaw as 'underfired' | 'touchup';
-              const q = qcMap.get(qcId);
-              if (!q) return null;
-              const waitingPrepare = q.counts[kind] - s.sourceReady;
+            {rows.map((row) => {
+              const s = row.source;
+              const { qcId, kind, totalPieces, readyPieces, usedPieces, waitingPrepare } = row;
               const title = `${s.code} · ผลคัด #${qcId} · ${outcomeNames[kind]}`;
 
               return (
@@ -96,15 +134,15 @@ export function QcRepairTab({
                               qcId,
                               kind,
                               title,
-                              totalSent: q.counts[kind],
-                              currentReady: s.sourceReady,
+                              totalSent: totalPieces,
+                              currentReady: readyPieces,
                             })
                           }
                         >
                           ยืนยันพร้อมกลับเข้าเตา
                         </button>
                       ) : null}
-                      {canCorrect && canQc && s.sourceReady > 0 ? (
+                      {canCorrect && canQc && readyPieces > 0 ? (
                         <button
                           type="button"
                           className="button warning kiln-sm-btn"
@@ -114,8 +152,8 @@ export function QcRepairTab({
                               qcId,
                               kind,
                               title,
-                              totalSent: q.counts[kind],
-                              currentReady: s.sourceReady,
+                              totalSent: totalPieces,
+                              currentReady: readyPieces,
                             })
                           }
                         >
@@ -139,19 +177,30 @@ export function QcRepairTab({
                   </p>
                   <Facts
                     values={{
-                      ผลคัดส่งซ่อม: qty(q.counts[kind]),
+                      ผลคัดส่งซ่อม: qty(totalPieces),
                       ยังรอเตรียม: qty(waitingPrepare),
-                      ยืนยันพร้อมสะสม: qty(s.sourceReady),
+                      ยืนยันพร้อมสะสม: qty(readyPieces),
                       พร้อมยังไม่กัน: qty(s.available),
-                      'กัน/เข้าเผาซ้ำแล้ว': qty(s.sourceUsed),
+                      'กัน/เข้าเผาซ้ำแล้ว': qty(usedPieces),
                     }}
                   />
                 </Card>
               );
             })}
           </div>
+          <PaginationBar
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            pageSizeOptions={[20, 40, 60]}
+            unitLabel="รายการ"
+            loading={loading}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
+          </>
         ) : (
-          <p className="helper">ยังไม่มีคิวงานไม่สุกหรือแต้มที่รอซ่อม/เผาซ้ำ</p>
+          <p className="helper">{loading ? 'กำลังโหลดคิวงานซ่อม…' : 'ยังไม่มีคิวงานไม่สุกหรือแต้มที่รอซ่อม/เผาซ้ำ'}</p>
         )}
         <p className="helper">
           เมื่อยืนยันพร้อมกลับเข้าเตาแล้ว รายการจะไปปรากฏเป็นต้นทางรหัส ODP/OSP ในหน้า <strong>งานเตา → วางแผน</strong> โดยอัตโนมัติ

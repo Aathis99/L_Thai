@@ -1,7 +1,7 @@
 import type {Request,Response} from 'express';
 import type {SessionRouteAccess} from '../app.js';
 import {fail} from '../auth.js';
-import {readRoundImage,readWorkflow,saveWorkflow} from './store.js';
+import {getQcDocumentDetail,listKilnEvents,listKilnRepairs,listKilnRounds,listQcAllocations,listQcDocuments,readRoundImage,readWorkflow,saveWorkflow} from './store.js';
 const permissions:Record<string,string>={
  plan:'finishing.fire',reserve:'finishing.fire',move:'finishing.fire',cancel:'finishing.fire',
  'rail-ready':'finishing.fire',start:'finishing.fire',stop:'finishing.fire',withdraw:'finishing.fire',unload:'finishing.fire',log:'finishing.fire',
@@ -12,7 +12,14 @@ const permissions:Record<string,string>={
 Object.assign(permissions,{'qc-document-open':'finishing.qc','qc-draft-save':'finishing.qc','qc-draft-delete':'finishing.qc','qc-draft-confirm':'finishing.qc','qc-document-correct':'finishing.correct','qc-document-issue':'finishing.read'});
 export async function handleKilnWorkflow(req:Request,res:Response,access:SessionRouteAccess){
  access.require('finishing.read');
- if(req.method==='GET'&&req.path==='/kiln/state'){res.json(await readWorkflow(access.db));return true;}
+ if(req.method==='GET'&&req.path==='/kiln/state'){res.json(await readWorkflow(access.db,{view:typeof req.query.view==='string'?req.query.view:undefined}));return true;}
+ if(req.method==='GET'&&req.path==='/kiln/rounds'){res.json(await listKilnRounds(access.db,req.query));return true;}
+ if(req.method==='GET'&&req.path==='/kiln/events'){res.json(await listKilnEvents(access.db,req.query));return true;}
+ if(req.method==='GET'&&req.path==='/kiln/qc-documents'){res.json(await listQcDocuments(access.db,req.query));return true;}
+ const qcDocMatch=req.path.match(/^\/kiln\/qc-documents\/([1-9]\d*)$/);
+ if(req.method==='GET'&&qcDocMatch){res.json(await getQcDocumentDetail(access.db,Number(qcDocMatch[1])));return true;}
+ if(req.method==='GET'&&req.path==='/kiln/qc-allocations'){res.json(await listQcAllocations(access.db,req.query));return true;}
+ if(req.method==='GET'&&req.path==='/kiln/repairs'){res.json(await listKilnRepairs(access.db,req.query));return true;}
  const imageMatch=req.path.match(/^\/kiln\/images\/([1-9]\d*)$/);
  if(req.method==='GET'&&imageMatch){
   const bytes=await readRoundImage(access.db,Number(imageMatch[1]));

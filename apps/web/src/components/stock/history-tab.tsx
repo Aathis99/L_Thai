@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { splitAlertCopy } from "../../lib/alerts";
+import { resolveQuickRange, useDebouncedValue, type QuickRangePreset } from "../../lib/pagination";
 import {
   formatStockQty,
   formatStockTime,
@@ -11,6 +12,7 @@ import {
 import type { Api } from "../../lib/types";
 import { InlineAlert } from "../alert/inline-alert";
 import { Section } from "../pressing/shared";
+import { PaginationBar, QuickRangeBar } from "../ui/pagination";
 
 const MOVE_TYPE_LABELS = {
   in: "รับเข้า",
@@ -32,13 +34,21 @@ export default function StockHistoryTab({
   canManage: boolean;
   onVoid: (movement: UnifiedStockMovement) => void;
 }) {
+  const initialRange = resolveQuickRange("30d");
   const [scope, setScope] = useState<"all" | "general" | "finished">("all");
   const [typeFilter, setTypeFilter] = useState("");
   const [categoryId, setCategoryId] = useState("");
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 250);
   const [includeVoided, setIncludeVoided] = useState(false);
+  const [rangePreset, setRangePreset] = useState<QuickRangePreset>("30d");
+  const [from, setFrom] = useState(initialRange.from);
+  const [to, setTo] = useState(initialRange.to);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
 
   const [items, setItems] = useState<UnifiedStockMovement[]>([]);
+  const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const ticketRef = useRef(0);
@@ -51,13 +61,19 @@ export default function StockHistoryTab({
       const params = new URLSearchParams({
         scope,
         include_voided: includeVoided ? "true" : "false",
-        limit: "250",
+        page: String(page),
+        pageSize: String(pageSize),
       });
       if (typeFilter) params.set("type", typeFilter);
       if (categoryId && scope !== "finished") params.set("category_id", categoryId);
-      if (query.trim()) params.set("q", query.trim());
-      const res = await api<{ items: UnifiedStockMovement[] }>(`/stock/movements?${params.toString()}`);
-      if (ticket === ticketRef.current) setItems(res.items);
+      if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
+      if (from) params.set("from", from);
+      if (to) params.set("to", to);
+      const res = await api<{ items: UnifiedStockMovement[]; total?: number }>(`/stock/movements?${params.toString()}`);
+      if (ticket === ticketRef.current) {
+        setItems(res.items);
+        setTotal(res.total ?? res.items.length);
+      }
     } catch (cause) {
       if (ticket === ticketRef.current) {
         setError(cause instanceof Error ? cause.message : "โหลดประวัติรับ–เบิกไม่สำเร็จ");
@@ -65,7 +81,7 @@ export default function StockHistoryTab({
     } finally {
       if (ticket === ticketRef.current) setLoading(false);
     }
-  }, [api, categoryId, includeVoided, query, scope, typeFilter]);
+  }, [api, categoryId, debouncedQuery, from, includeVoided, page, pageSize, scope, to, typeFilter]);
 
   useEffect(() => {
     void load();
@@ -76,13 +92,24 @@ export default function StockHistoryTab({
 
   return (
     <Section
-      title={`ประวัติรับเข้า–เบิกออก–ปรับยอด (${items.length} รายการ)`}
+      title={`ประวัติรับเข้า–เบิกออก–ปรับยอด (${total.toLocaleString("th-TH")} รายการ)`}
       action={
         <button type="button" className="button secondary" disabled={loading} onClick={() => void load()}>
           โหลดประวัติใหม่
         </button>
       }
     >
+      <QuickRangeBar
+        preset={rangePreset}
+        from={from}
+        to={to}
+        onChange={(next) => {
+          setRangePreset(next.preset);
+          setFrom(next.from);
+          setTo(next.to);
+          setPage(1);
+        }}
+      />
       <div className="stock-toolbar">
         <label className="search stock-search-box">
           <span aria-hidden="true">
@@ -95,18 +122,35 @@ export default function StockHistoryTab({
             aria-label="ค้นหาประวัติรับเบิก"
             placeholder="ค้นหาชื่อสินค้า รหัส พนักงาน แผนก หรือเลขอ้างอิง…"
             value={query}
-            onChange={(event) => setQuery(event.target.value)}
+            onChange={(event) => {
+              setQuery(event.target.value);
+              setPage(1);
+            }}
           />
         </label>
 
         <div className="stock-select-filters">
-          <select aria-label="ขอบเขตประวัติ" value={scope} onChange={(event) => setScope(event.target.value as any)}>
+          <select
+            aria-label="ขอบเขตประวัติ"
+            value={scope}
+            onChange={(event) => {
+              setScope(event.target.value as "all" | "general" | "finished");
+              setPage(1);
+            }}
+          >
             <option value="all">ทุกคลัง (ทั่วไป + กระเบื้อง)</option>
             <option value="general">เฉพาะคลังทั่วไป</option>
             <option value="finished">เฉพาะสต็อกกระเบื้อง</option>
           </select>
 
-          <select aria-label="ประเภทเคลื่อนไหว" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
+          <select
+            aria-label="ประเภทเคลื่อนไหว"
+            value={typeFilter}
+            onChange={(event) => {
+              setTypeFilter(event.target.value);
+              setPage(1);
+            }}
+          >
             <option value="">ทุกประเภท</option>
             <option value="in">รับเข้า</option>
             <option value="out">เบิกออก</option>
@@ -115,7 +159,14 @@ export default function StockHistoryTab({
           </select>
 
           {scope !== "finished" ? (
-            <select aria-label="กรองหมวดหมู่" value={categoryId} onChange={(event) => setCategoryId(event.target.value)}>
+            <select
+              aria-label="กรองหมวดหมู่"
+              value={categoryId}
+              onChange={(event) => {
+                setCategoryId(event.target.value);
+                setPage(1);
+              }}
+            >
               <option value="">ทุกหมวดหมู่</option>
               {categories.map((cat) => (
                 <option key={cat.id} value={cat.id}>{cat.name}</option>
@@ -127,7 +178,10 @@ export default function StockHistoryTab({
             <input
               type="checkbox"
               checked={includeVoided}
-              onChange={(event) => setIncludeVoided(event.target.checked)}
+              onChange={(event) => {
+                setIncludeVoided(event.target.checked);
+                setPage(1);
+              }}
             />
             <span>รวมรายการที่ยกเลิก</span>
           </label>
@@ -222,6 +276,18 @@ export default function StockHistoryTab({
           </table>
         </div>
       )}
+      <PaginationBar
+        page={page}
+        pageSize={pageSize}
+        total={total}
+        pageSizeOptions={[25, 50, 100]}
+        loading={loading}
+        onPageChange={setPage}
+        onPageSizeChange={(next) => {
+          setPageSize(next);
+          setPage(1);
+        }}
+      />
     </Section>
   );
 }

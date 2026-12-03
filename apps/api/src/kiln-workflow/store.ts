@@ -1,9 +1,9 @@
 import pg from 'pg';
 import {createHash} from 'node:crypto';
 import {fail,text} from '../auth.js';
-import {all,one,transaction,audit,type Db} from '../database.js';
+import {all,one,audit,type Db} from '../database.js';
 import {listSources,setRange} from '../finishing/firing.js';
-import {transition,sources,summarize,rootItem,loadById,normalizeKilnState,type Grade,type Item,type Model,type Command} from '../kiln-prototype/model.js';
+import {buildStateIndex,transition,sources,summarize,rootItem,loadById,normalizeKilnState,type Grade,type Item,type Model,type Command} from '../kiln-prototype/model.js';
 import {differences} from '../kiln-prototype/store.js';
 import {encodeImage} from '../raw-clay/images.js';
 import {assertMeshSources,meshState} from '../tile-catalog/mesh.js';
@@ -50,20 +50,30 @@ async function catalog(db:Db):Promise<LiveItem[]>{
   LEFT JOIN kiln_order_grade_policies p ON p.order_id=o.id ORDER BY o.id`);
  const ready=await listSources(db),held=await all(db,`SELECT s.order_id,sum(d.pieces)::integer pieces
   FROM kiln_workflow_debits d JOIN kiln_workflow_sources s ON s.source_id=d.source_id GROUP BY s.order_id`);
+ const readyByOrder=new Map<number,typeof ready>();
+ for(const v of ready){let arr=readyByOrder.get(v.order_id);if(!arr){arr=[];readyByOrder.set(v.order_id,arr);}arr.push(v);}
+ const heldByOrder=new Map<number,number>(held.map(h=>[h.order_id,Number(h.pieces??0)]));
+ const todayStr=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',dateStyle:'short'}).format(new Date());
  return orders.map(o=>{
-  const batches=ready.filter(v=>v.order_id===o.id);
+  const batches=readyByOrder.get(o.id)??[];
   const existingAccepted:Grade[]=Array.isArray(o.accepted)?o.accepted:[];
   const accepted:Grade[]=o.purpose==='customer'
    ?(existingAccepted.includes('A+')?existingAccepted:['A+',...existingAccepted])
    :existingAccepted;
   const atmosphere=o.color_atmosphere==='O'||o.color_atmosphere==='R'?o.color_atmosphere:null;
+  let earliestReadyOn=todayStr;
+  let waitingSum=0;
+  for(const b of batches){
+   waitingSum+=Number(b.waiting_pieces);
+   if(b.ready_on&&(earliestReadyOn===todayStr||b.ready_on<earliestReadyOn))earliestReadyOn=b.ready_on;
+  }
   return {id:'order:'+o.id,orderKey:'order:'+o.id,orderId:o.id,typeId:o.type_id,colorId:o.color_id,
    reference:o.customer_reference||`สั่งเก็บสต็อก #${o.id}`,name:o.product_snapshot?`${o.product_snapshot.product_code} · ${o.product_snapshot.name}${o.requires_mesh?' · ติดตาข่าย':''}`:`${o.width??''}×${o.length??''} ${o.name??''}`.trim(),
    productId:o.product_id,productName:o.product_snapshot?.name??null,productCode:o.product_snapshot?.product_code??null,requiresMesh:o.requires_mesh,clayColor:o.production_clay_color,clayTypeId:o.clay_type_id,clayColorId:o.clay_color_id,
    clay:o.production_clay??o.type_clay,color:o.color_name??'',purpose:o.purpose,
    target:Math.max(0,(o.customer_pieces??o.target_pieces)-o.legacy_ready),rate:Number(o.pieces_per_sqm??o.type_rate??0),
-   ready:batches.reduce((n,b)=>n+Number(b.waiting_pieces),0)+(held.find(h=>h.order_id===o.id)?.pieces??0),
-   readyOn:batches.map(b=>b.ready_on).sort()[0]??new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',dateStyle:'short'}).format(new Date()),
+   ready:waitingSum+(heldByOrder.get(o.id)??0),
+   readyOn:batches.length?earliestReadyOn:todayStr,
    clayRange:o.clay_min?[o.clay_min,o.clay_max]:undefined,colorRange:o.color_min?[o.color_min,o.color_max]:undefined,
    shapeRange:o.shape_min?[o.shape_min,o.shape_max]:undefined,
    colorTempMin:o.color_temp_min!==null&&o.color_temp_min!==undefined?Number(o.color_temp_min):null,
@@ -72,21 +82,265 @@ async function catalog(db:Db):Promise<LiveItem[]>{
    accepted,synthetic:false};
  });
 }
-async function readLocked(db:Db){
- const row=await one(db,'SELECT revision,state FROM kiln_workflow_state WHERE id=1');
- const state:Model=normalizeKilnState({...row.state,items:await catalog(db)});
- const events=await all(db,`SELECT id,revision,actor,recorded_at,payload->'command' command,before_state,after_state FROM kiln_workflow_events ORDER BY id DESC LIMIT 100`);
- const summary=summarize(state),mesh=await meshState(db);
+function parsePageParams(q:Record<string,any>,defaultSize:number,maxSize=100){
+ const page=Math.max(1,Math.trunc(Number(q.page)||1));
+ const pageSize=Math.min(maxSize,Math.max(1,Math.trunc(Number(q.pageSize)||defaultSize)));
+ const from=typeof q.from==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(q.from)?q.from:'';
+ const to=typeof q.to==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(q.to)?q.to:'';
+ const search=String(q.q??q.search??'').trim().toLowerCase();
+ return {page,pageSize,from,to,search};
+}
+function bkkDateOf(iso:string|undefined|null){
+ if(!iso)return '';
+ if(iso.length>=16&&iso.endsWith('+07:00'))return iso.slice(0,10);
+ const ms=Date.parse(iso);
+ return Number.isFinite(ms)?new Date(ms+25_200_000).toISOString().slice(0,10):'';
+}
+async function loadState(db:Db){
+ const [row,items]=await Promise.all([
+  one(db,'SELECT revision,state FROM kiln_workflow_state WHERE id=1'),
+  catalog(db),
+ ]);
+ const state:Model=normalizeKilnState({...row.state,items});
+ const idx=buildStateIndex(state);
+ return {revision:row.revision as number,state,idx};
+}
+function computeQcKpi(state:Model,idx:ReturnType<typeof buildStateIndex>,candidatesCount:number){
+ let draftDocs=0,pendingAllocations=0,pendingRepairs=0,completedRounds=0;
+ for(const r of state.rounds)if(r.unloadedAt)completedRounds++;
+ for(const d of state.qcDocuments??[]){if(d.entries.some(e=>e.status==='draft'))draftDocs++;}
+ for(const q of state.qcs){
+  const aPlus=q.counts['A+']??0;
+  if(aPlus>0){
+   const used=(idx.allocsByQcGrade.get(`${q.id}:A+`)??[]).reduce((n,a)=>n+a.pieces,0);
+   if(aPlus-used>0)pendingAllocations++;
+  }
+  for(const k of ['underfired','touchup'] as const){
+   const totalRepair=q.counts[k]??0;
+   if(totalRepair>0){
+    const used=idx.usedBySource.get(`repair:${q.id}:${k}`)??0;
+    if(totalRepair-used>0)pendingRepairs++;
+   }
+  }
+ }
+ return {pendingCandidates:candidatesCount,draftDocs,pendingAllocations,pendingRepairs,totalDocs:(state.qcDocuments??[]).length,totalCompletedRounds:completedRounds};
+}
+async function readLocked(db:Db,options?:{view?:string}){
+ const {revision,state,idx}=await loadState(db);
+ const isSlim=options?.view==='active';
+ const [events,mesh,meshAllocated,workers]=await Promise.all([
+  isSlim
+   ? Promise.resolve([])
+   : all(db,`SELECT id,revision,actor,recorded_at,payload->'command' command,coalesce(changes,'[]'::jsonb) changes FROM kiln_workflow_events ORDER BY id DESC LIMIT 100`),
+  meshState(db),
+  one(db,`SELECT coalesce(sum(a.pieces),0)::integer pieces FROM kiln_workflow_allocations a JOIN pressing_orders o ON o.id=a.order_id WHERE o.requires_mesh AND a.destination='order'`),
+  qcWorkers(db),
+ ]);
+ const summary=summarize(state);
  const meshOrders=new Set(mesh.orders.map(o=>o.id));
- const meshAllocated=await one(db,`SELECT coalesce(sum(a.pieces),0)::integer pieces FROM kiln_workflow_allocations a JOIN pressing_orders o ON o.id=a.order_id WHERE o.requires_mesh AND a.destination='order'`);
  const completedWorkflow=mesh.entries.filter(e=>!e.voided_at&&meshOrders.has(e.order_id)).flatMap(e=>e.lines).filter(l=>l.key.startsWith('workflow:')).reduce((n,l)=>n+l.pieces,0);
  summary.orderReady=Math.max(0,summary.orderReady-meshAllocated.pieces)+completedWorkflow;
- return {revision:row.revision as number,catalogVersion:catalogVersion(state.items),state,summary,sources:sources(state),copiedItems:[] as Item[],
-  qcWorkers:await qcWorkers(db),qcCandidates:documentCandidates(state),qcReports:Object.fromEntries((state.qcDocuments??[]).map(doc=>[doc.id,documentReport(state,doc)])),
-  history:events.map(({before_state,after_state,...event})=>({...event,changes:differences(before_state,after_state)}))};
+ const allSources=sources(state,idx);
+ const candidates=documentCandidates(state,idx);
+ const qcKpi=computeQcKpi(state,idx,candidates.length);
+ const orderAllocatedMap=Object.fromEntries(idx.orderAllocatedByKey.entries());
+ const catVer=catalogVersion(state.items);
+ if(isSlim){
+  const cutoffDate=new Date(Date.now()+25_200_000-14*86_400_000).toISOString().slice(0,10);
+  const activeRounds=state.rounds.filter(r=>!r.unloadedAt);
+  const activeRes=state.reservations.filter(r=>r.status==='reserved');
+  const activeResPlanIds=new Set(activeRes.map(r=>r.planId));
+  const usedByPlan=new Map<number,number>();
+  for(const r of state.reservations)if(r.status!=='cancelled')usedByPlan.set(r.planId,(usedByPlan.get(r.planId)??0)+r.pieces);
+  const activePlans=state.plans.filter(p=>!p.cancelled&&(p.date>=cutoffDate||activeResPlanIds.has(p.id)||p.pieces>(usedByPlan.get(p.id)??0)));
+  const activeSources=allSources.filter(s=>s.available>0||activeRes.some(r=>r.sourceId===s.sourceId)||activePlans.some(p=>p.sourceId===s.sourceId));
+  const neededItemIds=new Set<string>();
+  for(const s of activeSources)neededItemIds.add(s.id);
+  for(const r of activeRounds)for(const l of r.loads)neededItemIds.add(rootItem(state,l.sourceId,new Set(),idx).id);
+  for(const c of candidates)for(const l of c.loads)neededItemIds.add(rootItem(state,l.sourceId,new Set(),idx).id);
+  const slimState:Model={
+   ...state,
+   items:state.items.filter(i=>neededItemIds.has(i.id)),
+   plans:activePlans,
+   reservations:activeRes,
+   rounds:activeRounds,
+   qcs:[],
+   allocations:[],
+   qcDocuments:[],
+  };
+  return {revision,catalogVersion:catVer,state:slimState,summary,sources:activeSources,copiedItems:[] as Item[],
+   qcWorkers:workers,qcCandidates:candidates,qcReports:{} as Record<number,ReturnType<typeof documentReport>>,
+   history:[] as any[],qcKpi,orderAllocatedMap};
+ }
+ return {revision,catalogVersion:catVer,state,summary,sources:allSources,copiedItems:[] as Item[],
+  qcWorkers:workers,qcCandidates:candidates,qcReports:Object.fromEntries((state.qcDocuments??[]).map(doc=>[doc.id,documentReport(state,doc,idx)])),
+  history:events.map((event:any)=>({...event,changes:Array.isArray(event.changes)?event.changes:[]})),qcKpi,orderAllocatedMap};
 }
-export function readWorkflow(db:Db):ReturnType<typeof readLocked>{
- return db instanceof pg.Pool?transaction(db,client=>readLocked(client)):readLocked(db);
+export function readWorkflow(db:Db,options?:{view?:string}):ReturnType<typeof readLocked>{
+ // Read-only MVCC snapshot: never acquire the global write advisory lock for reads.
+ return readLocked(db,options);
+}
+export async function listKilnRounds(db:Db,q:Record<string,any>){
+ const {page,pageSize,from,to,search}=parsePageParams(q,15,100);
+ const kilnId=q.kilnId&&/^[1-9]\d*$/.test(String(q.kilnId))?Number(q.kilnId):null;
+ const {state,idx}=await loadState(db);
+ const completed=state.rounds.filter(r=>{
+  if(!r.unloadedAt)return false;
+  if(kilnId!==null&&r.kilnId!==kilnId)return false;
+  const d=bkkDateOf(r.unloadedAt)||bkkDateOf(r.startedAt);
+  if(from&&d<from)return false;
+  if(to&&d>to)return false;
+  if(search){
+   const hay=[`เตา ${r.kilnId}`,String(r.id),r.unloadSummary?.note??'',...r.loads.map(l=>{
+    const it=idx.itemById.get(l.sourceId)??(l.sourceId.startsWith('repair:')?rootItem(state,l.sourceId,new Set(),idx):undefined);
+    return it?`${it.reference} ${it.name} ${it.clay} ${it.color}`:l.sourceId;
+   })].join(' ').toLowerCase();
+   if(!hay.includes(search))return false;
+  }
+  return true;
+ }).sort((a,b)=>(b.unloadedAt??'').localeCompare(a.unloadedAt??'')||b.id-a.id);
+ const total=completed.length;
+ const slice=completed.slice((page-1)*pageSize,page*pageSize);
+ const itemMeta:Record<string,{reference:string;name:string;clay:string;color:string;rate:number;purpose:string}>={};
+ for(const r of slice)for(const l of r.loads){
+  if(itemMeta[l.sourceId])continue;
+  const it=rootItem(state,l.sourceId,new Set(),idx);
+  itemMeta[l.sourceId]={reference:it.reference,name:it.name,clay:it.clay,color:it.color,rate:it.rate,purpose:it.purpose};
+ }
+ return {items:slice,itemMeta,total,page,pageSize,totalPages:Math.max(1,Math.ceil(total/pageSize))};
+}
+export async function listKilnEvents(db:Db,q:Record<string,any>){
+ const {page,pageSize,from,to,search}=parsePageParams(q,25,100);
+ const where:string[]=[];
+ const values:unknown[]=[];
+ if(from){values.push(`${from}T00:00:00+07:00`);where.push(`recorded_at >= $${values.length}`);}
+ if(to){values.push(`${to}T23:59:59.999+07:00`);where.push(`recorded_at <= $${values.length}`);}
+ if(search){values.push(`%${search}%`);where.push(`(lower(actor) LIKE $${values.length} OR lower(coalesce(payload->'command'->>'op','')) LIKE $${values.length})`);}
+ const whereSql=where.length?`WHERE ${where.join(' AND ')}`:'';
+ const countRow=await one(db,`SELECT count(*)::integer AS total FROM kiln_workflow_events ${whereSql}`,values);
+ const total=Number(countRow?.total??0);
+ const offset=(page-1)*pageSize;
+ const rows=await all(db,`SELECT id,revision,actor,recorded_at,payload->'command' AS command,coalesce(changes,'[]'::jsonb) AS changes FROM kiln_workflow_events ${whereSql} ORDER BY id DESC LIMIT $${values.length+1} OFFSET $${values.length+2}`,[...values,pageSize,offset]);
+ return {items:rows,total,page,pageSize,totalPages:Math.max(1,Math.ceil(total/pageSize))};
+}
+export async function listQcDocuments(db:Db,q:Record<string,any>){
+ const {page,pageSize,from,to,search}=parsePageParams(q,25,100);
+ const kilnFilter=String(q.kiln??'').trim();
+ const statusFilter=String(q.status??'').trim();
+ const {state,idx}=await loadState(db);
+ const kilnNames=new Map(state.kilns.map(k=>[k.id,k.name]));
+ const docs=[...(state.qcDocuments??[])].sort((a,b)=>b.id-a.id).filter(doc=>{
+  const round=idx.roundById.get(doc.roundId);
+  const kName=round?(kilnNames.get(round.kilnId)??`เตา ${round.kilnId}`):'';
+  if(kilnFilter&&kName!==kilnFilter)return false;
+  const d=bkkDateOf(round?.unloadedAt||doc.createdAt);
+  if(from&&d<from)return false;
+  if(to&&d>to)return false;
+  if(search){
+   const hay=[doc.number,kName,...doc.loads.map(l=>`${l.reference} ${l.name} ${l.clay} ${l.color}`)].join(' ').toLowerCase();
+   if(!hay.includes(search))return false;
+  }
+  return true;
+ });
+ // Compute report only when statusFilter requires it or for the final page slice
+ let matched:Array<{doc:typeof docs[number];report:ReturnType<typeof documentReport>}>;
+ if(statusFilter){
+  matched=[];
+  for(const doc of docs){
+   const rep=documentReport(state,doc,idx);
+   const isDraft=rep.draftPieces>0||doc.entries.some(e=>e.status==='draft');
+   const isPending=rep.pending>0;
+   const isReady=rep.ready;
+   if(statusFilter==='draft'&&!isDraft)continue;
+   if(statusFilter==='pending'&&!isPending)continue;
+   if(statusFilter==='ready'&&!isReady)continue;
+   matched.push({doc,report:rep});
+  }
+  const total=matched.length;
+  const pageSlice=matched.slice((page-1)*pageSize,page*pageSize);
+  return {
+   items:pageSlice.map(x=>x.doc),
+   reports:Object.fromEntries(pageSlice.map(x=>[x.doc.id,x.report])),
+   total,page,pageSize,totalPages:Math.max(1,Math.ceil(total/pageSize)),
+  };
+ }
+ const total=docs.length;
+ const slice=docs.slice((page-1)*pageSize,page*pageSize);
+ const reports=Object.fromEntries(slice.map(doc=>[doc.id,documentReport(state,doc,idx)]));
+ return {items:slice,reports,total,page,pageSize,totalPages:Math.max(1,Math.ceil(total/pageSize))};
+}
+export async function getQcDocumentDetail(db:Db,docId:number){
+ const {state,idx}=await loadState(db);
+ const doc=(state.qcDocuments??[]).find(d=>d.id===docId);
+ if(!doc)fail('ไม่พบใบ QC',404);
+ return {document:doc,report:documentReport(state,doc,idx)};
+}
+export async function listQcAllocations(db:Db,q:Record<string,any>){
+ const {page,pageSize,search}=parsePageParams(q,20,100);
+ const onlyPending=String(q.onlyPending??'true')!=='false';
+ const {state,idx}=await loadState(db);
+ const kilnNames=new Map(state.kilns.map(k=>[k.id,k.name]));
+ const rows=[];
+ for(let i=state.qcs.length-1;i>=0;i--){
+  const qc=state.qcs[i];
+  const aPlus=qc.counts['A+']??0;
+  if(aPlus<=0)continue;
+  const allocs=idx.allocsByQcGrade.get(`${qc.id}:A+`)??[];
+  const used=allocs.reduce((n,a)=>n+a.pieces,0);
+  const remaining=Math.max(0,aPlus-used);
+  if(onlyPending&&remaining<=0)continue;
+  const load=idx.loadById.get(qc.loadId);
+  if(!load)continue;
+  const item=rootItem(state,load.sourceId,new Set(),idx);
+  const round=state.rounds.find(r=>r.loads.some(l=>l.id===load.id));
+  const kilnName=round?(kilnNames.get(round.kilnId)??`เตา ${round.kilnId}`):'';
+  if(search){
+   const hay=`${item.reference} ${item.name} ${item.clay} ${item.color} ${kilnName} #${qc.id}`.toLowerCase();
+   if(!hay.includes(search))continue;
+  }
+  rows.push({
+   qc,load,item,roundId:round?.id??null,kiln:kilnName,rail:round?.rail??null,
+   allocations:allocs,allocated:used,remaining,
+   orderAllocated:idx.orderAllocatedByKey.get(item.orderKey)??0,
+  });
+ }
+ const total=rows.length;
+ const slice=rows.slice((page-1)*pageSize,page*pageSize);
+ return {
+  items:slice,
+  stockGrades:state.stockGrades,
+  orderAllocatedMap:Object.fromEntries(idx.orderAllocatedByKey.entries()),
+  total,page,pageSize,totalPages:Math.max(1,Math.ceil(total/pageSize)),
+ };
+}
+export async function listKilnRepairs(db:Db,q:Record<string,any>){
+ const {page,pageSize,search}=parsePageParams(q,20,100);
+ const onlyPending=String(q.onlyPending??'true')!=='false';
+ const {state,idx}=await loadState(db);
+ const allSources=sources(state,idx);
+ const repairSources=allSources.filter(s=>s.sourceId.startsWith('repair:')).reverse();
+ const rows=[];
+ for(const src of repairSources){
+  const match=/^repair:(\d+):(underfired|touchup)$/.exec(src.sourceId);
+  if(!match)continue;
+  const qcId=Number(match[1]);
+  const kind=match[2] as 'underfired'|'touchup';
+  const qc=idx.qcById.get(qcId);
+  const totalPieces=qc?.counts[kind]??0;
+  const readyPieces=src.sourceReady;
+  const usedPieces=src.sourceUsed;
+  const waitingPrepare=Math.max(0,totalPieces-readyPieces);
+  const waitingFire=Math.max(0,readyPieces-usedPieces);
+  if(onlyPending&&waitingPrepare<=0&&waitingFire<=0)continue;
+  if(search){
+   const hay=`${src.reference} ${src.name} ${src.clay} ${src.color} ${kind==='underfired'?'ไม่สุก':'แต้ม'}`.toLowerCase();
+   if(!hay.includes(search))continue;
+  }
+  rows.push({source:src,qcId,kind,qcAt:qc?.at??'',totalPieces,readyPieces,usedPieces,waitingPrepare,waitingFire});
+ }
+ const total=rows.length;
+ const slice=rows.slice((page-1)*pageSize,page*pageSize);
+ return {items:slice,total,page,pageSize,totalPages:Math.max(1,Math.ceil(total/pageSize))};
 }
 export async function readRoundImage(db:Db,imageId:number):Promise<Buffer>{
  const row=await one(db,'SELECT bytes FROM kiln_round_images WHERE id=$1',[imageId]);
@@ -222,8 +476,9 @@ export async function saveWorkflow(db:Db,body:any,actor:Recorder){
  if(await one(db,`SELECT 1 FROM finished_stock_receipts r WHERE r.voided_at IS NULL AND EXISTS (
   SELECT 1 FROM firing_qc_loads x JOIN firing_loads l ON l.id=x.load_id JOIN finishing_order_balances b ON b.id=l.order_id
   WHERE x.qc_id=r.qc_id AND b.missing_pieces>0) LIMIT 1`))fail('ต้องปรับรายการรับสต็อกเดิมก่อนลดจำนวนที่กันให้ออเดอร์',409);
+ const eventChanges=differences({...before,inputOrigins:input.before},{...state,inputOrigins:input.after});
  await db.query('UPDATE kiln_workflow_state SET revision=revision+1,state=$1 WHERE id=1',[JSON.stringify(state)]);
- await db.query(`INSERT INTO kiln_workflow_events(request_id,payload,revision,actor,before_state,after_state) VALUES($1,$2,$3,$4,$5,$6)`,[requestId,JSON.stringify(payload),row.revision+1,actor.username,JSON.stringify({...before,inputOrigins:input.before}),JSON.stringify({...state,inputOrigins:input.after})]);
+ await db.query(`INSERT INTO kiln_workflow_events(request_id,payload,revision,actor,before_state,after_state,changes) VALUES($1,$2,$3,$4,'{}'::jsonb,'{}'::jsonb,$5)`,[requestId,JSON.stringify(payload),row.revision+1,actor.username,JSON.stringify(eventChanges)]);
  await audit(db,actor.username,'งานเตา '+c.op,String(row.revision+1));
- return {...await readLocked(db),replayed:false};
+ return {...await readLocked(db,body.view==='active'?{view:'active'}:undefined),replayed:false};
 }

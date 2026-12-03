@@ -17,20 +17,52 @@ const sections = [
   { id: "production", label: "บันทึกยอด" },
 ] as const;
 
-function PressingKpiStrip({ data }: { data: PressingData }) {
-  const kpi = pressingKpi(data.orders, data.entries);
+type OrdersSummary = {
+  totalOrders: number;
+  shortOrders: number;
+  completeOrders: number;
+  overOrders: number;
+  totalTargetPieces: number;
+  totalPressedPieces: number;
+};
+
+type EntriesSummary = {
+  totalEntries: number;
+  totalPieces: number;
+  todayEntries: number;
+  todayPieces: number;
+};
+
+function PressingKpiStrip({
+  data,
+  ordersSummary,
+  entriesSummary,
+}: {
+  data: PressingData;
+  ordersSummary: OrdersSummary | null;
+  entriesSummary: EntriesSummary | null;
+}) {
+  const fallback = pressingKpi(data.orders, data.entries);
+  const incompleteOrders = ordersSummary ? ordersSummary.shortOrders : fallback.incompleteOrders;
+  const totalOrders = ordersSummary ? ordersSummary.totalOrders : fallback.totalOrders;
+  const totalShortPieces = ordersSummary
+    ? Math.max(0, ordersSummary.totalTargetPieces - ordersSummary.totalPressedPieces)
+    : fallback.totalShortPieces;
+  const todayPieces = entriesSummary ? entriesSummary.todayPieces : fallback.todayPieces;
+  const totalPressedPieces = entriesSummary ? entriesSummary.totalPieces : fallback.totalPressedPieces;
+  const totalEntries = entriesSummary ? entriesSummary.totalEntries : fallback.totalEntries;
   return (
     <section className="clay-kpi-grid" aria-label="สรุปงานปั๊ม">
       <article className="clay-kpi-card">
         <div>
           <div className="clay-kpi-label">ใบสั่งที่ยังไม่ครบยอด</div>
           <div className="clay-kpi-value">
-            {count(kpi.incompleteOrders)}
+            {count(incompleteOrders)}
             <span className="clay-kpi-unit">ใบ</span>
           </div>
-          <div className={`clay-kpi-sub${kpi.incompleteOrders > 0 ? " warn" : ""}`}>
-            {kpi.incompleteOrders > 0
-              ? `ยอดขาดรวม ${count(kpi.totalShortPieces)} แผ่น`
+          <div className={`clay-kpi-sub${incompleteOrders > 0 ? " warn" : ""}`}>
+            {incompleteOrders > 0
+              ? `ยอดขาดรวม ${count(totalShortPieces)} แผ่น`
               : "ครบตามสั่งทุกใบแล้ว"}
           </div>
         </div>
@@ -45,11 +77,11 @@ function PressingKpiStrip({ data }: { data: PressingData }) {
         <div>
           <div className="clay-kpi-label">ยอดปั๊มวันนี้</div>
           <div className="clay-kpi-value">
-            {count(kpi.todayPieces)}
+            {count(todayPieces)}
             <span className="clay-kpi-unit">แผ่น</span>
           </div>
           <div className="clay-kpi-sub">
-            สะสมทั้งหมด {count(kpi.totalPressedPieces)} แผ่น · {count(kpi.totalEntries)} รายการ
+            สะสมทั้งหมด {count(totalPressedPieces)} แผ่น · {count(totalEntries)} รายการ
           </div>
         </div>
         <span className="clay-kpi-icon clay" aria-hidden="true">
@@ -64,11 +96,13 @@ function PressingKpiStrip({ data }: { data: PressingData }) {
         <div>
           <div className="clay-kpi-label">ใบสั่งผลิตทั้งหมด</div>
           <div className="clay-kpi-value">
-            {count(kpi.totalOrders)}
+            {count(totalOrders)}
             <span className="clay-kpi-unit">ใบ</span>
           </div>
           <div className="clay-kpi-sub">
-            ออเดอร์ลูกค้า {count(kpi.customerOrders)} · เก็บสต็อก {count(kpi.stockOrders)}
+            {ordersSummary
+              ? `ครบแล้ว ${count(ordersSummary.completeOrders)} · เกินยอด ${count(ordersSummary.overOrders)}`
+              : `ออเดอร์ลูกค้า ${count(fallback.customerOrders)} · เก็บสต็อก ${count(fallback.stockOrders)}`}
           </div>
         </div>
         <span className="clay-kpi-icon good" aria-hidden="true">
@@ -86,6 +120,9 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
   const { toast } = useAlert();
   const [section, setSection] = useState<(typeof sections)[number]["id"]>("orders");
   const [data, setData] = useState<PressingData | null>(null);
+  const [ordersSummary, setOrdersSummary] = useState<OrdersSummary | null>(null);
+  const [entriesSummary, setEntriesSummary] = useState<EntriesSummary | null>(null);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [quickRecordOrderId, setQuickRecordOrderId] = useState<number | null>(null);
@@ -99,12 +136,34 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
       return (await api<{ items: PressingData[K] }>(`/pressing/${path}`)).items;
     };
     try {
-      const [types, orders, workers, entries, stock, issues, colors, catalog] = await Promise.all([
-        list("types"), list("orders"), stockOnly ? [] : list("workers"), stockOnly ? [] : list("entries"),
-        stockOnly ? list("stock") : [], stockOnly ? list("issues") : [], stockOnly ? [] : list("colors"),
-        stockOnly ? undefined : api<CatalogState>("/catalog/state"),
+      const [types, activeOrdersRes, workers, entrySummaryRes, stockRes, colors, catalog] = await Promise.all([
+        list("types"),
+        api<{ items: PressingData["orders"]; summary?: OrdersSummary }>("/pressing/orders?page=1&pageSize=100&status=active"),
+        stockOnly ? Promise.resolve([] as PressingData["workers"]) : list("workers"),
+        stockOnly
+          ? Promise.resolve(null)
+          : api<{ items: PressingData["entries"]; summary?: EntriesSummary }>("/pressing/entries?page=1&pageSize=1"),
+        stockOnly
+          ? api<{ items: PressingData["stock"] }>("/pressing/stock?onlyRemaining=true")
+          : Promise.resolve({ items: [] as PressingData["stock"] }),
+        stockOnly ? Promise.resolve([] as PressingData["colors"]) : list("colors"),
+        stockOnly ? Promise.resolve(undefined) : api<CatalogState>("/catalog/state"),
       ]);
-      if (latest.current === version) setData({ types, orders, workers, entries, stock, issues, colors, catalog });
+      if (latest.current === version) {
+        setOrdersSummary(activeOrdersRes.summary ?? null);
+        setEntriesSummary(entrySummaryRes?.summary ?? null);
+        setData({
+          types,
+          orders: activeOrdersRes.items,
+          workers,
+          entries: [],
+          stock: stockRes.items,
+          issues: [],
+          colors,
+          catalog,
+        });
+        setReloadNonce((n) => n + 1);
+      }
     } catch (cause) {
       if (latest.current === version) {
         setError(cause instanceof TypeError ? "เชื่อมต่อเพื่อโหลดข้อมูลงานปั๊มไม่สำเร็จ" :
@@ -116,12 +175,9 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
   }, [api, stockOnly]);
 
   useEffect(() => {
-    const onFocus = () => void refresh();
     void refresh();
-    window.addEventListener("focus", onFocus);
     return () => {
       latest.current++;
-      window.removeEventListener("focus", onFocus);
     };
   }, [refresh]);
 
@@ -137,7 +193,9 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
 
   return (
     <div className="pressing-panel">
-      {!stockOnly && data && <PressingKpiStrip data={data} />}
+      {!stockOnly && data && (
+        <PressingKpiStrip data={data} ordersSummary={ordersSummary} entriesSummary={entriesSummary} />
+      )}
       <div className="pressing-navigation">
         {!stockOnly && (
           <nav aria-label="เมนูงานปั๊ม">
@@ -165,17 +223,21 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
       {error && <InlineAlert tone="error" {...splitAlertCopy(error, "โหลดข้อมูลงานปั๊มไม่สำเร็จ")} />}
       {data && (
         stockOnly ? (
-          <Inventory data={data} actions={actions} />
+          <Inventory data={data} actions={actions} reloadNonce={reloadNonce} />
         ) : section === "orders" ? (
           <Orders
             data={data}
             actions={actions}
+            reloadNonce={reloadNonce}
+            totalOrdersHint={ordersSummary?.totalOrders ?? data.orders.length}
             onQuickRecord={(orderId) => setQuickRecordOrderId(orderId)}
           />
         ) : (
           <Production
             data={data}
             actions={actions}
+            reloadNonce={reloadNonce}
+            totalOrdersHint={ordersSummary?.totalOrders ?? data.orders.length}
             onGoOrders={() => setSection("orders")}
           />
         )

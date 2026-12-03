@@ -163,34 +163,136 @@ export function demoState(): Model {
   return s;
 }
 
-function qcById(s: Model, qcId: number) { return find(s.qcs, q => q.id === qcId, 'ผล QC'); }
-export function loadById(s: Model, loadId: number) { return find(s.rounds.flatMap(r => r.loads), l => l.id === loadId, 'รายการเข้าเผา'); }
-export function rootItem(s: Model, sourceId: string, seen = new Set<string>()): Item {
-  if (!sourceId.startsWith('repair:')) return find(s.items, i => i.id === sourceId, 'งานต้นทาง');
+export interface StateIndex {
+  itemById: Map<string, Item>;
+  loadById: Map<number, Load>;
+  roundById: Map<number, Round>;
+  qcById: Map<number, Qc>;
+  usedBySource: Map<string, number>;
+  reservedSources: Set<string>;
+  plannedSources: Set<string>;
+  repairReadyByKey: Map<string, number>;
+  qcsByLoad: Map<number, Qc[]>;
+  allocsByQcGrade: Map<string, Allocation[]>;
+  orderAllocatedByKey: Map<string, number>;
+}
+
+export function buildStateIndex(s: Model): StateIndex {
+  const itemById = new Map<string, Item>();
+  for (const i of s.items) itemById.set(i.id, i);
+  const loadByIdMap = new Map<number, Load>();
+  const roundById = new Map<number, Round>();
+  for (const r of s.rounds) {
+    roundById.set(r.id, r);
+    for (const l of r.loads) loadByIdMap.set(l.id, l);
+  }
+  const qcByIdMap = new Map<number, Qc>();
+  const qcsByLoad = new Map<number, Qc[]>();
+  for (const q of s.qcs) {
+    qcByIdMap.set(q.id, q);
+    let list = qcsByLoad.get(q.loadId);
+    if (!list) { list = []; qcsByLoad.set(q.loadId, list); }
+    list.push(q);
+  }
+  const usedBySource = new Map<string, number>();
+  const reservedSources = new Set<string>();
+  for (const r of s.reservations) {
+    reservedSources.add(r.sourceId);
+    if (r.status !== 'cancelled') {
+      usedBySource.set(r.sourceId, (usedBySource.get(r.sourceId) ?? 0) + r.pieces);
+    }
+  }
+  const plannedSources = new Set<string>();
+  for (const p of s.plans) plannedSources.add(p.sourceId);
+  const repairReadyByKey = new Map<string, number>();
+  for (const rr of s.repairReady) repairReadyByKey.set(`${rr.qcId}:${rr.kind}`, rr.pieces);
+  const allocsByQcGrade = new Map<string, Allocation[]>();
+  const orderAllocatedByKey = new Map<string, number>();
+
+  const idx: StateIndex = {
+    itemById,
+    loadById: loadByIdMap,
+    roundById,
+    qcById: qcByIdMap,
+    usedBySource,
+    reservedSources,
+    plannedSources,
+    repairReadyByKey,
+    qcsByLoad,
+    allocsByQcGrade,
+    orderAllocatedByKey,
+  };
+
+  for (const a of s.allocations) {
+    const k = `${a.qcId}:${a.grade}`;
+    let list = allocsByQcGrade.get(k);
+    if (!list) { list = []; allocsByQcGrade.set(k, list); }
+    list.push(a);
+    if (a.destination === 'order' && a.pieces > 0) {
+      const q = qcByIdMap.get(a.qcId);
+      if (q) {
+        const l = loadByIdMap.get(q.loadId);
+        if (l) {
+          const item = rootItem(s, l.sourceId, new Set(), idx);
+          orderAllocatedByKey.set(item.orderKey, (orderAllocatedByKey.get(item.orderKey) ?? 0) + a.pieces);
+        }
+      }
+    }
+  }
+  return idx;
+}
+
+function qcById(s: Model, qcId: number, idx?: StateIndex) {
+  const found = idx ? idx.qcById.get(qcId) : s.qcs.find(q => q.id === qcId);
+  return found ?? fail('ไม่พบผล QC', 404);
+}
+export function loadById(s: Model, loadId: number, idx?: StateIndex) {
+  if (idx) return idx.loadById.get(loadId) ?? fail('ไม่พบรายการเข้าเผา', 404);
+  for (const r of s.rounds) {
+    for (const l of r.loads) if (l.id === loadId) return l;
+  }
+  return fail('ไม่พบรายการเข้าเผา', 404);
+}
+export function rootItem(s: Model, sourceId: string, seen = new Set<string>(), idx?: StateIndex): Item {
+  if (!sourceId.startsWith('repair:')) {
+    const found = idx ? idx.itemById.get(sourceId) : s.items.find(i => i.id === sourceId);
+    return found ?? fail('ไม่พบงานต้นทาง', 404);
+  }
   if (seen.has(sourceId)) fail('งานซ่อมอ้างอิงเป็นวงวน');
   seen.add(sourceId);
   const match = /^repair:(\d+):(underfired|touchup)$/.exec(sourceId);
   if (!match) fail('รหัสงานซ่อมไม่ถูกต้อง');
-  const qc = qcById(s, Number(match[1]));
-  return rootItem(s, loadById(s, qc.loadId).sourceId, seen);
+  const qc = qcById(s, Number(match[1]), idx);
+  return rootItem(s, loadById(s, qc.loadId, idx).sourceId, seen, idx);
 }
-export function sourceInfo(s: Model, sourceId: string) {
-  const item = rootItem(s, sourceId);
+export function sourceInfo(s: Model, sourceId: string, idx?: StateIndex) {
+  const item = rootItem(s, sourceId, new Set(), idx);
   let ready = item.ready, readyOn = item.readyOn;
   if (sourceId.startsWith('repair:')) {
     const [, qcId, kind] = sourceId.split(':');
-    const qc = qcById(s, Number(qcId));
-    ready = s.repairReady.find(r => r.qcId === qc.id && r.kind === kind)?.pieces ?? 0;
+    const qc = qcById(s, Number(qcId), idx);
+    ready = idx
+      ? (idx.repairReadyByKey.get(`${qc.id}:${kind}`) ?? 0)
+      : (s.repairReady.find(r => r.qcId === qc.id && r.kind === kind)?.pieces ?? 0);
     readyOn = bangkokDay(qc.at);
   }
-  const used = total(s.reservations.filter(r => r.sourceId === sourceId && r.status !== 'cancelled').map(r => r.pieces));
+  const used = idx
+    ? (idx.usedBySource.get(sourceId) ?? 0)
+    : total(s.reservations.filter(r => r.sourceId === sourceId && r.status !== 'cancelled').map(r => r.pieces));
   const code = item.purpose === 'customer' ? (sourceId.startsWith('repair:') ? 'ODP' : 'OD') : (sourceId.startsWith('repair:') ? 'OSP' : 'OS');
   return { ...item, sourceId, available: ready - used, sourceReady: ready, sourceUsed: used, readyOn, code };
 }
-export function sources(s: Model) {
-  return [...s.items.map(i => sourceInfo(s, i.id)), ...s.qcs.flatMap(q => (['underfired', 'touchup'] as const)
-    .filter(k => q.counts[k] > 0 || s.reservations.some(r => r.sourceId === `repair:${q.id}:${k}`) || s.plans.some(p => p.sourceId === `repair:${q.id}:${k}`))
-    .map(k => sourceInfo(s, `repair:${q.id}:${k}`)))];
+export function sources(s: Model, idx = buildStateIndex(s)) {
+  const out = s.items.map(i => sourceInfo(s, i.id, idx));
+  for (const q of s.qcs) {
+    for (const k of ['underfired', 'touchup'] as const) {
+      const sid = `repair:${q.id}:${k}`;
+      if (q.counts[k] > 0 || idx.reservedSources.has(sid) || idx.plannedSources.has(sid)) {
+        out.push(sourceInfo(s, sid, idx));
+      }
+    }
+  }
+  return out;
 }
 export function railState(s: Model, kilnId: number, rail: number) {
   const round = s.rounds.find(r => r.kilnId === kilnId && r.rail === rail && !r.unloadedAt);
@@ -229,36 +331,41 @@ function defects(value: unknown, waste: number): Qc['defects'] {
   if (new Set(entries.map(v => v.name)).size !== entries.length || total(entries.map(v => v.pieces)) !== waste) fail('ยอดอาการเสียหลักต้องรวมตรงกับยอดเสียและไม่ซ้ำชื่อ');
   return entries;
 }
-export function orderAllocated(s: Model, orderKey: string) {
-  return total(s.allocations.filter(a => a.destination === 'order' && rootItem(s, loadById(s, qcById(s, a.qcId).loadId).sourceId).orderKey === orderKey).map(a => a.pieces));
+export function orderAllocated(s: Model, orderKey: string, idx?: StateIndex) {
+  if (idx) return idx.orderAllocatedByKey.get(orderKey) ?? 0;
+  return buildStateIndex(s).orderAllocatedByKey.get(orderKey) ?? 0;
 }
 function validate(s: Model) {
+  const idx = buildStateIndex(s);
   for (const item of s.items) {
     count(item.ready); count(item.target); if (!Number.isFinite(item.rate) || item.rate < 0) fail('อัตราแผ่นต่อ ตร.ม. ไม่ถูกต้อง');
     for (const range of [item.clayRange, item.colorRange, item.shapeRange]) if (range && (range.length !== 2 || range.some(n => !Number.isInteger(n) || n <= 0) || range[0] > range[1])) fail('ช่วงอุณหภูมิไม่ถูกต้อง');
     if (item.accepted.some(g => !grades.includes(g))) fail('เกรดที่ออเดอร์ยอมรับไม่ถูกต้อง');
-    if (orderAllocated(s, item.orderKey) > item.target) fail('ยอดพร้อมส่งเกินยอดออเดอร์');
+    if ((idx.orderAllocatedByKey.get(item.orderKey) ?? 0) > item.target) fail('ยอดพร้อมส่งเกินยอดออเดอร์');
   }
   if (s.stockGrades.some(g => !grades.includes(g))) fail('เกรดรับสต็อกไม่ถูกต้อง');
-  for (const source of sources(s)) if (source.available < 0) fail('ยอดของพร้อมเหลือไม่พอหรือถูกกันแล้ว');
+  for (const source of sources(s, idx)) if (source.available < 0) fail('ยอดของพร้อมเหลือไม่พอหรือถูกกันแล้ว');
   for (const round of s.rounds) for (const load of round.loads) {
     count(load.pieces, 'จำนวนเข้าเผา');
-    if (total(s.qcs.filter(q => q.loadId === load.id).map(q => total(Object.values(q.counts)))) > load.pieces) fail('ยอดคัด QC เกินจำนวนเข้าเผา');
+    const loadQcs = idx.qcsByLoad.get(load.id) ?? [];
+    if (total(loadQcs.map(q => total(Object.values(q.counts)))) > load.pieces) fail('ยอดคัด QC เกินจำนวนเข้าเผา');
   }
   for (const q of s.qcs) {
     defects(q.defects, q.counts.waste);
+    const item = rootItem(s, loadById(s, q.loadId, idx).sourceId, new Set(), idx);
+    const allocatedForOrder = idx.orderAllocatedByKey.get(item.orderKey) ?? 0;
     for (const g of grades) {
-      const allocations = s.allocations.filter(a => a.qcId === q.id && a.grade === g);
+      const allocations = idx.allocsByQcGrade.get(`${q.id}:${g}`) ?? [];
       if (total(allocations.map(a => a.pieces)) > q.counts[g]) fail('ยอดจัดสรร/รับสต็อกเกินผลคัดเกรด');
-      const item = rootItem(s, loadById(s, q.loadId).sourceId);
-      for (const a of allocations.filter(a => a.pieces > 0)) {
+      for (const a of allocations) {
+        if (a.pieces <= 0) continue;
         if (a.destination === 'order' && (item.purpose !== 'customer' || !item.accepted.includes(g))) fail('เกรดไม่ตรงกับที่ออเดอร์ยอมรับ');
         if (a.destination === 'stock' && !s.stockGrades.includes(g)) fail('ยังไม่กำหนดให้เกรดนี้รับสต็อกได้');
-        if (a.destination === 'stock' && item.purpose === 'customer' && orderAllocated(s, item.orderKey) < item.target) fail('ต้องกันยอดให้ออเดอร์ครบก่อนรับส่วนเกินเข้าสต็อก');
+        if (a.destination === 'stock' && item.purpose === 'customer' && allocatedForOrder < item.target) fail('ต้องกันยอดให้ออเดอร์ครบก่อนรับส่วนเกินเข้าสต็อก');
       }
     }
     for (const kind of ['underfired', 'touchup'] as const) {
-      const ready = s.repairReady.find(r => r.qcId === q.id && r.kind === kind)?.pieces ?? 0;
+      const ready = idx.repairReadyByKey.get(`${q.id}:${kind}`) ?? 0;
       if (ready > q.counts[kind] || ready < 0) fail('จำนวนพร้อมซ่อมเกินยอดรอซ่อม');
     }
   }

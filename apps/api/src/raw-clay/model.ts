@@ -60,8 +60,13 @@ export function calculateLedger(docs:Document[],merges:Merge[]=[],from?:string,t
   }
   return result;
  }
+ const bangkokDay=(at:string)=>{
+  if(at&&at.length>=16&&at.endsWith('+07:00'))return at.slice(0,10);
+  const ms=Date.parse(at||'1970-01-01');
+  return new Date((Number.isFinite(ms)?ms:0)+25_200_000).toISOString().slice(0,10);
+ };
  for(const event of events){
-  const day=new Date(event.at||'1970-01-01').toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'});
+  const day=bangkokDay(event.at||'1970-01-01');
   if(to&&day>to)break;
   if('merge' in event){
    const {sourceId,targetId}=event.merge;

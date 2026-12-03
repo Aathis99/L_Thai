@@ -1,6 +1,7 @@
 "use client";
 
-import { memo, useDeferredValue, useMemo, useState } from "react";
+import { memo, useDeferredValue, useEffect, useMemo, useState } from "react";
+import { paginateSlice } from "../../lib/pagination";
 import {
   formatDeltaBadge,
   formatExecutiveDateTime24h,
@@ -11,6 +12,7 @@ import {
   type StageKey,
   type StageMetric,
 } from "../../lib/executive";
+import { PaginationBar } from "../ui/pagination";
 
 interface StageMeta {
   key: StageKey;
@@ -144,7 +146,13 @@ function StageDrilldownContent({
   data: ExecutiveOverviewResponse;
   query: string;
 }) {
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
   const q = query.trim().toLowerCase();
+
+  useEffect(() => {
+    setPage(1);
+  }, [stageKey, q]);
 
   if (stageKey === "rawClay") {
     const rows = data.drilldowns.rawClay.filter(
@@ -155,35 +163,49 @@ function StageDrilldownContent({
         `ดิน${r.clay}`.toLowerCase().includes(q),
     );
     if (!rows.length) return <p className="exec-empty">ไม่มีรายการวัตถุดิบดินที่ตรงเงื่อนไข</p>;
+    const paged = paginateSlice(rows, page, pageSize);
     return (
-      <div className="exec-table-wrap">
-        <table className="exec-table">
-          <thead>
-            <tr>
-              <th>ประเภทดิน</th>
-              <th>ผู้ขาย</th>
-              <th className="num">ยกมา (กก.)</th>
-              <th className="num">รับเข้า (กก.)</th>
-              <th className="num">ปรับยอดสุทธิ</th>
-              <th className="num">เบิกเข้าโม่</th>
-              <th className="num">คงเหลือปลายช่วง</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.key}>
-                <td>{r.clay}</td>
-                <td>{r.supplierName}</td>
-                <td className="num">{formatNumber(r.openingKg)}</td>
-                <td className="num positive">+{formatNumber(r.receivedKg)}</td>
-                <td className="num">{r.adjustmentNetKg >= 0 ? `+${formatNumber(r.adjustmentNetKg)}` : formatNumber(r.adjustmentNetKg)}</td>
-                <td className="num">{formatNumber(r.issuedKg)}</td>
-                <td className="num strong">{formatNumber(r.closingKg)}</td>
+      <>
+        <div className="exec-table-wrap">
+          <table className="exec-table">
+            <thead>
+              <tr>
+                <th>ประเภทดิน</th>
+                <th>ผู้ขาย</th>
+                <th className="num">ยกมา (กก.)</th>
+                <th className="num">รับเข้า (กก.)</th>
+                <th className="num">ปรับยอดสุทธิ</th>
+                <th className="num">เบิกเข้าโม่</th>
+                <th className="num">คงเหลือปลายช่วง</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {paged.items.map((r) => (
+                <tr key={r.key}>
+                  <td>{r.clay}</td>
+                  <td>{r.supplierName}</td>
+                  <td className="num">{formatNumber(r.openingKg)}</td>
+                  <td className="num positive">+{formatNumber(r.receivedKg)}</td>
+                  <td className="num">{r.adjustmentNetKg >= 0 ? `+${formatNumber(r.adjustmentNetKg)}` : formatNumber(r.adjustmentNetKg)}</td>
+                  <td className="num">{formatNumber(r.issuedKg)}</td>
+                  <td className="num strong">{formatNumber(r.closingKg)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <PaginationBar
+          page={paged.page}
+          pageSize={pageSize}
+          total={paged.total}
+          pageSizeOptions={[25, 50, 100]}
+          onPageChange={setPage}
+          onPageSizeChange={(next) => {
+            setPageSize(next);
+            setPage(1);
+          }}
+        />
+      </>
     );
   }
 
@@ -192,37 +214,51 @@ function StageDrilldownContent({
       (r) => !q || r.label.toLowerCase().includes(q) || r.clay.toLowerCase().includes(q),
     );
     if (!rows.length) return <p className="exec-empty">ไม่มีรายการงานปั๊มที่ตรงเงื่อนไข</p>;
+    const paged = paginateSlice(rows, page, pageSize);
     return (
-      <div className="exec-table-wrap">
-        <table className="exec-table">
-          <thead>
-            <tr>
-              <th>แบบกระเบื้อง</th>
-              <th>ดิน</th>
-              <th className="num">ปั๊มได้ (แผ่น)</th>
-              <th className="num">ตร.ม.</th>
-              <th className="num">เบิกไปชุบ</th>
-              <th className="num">เบิกบรีสเข้าเตา</th>
-              <th className="num">กำลังพัก (ปัจจุบัน)</th>
-              <th className="num">พร้อมเบิก (ปัจจุบัน)</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.key}>
-                <td>{r.label}</td>
-                <td>{r.clay}</td>
-                <td className="num positive">+{formatNumber(r.pressedPieces)}</td>
-                <td className="num">{r.sqmPressed > 0 ? formatNumber(r.sqmPressed) : "-"}</td>
-                <td className="num">{formatNumber(r.toGlazing)}</td>
-                <td className="num">{formatNumber(r.toKilnBreeze)}</td>
-                <td className="num">{formatNumber(r.liveResting)}</td>
-                <td className="num strong">{formatNumber(r.liveReady)}</td>
+      <>
+        <div className="exec-table-wrap">
+          <table className="exec-table">
+            <thead>
+              <tr>
+                <th>แบบกระเบื้อง</th>
+                <th>ดิน</th>
+                <th className="num">ปั๊มได้ (แผ่น)</th>
+                <th className="num">ตร.ม.</th>
+                <th className="num">เบิกไปชุบ</th>
+                <th className="num">เบิกบรีสเข้าเตา</th>
+                <th className="num">กำลังพัก (ปัจจุบัน)</th>
+                <th className="num">พร้อมเบิก (ปัจจุบัน)</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {paged.items.map((r) => (
+                <tr key={r.key}>
+                  <td>{r.label}</td>
+                  <td>{r.clay}</td>
+                  <td className="num positive">+{formatNumber(r.pressedPieces)}</td>
+                  <td className="num">{r.sqmPressed > 0 ? formatNumber(r.sqmPressed) : "-"}</td>
+                  <td className="num">{formatNumber(r.toGlazing)}</td>
+                  <td className="num">{formatNumber(r.toKilnBreeze)}</td>
+                  <td className="num">{formatNumber(r.liveResting)}</td>
+                  <td className="num strong">{formatNumber(r.liveReady)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <PaginationBar
+          page={paged.page}
+          pageSize={pageSize}
+          total={paged.total}
+          pageSizeOptions={[25, 50, 100]}
+          onPageChange={setPage}
+          onPageSizeChange={(next) => {
+            setPageSize(next);
+            setPage(1);
+          }}
+        />
+      </>
     );
   }
 
@@ -231,39 +267,53 @@ function StageDrilldownContent({
       (r) => !q || r.label.toLowerCase().includes(q) || r.colorName.toLowerCase().includes(q) || r.clay.toLowerCase().includes(q),
     );
     if (!rows.length) return <p className="exec-empty">ไม่มีรายการงานชุบเคลือบที่ตรงเงื่อนไข</p>;
+    const paged = paginateSlice(rows, page, pageSize);
     return (
-      <div className="exec-table-wrap">
-        <table className="exec-table">
-          <thead>
-            <tr>
-              <th>แบบกระเบื้อง</th>
-              <th>ดิน</th>
-              <th>สี</th>
-              <th className="num">รับเข้าชุบ</th>
-              <th className="num">ชุบดี</th>
-              <th className="num">เสียปั๊ม</th>
-              <th className="num">เสียชุบ</th>
-              <th className="num">ส่งเข้าเตา</th>
-              <th className="num">คงเหลือปลายช่วง</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.key}>
-                <td>{r.label}</td>
-                <td>{r.clay}</td>
-                <td>{r.colorName}</td>
-                <td className="num">{formatNumber(r.receivedPieces)}</td>
-                <td className="num positive">{formatNumber(r.glazedGood)}</td>
-                <td className="num negative">{formatNumber(r.pressingWaste)}</td>
-                <td className="num negative">{formatNumber(r.glazingWaste)}</td>
-                <td className="num">{formatNumber(r.toKiln)}</td>
-                <td className="num strong">{formatNumber(r.closingPieces)}</td>
+      <>
+        <div className="exec-table-wrap">
+          <table className="exec-table">
+            <thead>
+              <tr>
+                <th>แบบกระเบื้อง</th>
+                <th>ดิน</th>
+                <th>สี</th>
+                <th className="num">รับเข้าชุบ</th>
+                <th className="num">ชุบดี</th>
+                <th className="num">เสียปั๊ม</th>
+                <th className="num">เสียชุบ</th>
+                <th className="num">ส่งเข้าเตา</th>
+                <th className="num">คงเหลือปลายช่วง</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {paged.items.map((r) => (
+                <tr key={r.key}>
+                  <td>{r.label}</td>
+                  <td>{r.clay}</td>
+                  <td>{r.colorName}</td>
+                  <td className="num">{formatNumber(r.receivedPieces)}</td>
+                  <td className="num positive">{formatNumber(r.glazedGood)}</td>
+                  <td className="num negative">{formatNumber(r.pressingWaste)}</td>
+                  <td className="num negative">{formatNumber(r.glazingWaste)}</td>
+                  <td className="num">{formatNumber(r.toKiln)}</td>
+                  <td className="num strong">{formatNumber(r.closingPieces)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <PaginationBar
+          page={paged.page}
+          pageSize={pageSize}
+          total={paged.total}
+          pageSizeOptions={[25, 50, 100]}
+          onPageChange={setPage}
+          onPageSizeChange={(next) => {
+            setPageSize(next);
+            setPage(1);
+          }}
+        />
+      </>
     );
   }
 
@@ -272,39 +322,53 @@ function StageDrilldownContent({
       (r) => !q || r.kilnLabel.toLowerCase().includes(q) || String(r.roundId).includes(q),
     );
     if (!rows.length) return <p className="exec-empty">ไม่มีรอบเผาในช่วงเวลาที่เลือก</p>;
+    const paged = paginateSlice(rows, page, pageSize);
     return (
-      <div className="exec-table-wrap">
-        <table className="exec-table">
-          <thead>
-            <tr>
-              <th>รอบเผา</th>
-              <th>เตา / ราง</th>
-              <th>เข้าเตา (24 ชม.)</th>
-              <th>เอาออก (24 ชม.)</th>
-              <th className="num">จำนวน (แผ่น)</th>
-              <th className="num">ตร.ม.</th>
-              <th>สถานะ</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.key}>
-                <td>#{r.roundId}</td>
-                <td>{r.kilnLabel}</td>
-                <td>{formatExecutiveDateTime24h(r.startedAt)}</td>
-                <td>{r.unloadedAt ? formatExecutiveDateTime24h(r.unloadedAt) : "กำลังเผา"}</td>
-                <td className="num strong">{formatNumber(r.pieces)}</td>
-                <td className="num">{r.sqm > 0 ? formatNumber(r.sqm) : "-"}</td>
-                <td>
-                  <span className={`exec-pill ${r.status === "firing" ? "warn" : "ok"}`}>
-                    {r.status === "firing" ? "กำลังเผา" : "เอาออกแล้ว"}
-                  </span>
-                </td>
+      <>
+        <div className="exec-table-wrap">
+          <table className="exec-table">
+            <thead>
+              <tr>
+                <th>รอบเผา</th>
+                <th>เตา / ราง</th>
+                <th>เข้าเตา (24 ชม.)</th>
+                <th>เอาออก (24 ชม.)</th>
+                <th className="num">จำนวน (แผ่น)</th>
+                <th className="num">ตร.ม.</th>
+                <th>สถานะ</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {paged.items.map((r) => (
+                <tr key={r.key}>
+                  <td>#{r.roundId}</td>
+                  <td>{r.kilnLabel}</td>
+                  <td>{formatExecutiveDateTime24h(r.startedAt)}</td>
+                  <td>{r.unloadedAt ? formatExecutiveDateTime24h(r.unloadedAt) : "กำลังเผา"}</td>
+                  <td className="num strong">{formatNumber(r.pieces)}</td>
+                  <td className="num">{r.sqm > 0 ? formatNumber(r.sqm) : "-"}</td>
+                  <td>
+                    <span className={`exec-pill ${r.status === "firing" ? "warn" : "ok"}`}>
+                      {r.status === "firing" ? "กำลังเผา" : "เอาออกแล้ว"}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <PaginationBar
+          page={paged.page}
+          pageSize={pageSize}
+          total={paged.total}
+          pageSizeOptions={[25, 50, 100]}
+          onPageChange={setPage}
+          onPageSizeChange={(next) => {
+            setPageSize(next);
+            setPage(1);
+          }}
+        />
+      </>
     );
   }
 
@@ -313,41 +377,55 @@ function StageDrilldownContent({
       (r) => !q || r.label.toLowerCase().includes(q) || r.colorName.toLowerCase().includes(q) || r.clay.toLowerCase().includes(q),
     );
     if (!rows.length) return <p className="exec-empty">ไม่มีรายการตรวจ QC ในช่วงเวลาที่เลือก</p>;
+    const paged = paginateSlice(rows, page, pageSize);
     return (
-      <div className="exec-table-wrap">
-        <table className="exec-table">
-          <thead>
-            <tr>
-              <th>แบบกระเบื้อง</th>
-              <th>ดิน</th>
-              <th>สี</th>
-              <th className="num">ออกเตา</th>
-              <th className="num">คัดดี (A+/อื่น)</th>
-              <th className="num">เสียเตา</th>
-              <th className="num">ไม่สุก+แต้ม</th>
-              <th className="num">ออเดอร์</th>
-              <th className="num">เข้าสต็อก</th>
-              <th className="num">% ผ่าน</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((r) => (
-              <tr key={r.key}>
-                <td>{r.label}</td>
-                <td>{r.clay}</td>
-                <td>{r.colorName}</td>
-                <td className="num">{formatNumber(r.unloadedPieces)}</td>
-                <td className="num positive">{formatNumber(r.passedGood)}</td>
-                <td className="num negative">{formatNumber(r.waste)}</td>
-                <td className="num">{formatNumber(r.underfired + r.touchup)}</td>
-                <td className="num">{formatNumber(r.toOrder)}</td>
-                <td className="num">{formatNumber(r.toStock)}</td>
-                <td className="num strong">{r.passRatePct !== null ? `${r.passRatePct}%` : "-"}</td>
+      <>
+        <div className="exec-table-wrap">
+          <table className="exec-table">
+            <thead>
+              <tr>
+                <th>แบบกระเบื้อง</th>
+                <th>ดิน</th>
+                <th>สี</th>
+                <th className="num">ออกเตา</th>
+                <th className="num">คัดดี (A+/อื่น)</th>
+                <th className="num">เสียเตา</th>
+                <th className="num">ไม่สุก+แต้ม</th>
+                <th className="num">ออเดอร์</th>
+                <th className="num">เข้าสต็อก</th>
+                <th className="num">% ผ่าน</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
+            </thead>
+            <tbody>
+              {paged.items.map((r) => (
+                <tr key={r.key}>
+                  <td>{r.label}</td>
+                  <td>{r.clay}</td>
+                  <td>{r.colorName}</td>
+                  <td className="num">{formatNumber(r.unloadedPieces)}</td>
+                  <td className="num positive">{formatNumber(r.passedGood)}</td>
+                  <td className="num negative">{formatNumber(r.waste)}</td>
+                  <td className="num">{formatNumber(r.underfired + r.touchup)}</td>
+                  <td className="num">{formatNumber(r.toOrder)}</td>
+                  <td className="num">{formatNumber(r.toStock)}</td>
+                  <td className="num strong">{r.passRatePct !== null ? `${r.passRatePct}%` : "-"}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <PaginationBar
+          page={paged.page}
+          pageSize={pageSize}
+          total={paged.total}
+          pageSizeOptions={[25, 50, 100]}
+          onPageChange={setPage}
+          onPageSizeChange={(next) => {
+            setPageSize(next);
+            setPage(1);
+          }}
+        />
+      </>
     );
   }
 
@@ -355,39 +433,53 @@ function StageDrilldownContent({
     (r) => !q || r.label.toLowerCase().includes(q) || r.colorName.toLowerCase().includes(q) || r.clay.toLowerCase().includes(q),
   );
   if (!rows.length) return <p className="exec-empty">ไม่มีรายการสต็อกสินค้าสำเร็จที่ตรงเงื่อนไข</p>;
+  const paged = paginateSlice(rows, page, pageSize);
   return (
-    <div className="exec-table-wrap">
-      <table className="exec-table">
-        <thead>
-          <tr>
-            <th>แบบกระเบื้อง</th>
-            <th>ดิน</th>
-            <th>สี</th>
-            <th>เกรด</th>
-            <th className="num">ยกมา</th>
-            <th className="num">รับเข้า</th>
-            <th className="num">ปรับยอด</th>
-            <th className="num">เบิกออก</th>
-            <th className="num">คงเหลือปลายช่วง</th>
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((r) => (
-            <tr key={r.key}>
-              <td>{r.label}</td>
-              <td>{r.clay}</td>
-              <td>{r.colorName}</td>
-              <td>{r.grade}</td>
-              <td className="num">{formatNumber(r.opening)}</td>
-              <td className="num positive">+{formatNumber(r.received)}</td>
-              <td className="num">{r.adjustNet >= 0 ? `+${formatNumber(r.adjustNet)}` : formatNumber(r.adjustNet)}</td>
-              <td className="num">{formatNumber(r.dispatched)}</td>
-              <td className="num strong">{formatNumber(r.closing)}</td>
+    <>
+      <div className="exec-table-wrap">
+        <table className="exec-table">
+          <thead>
+            <tr>
+              <th>แบบกระเบื้อง</th>
+              <th>ดิน</th>
+              <th>สี</th>
+              <th>เกรด</th>
+              <th className="num">ยกมา</th>
+              <th className="num">รับเข้า</th>
+              <th className="num">ปรับยอด</th>
+              <th className="num">เบิกออก</th>
+              <th className="num">คงเหลือปลายช่วง</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {paged.items.map((r) => (
+              <tr key={r.key}>
+                <td>{r.label}</td>
+                <td>{r.clay}</td>
+                <td>{r.colorName}</td>
+                <td>{r.grade}</td>
+                <td className="num">{formatNumber(r.opening)}</td>
+                <td className="num positive">+{formatNumber(r.received)}</td>
+                <td className="num">{r.adjustNet >= 0 ? `+${formatNumber(r.adjustNet)}` : formatNumber(r.adjustNet)}</td>
+                <td className="num">{formatNumber(r.dispatched)}</td>
+                <td className="num strong">{formatNumber(r.closing)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <PaginationBar
+        page={paged.page}
+        pageSize={pageSize}
+        total={paged.total}
+        pageSizeOptions={[25, 50, 100]}
+        onPageChange={setPage}
+        onPageSizeChange={(next) => {
+          setPageSize(next);
+          setPage(1);
+        }}
+      />
+    </>
   );
 }
 

@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { splitAlertCopy } from "../../lib/alerts";
+import { paginateSlice } from "../../lib/pagination";
 import { count, timestamp } from "../../lib/pressing";
 import {
   colorSwatchImageUrl,
@@ -20,6 +21,7 @@ import {
 import type { Api } from "../../lib/types";
 import { InlineAlert } from "../alert/inline-alert";
 import { Section } from "../pressing/shared";
+import { PaginationBar } from "../ui/pagination";
 import type { ImagePreviewTarget } from "./modals";
 
 function tileDisplayName(
@@ -82,6 +84,12 @@ export default function FinishedStock({
   const [colorFilter, setColorFilter] = useState("");
   const [gradeFilter, setGradeFilter] = useState("");
   const [historyTab, setHistoryTab] = useState<"movements" | "receipts">("movements");
+  const [balPage, setBalPage] = useState(1);
+  const [balPageSize, setBalPageSize] = useState(25);
+  const [movePage, setMovePage] = useState(1);
+  const [movePageSize, setMovePageSize] = useState(50);
+  const [receiptPage, setReceiptPage] = useState(1);
+  const [receiptPageSize, setReceiptPageSize] = useState(50);
 
   const refreshStandalone = useCallback(async () => {
     const version = ++latest.current;
@@ -145,6 +153,23 @@ export default function FinishedStock({
   const totalFilteredPieces = useMemo(
     () => filteredBalances.reduce((sum, row) => sum + row.pieces, 0),
     [filteredBalances],
+  );
+
+  useEffect(() => {
+    setBalPage(1);
+  }, [query, clayFilter, colorFilter, gradeFilter]);
+
+  const pagedBalances = useMemo(
+    () => paginateSlice(filteredBalances, balPage, balPageSize),
+    [filteredBalances, balPage, balPageSize],
+  );
+  const pagedMovements = useMemo(
+    () => paginateSlice(movements, movePage, movePageSize),
+    [movements, movePage, movePageSize],
+  );
+  const pagedReceipts = useMemo(
+    () => paginateSlice(receipts, receiptPage, receiptPageSize),
+    [receipts, receiptPage, receiptPageSize],
   );
 
   if (error) {
@@ -228,7 +253,7 @@ export default function FinishedStock({
                 </tr>
               </thead>
               <tbody>
-                {filteredBalances.map((item) => {
+                {pagedBalances.items.map((item) => {
                   const key = finishedSkuKey(item);
                   const title = tileDisplayName(item, typesMap);
                   const sqm = item.pieces_per_sqm && item.pieces_per_sqm > 0
@@ -301,6 +326,19 @@ export default function FinishedStock({
             </table>
           </div>
         )}
+        {filteredBalances.length > 0 ? (
+          <PaginationBar
+            page={pagedBalances.page}
+            pageSize={balPageSize}
+            total={pagedBalances.total}
+            pageSizeOptions={[25, 50, 100]}
+            onPageChange={setBalPage}
+            onPageSizeChange={(next) => {
+              setBalPageSize(next);
+              setBalPage(1);
+            }}
+          />
+        ) : null}
       </Section>
 
       <Section
@@ -347,7 +385,7 @@ export default function FinishedStock({
                   </tr>
                 </thead>
                 <tbody>
-                  {movements.map((move) => (
+                  {pagedMovements.items.map((move) => (
                     <tr key={move.id} className={move.voided_at ? "stock-row-voided" : undefined}>
                       <td className="whitespace-nowrap">{formatStockTime(move.occurred_at)}</td>
                       <td>
@@ -415,7 +453,7 @@ export default function FinishedStock({
                 </tr>
               </thead>
               <tbody>
-                {receipts.map((item) => (
+                {pagedReceipts.items.map((item) => (
                   <tr key={item.id} className={item.voided_at ? "stock-row-voided" : undefined}>
                     <td className="whitespace-nowrap">{timestamp(item.recorded_at)}</td>
                     <td>
@@ -439,6 +477,31 @@ export default function FinishedStock({
             </table>
           </div>
         )}
+        {historyTab === "movements" && movements.length > 0 ? (
+          <PaginationBar
+            page={pagedMovements.page}
+            pageSize={movePageSize}
+            total={pagedMovements.total}
+            pageSizeOptions={[25, 50, 100]}
+            onPageChange={setMovePage}
+            onPageSizeChange={(next) => {
+              setMovePageSize(next);
+              setMovePage(1);
+            }}
+          />
+        ) : historyTab === "receipts" && receipts.length > 0 ? (
+          <PaginationBar
+            page={pagedReceipts.page}
+            pageSize={receiptPageSize}
+            total={pagedReceipts.total}
+            pageSizeOptions={[25, 50, 100]}
+            onPageChange={setReceiptPage}
+            onPageSizeChange={(next) => {
+              setReceiptPageSize(next);
+              setReceiptPage(1);
+            }}
+          />
+        ) : null}
       </Section>
     </div>
   );

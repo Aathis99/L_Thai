@@ -483,19 +483,20 @@ export async function readStockState(
        WHERE active = 1 AND archived = 0
        ORDER BY code, id`,
     ),
-    listGeneralMovements(db, 300),
+    listGeneralMovements(db, 100),
     one(
       db,
-      `SELECT
-         (SELECT count(*)::integer FROM stock_movements
-          WHERE voided_at IS NULL
-            AND (occurred_at AT TIME ZONE 'Asia/Bangkok')::date = (now() AT TIME ZONE 'Asia/Bangkok')::date) +
-         (SELECT count(*)::integer FROM finished_stock_movements
-          WHERE voided_at IS NULL
-            AND (occurred_at AT TIME ZONE 'Asia/Bangkok')::date = (now() AT TIME ZONE 'Asia/Bangkok')::date)
+      `WITH bkk_day AS (
+         SELECT (date_trunc('day', now() AT TIME ZONE 'Asia/Bangkok') AT TIME ZONE 'Asia/Bangkok') AS day_start
+       )
+       SELECT
+         (SELECT count(*)::integer FROM stock_movements, bkk_day
+          WHERE voided_at IS NULL AND occurred_at >= bkk_day.day_start) +
+         (SELECT count(*)::integer FROM finished_stock_movements, bkk_day
+          WHERE voided_at IS NULL AND occurred_at >= bkk_day.day_start)
          AS today_movements`,
     ),
-    access.pressingRead ? listPressingStock(db) : Promise.resolve(null),
+    access.pressingRead ? listPressingStock(db, { onlyRemaining: true }) : Promise.resolve(null),
   ]);
 
   const activeItems = items.filter((item) => item.active);
@@ -556,14 +557,101 @@ export async function searchStockMovements(db: Db, query: Record<string, unknown
     : null;
   const search = typeof query.q === 'string' ? query.q.trim().toLowerCase() : '';
   const includeVoided = query.include_voided === 'true' || query.include_voided === '1';
+  const from = typeof query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.from) ? query.from : '';
+  const to = typeof query.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.to) ? query.to : '';
+
+  const isPaged = query.page !== undefined || query.pageSize !== undefined;
+  const page = Math.max(1, Math.trunc(Number(query.page) || 1));
+  const pageSize = Math.min(200, Math.max(1, Math.trunc(Number(query.pageSize) || 50)));
   const rawLimit = typeof query.limit === 'string' && /^[1-9]\d*$/.test(query.limit) ? Number(query.limit) : 200;
   const limit = Math.min(Math.max(rawLimit, 1), 500);
 
-  const general = scope === 'finished' ? [] : await listGeneralMovements(db, limit * 2);
-  const finished = scope === 'general' ? [] : await listFinishedMovements(db, limit * 2);
+  const gWhere: string[] = [];
+  const gVals: unknown[] = [];
+  if (!includeVoided) gWhere.push('m.voided_at IS NULL');
+  if (typeFilter) { gVals.push(typeFilter); gWhere.push(`m.movement_type = $${gVals.length}`); }
+  if (categoryId !== null) { gVals.push(categoryId); gWhere.push(`i.category_id = $${gVals.length}`); }
+  if (from) { gVals.push(`${from}T00:00:00+07:00`); gWhere.push(`m.occurred_at >= $${gVals.length}`); }
+  if (to) { gVals.push(`${to}T23:59:59.999+07:00`); gWhere.push(`m.occurred_at <= $${gVals.length}`); }
+  if (search) {
+    gVals.push(`%${search}%`);
+    const p = `$${gVals.length}`;
+    gWhere.push(`(lower(i.code) LIKE ${p} OR lower(i.name) LIKE ${p} OR lower(c.name) LIKE ${p} OR lower(m.department) LIKE ${p} OR lower(m.reference) LIKE ${p} OR lower(m.note) LIKE ${p} OR lower(u.username) LIKE ${p} OR lower(coalesce(e.first_name,'') || ' ' || coalesce(e.last_name,'')) LIKE ${p})`);
+  }
+  const gWhereSql = gWhere.length ? `WHERE ${gWhere.join(' AND ')}` : '';
+
+  const fWhere: string[] = [];
+  const fVals: unknown[] = [];
+  if (!includeVoided) fWhere.push('m.voided_at IS NULL');
+  if (typeFilter) { fVals.push(typeFilter); fWhere.push(`m.movement_type = $${fVals.length}`); }
+  if (categoryId !== null) fWhere.push('FALSE');
+  if (from) { fVals.push(`${from}T00:00:00+07:00`); fWhere.push(`m.occurred_at >= $${fVals.length}`); }
+  if (to) { fVals.push(`${to}T23:59:59.999+07:00`); fWhere.push(`m.occurred_at <= $${fVals.length}`); }
+  if (search) {
+    fVals.push(`%${search}%`);
+    const p = `$${fVals.length}`;
+    fWhere.push(`(lower(coalesce(p.product_code,'')) LIKE ${p} OR lower(coalesce(p.name,'')) LIKE ${p} OR lower(coalesce(t.name,'')) LIKE ${p} OR lower(m.clay) LIKE ${p} OR lower(coalesce(m.color_name,'')) LIKE ${p} OR lower(m.department) LIKE ${p} OR lower(m.reference) LIKE ${p} OR lower(m.note) LIKE ${p} OR lower(u.username) LIKE ${p})`);
+  }
+  const fWhereSql = fWhere.length ? `WHERE ${fWhere.join(' AND ')}` : '';
+
+  const fetchCap = isPaged ? page * pageSize : limit;
+
+  const [gCountRow, fCountRow, general, finished] = await Promise.all([
+    scope === 'finished'
+      ? Promise.resolve({ total: 0 })
+      : one(db, `SELECT count(*)::integer AS total
+          FROM stock_movements m
+          JOIN stock_items i ON i.id = m.item_id
+          JOIN stock_categories c ON c.id = i.category_id
+          JOIN users u ON u.id = m.recorded_by
+          LEFT JOIN employees e ON e.id = m.employee_id
+          ${gWhereSql}`, gVals),
+    scope === 'general'
+      ? Promise.resolve({ total: 0 })
+      : one(db, `SELECT count(*)::integer AS total
+          FROM finished_stock_movements m
+          JOIN pressing_types t ON t.id = m.type_id
+          LEFT JOIN tile_products p ON p.id = m.product_id
+          JOIN users u ON u.id = m.recorded_by
+          ${fWhereSql}`, fVals),
+    scope === 'finished'
+      ? Promise.resolve([])
+      : all(db, `SELECT m.id, m.item_id, m.movement_type, m.quantity_delta::double precision AS quantity_delta,
+          m.balance_after::double precision AS balance_after, m.occurred_at, m.employee_id, m.department,
+          m.reference, m.note, m.recorded_by, m.recorded_at, m.voided_at, m.voided_by, m.void_reason,
+          i.code AS item_code, i.name AS item_name, i.unit AS item_unit, i.category_id, c.name AS category_name,
+          u.username AS recorded_by_username, vu.username AS voided_by_username,
+          concat_ws(' ', nullif(e.prefix,''), nullif(e.first_name,''), nullif(e.last_name,'')) AS employee_name
+        FROM stock_movements m
+        JOIN stock_items i ON i.id = m.item_id
+        JOIN stock_categories c ON c.id = i.category_id
+        JOIN users u ON u.id = m.recorded_by
+        LEFT JOIN users vu ON vu.id = m.voided_by
+        LEFT JOIN employees e ON e.id = m.employee_id
+        ${gWhereSql}
+        ORDER BY m.occurred_at DESC, m.id DESC
+        LIMIT $${gVals.length + 1}`, [...gVals, fetchCap]),
+    scope === 'general'
+      ? Promise.resolve([])
+      : all(db, `SELECT m.id, m.product_id, m.type_id, m.clay, m.color_id, m.color_name, m.grade, m.movement_type,
+          m.pieces_delta, m.occurred_at, m.employee_id, m.department, m.reference, m.note, m.recorded_by,
+          m.recorded_at, m.voided_at, m.voided_by, m.void_reason,
+          p.product_code, p.name AS product_name, t.width AS type_width, t.length AS type_length, t.name AS type_name,
+          u.username AS recorded_by_username, vu.username AS voided_by_username,
+          concat_ws(' ', nullif(e.prefix,''), nullif(e.first_name,''), nullif(e.last_name,'')) AS employee_name
+        FROM finished_stock_movements m
+        JOIN pressing_types t ON t.id = m.type_id
+        LEFT JOIN tile_products p ON p.id = m.product_id
+        JOIN users u ON u.id = m.recorded_by
+        LEFT JOIN users vu ON vu.id = m.voided_by
+        LEFT JOIN employees e ON e.id = m.employee_id
+        ${fWhereSql}
+        ORDER BY m.occurred_at DESC, m.id DESC
+        LIMIT $${fVals.length + 1}`, [...fVals, fetchCap]),
+  ]);
 
   const combined = [
-    ...general.map((row) => ({
+    ...general.map((row: any) => ({
       scope: 'general' as const,
       id: row.id,
       movement_type: row.movement_type,
@@ -587,7 +675,7 @@ export async function searchStockMovements(db: Db, query: Record<string, unknown
       voided_by_username: row.voided_by_username,
       void_reason: row.void_reason,
     })),
-    ...finished.map((row) => ({
+    ...finished.map((row: any) => ({
       scope: 'finished' as const,
       id: row.id,
       movement_type: row.movement_type,
@@ -615,33 +703,18 @@ export async function searchStockMovements(db: Db, query: Record<string, unknown
       voided_by_username: row.voided_by_username,
       void_reason: row.void_reason,
     })),
-  ];
+  ].sort((a, b) => Date.parse(String(b.occurred_at)) - Date.parse(String(a.occurred_at)) || b.id - a.id);
 
-  const filtered = combined
-    .filter((row) => {
-      if (!includeVoided && row.voided_at) return false;
-      if (typeFilter && row.movement_type !== typeFilter) return false;
-      if (categoryId !== null && row.category_id !== categoryId) return false;
-      if (search) {
-        const haystack = [
-          row.code,
-          row.title,
-          row.subtitle,
-          row.category_name,
-          row.employee_name ?? '',
-          row.department,
-          row.reference,
-          row.note,
-          row.recorded_by_username,
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(search)) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => Date.parse(String(b.occurred_at)) - Date.parse(String(a.occurred_at)) || b.id - a.id)
-    .slice(0, limit);
-
-  return { items: filtered };
+  const total = Number(gCountRow?.total ?? 0) + Number(fCountRow?.total ?? 0);
+  if (isPaged) {
+    const start = (page - 1) * pageSize;
+    return {
+      items: combined.slice(start, start + pageSize),
+      total,
+      page,
+      pageSize,
+      totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    };
+  }
+  return { items: combined.slice(0, limit), total };
 }

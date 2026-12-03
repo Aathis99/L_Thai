@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { InlineAlert } from "./alert/inline-alert";
 import { useAlert } from "./alert/provider";
 import Auth from "./auth";
@@ -16,7 +16,13 @@ import RecordTable from "./record-table";
 import StockPanel from "./stock/panel";
 import RawClayPanel from "./raw-clay/panel";
 import ExecutivePanel from "./executive/panel";
+import { PaginationBar, QuickRangeBar } from "./ui/pagination";
 import { visibleCategoryTabs } from "../lib/category";
+import {
+  resolveQuickRange,
+  useDebouncedValue,
+  type QuickRangePreset,
+} from "../lib/pagination";
 import {
   defaultCollapsedNavGroups,
   ensureGroupExpanded,
@@ -140,7 +146,18 @@ export default function Workspace() {
   const [qcRound, setQcRound] = useState<number>();
   const [kilnTab, setKilnTab] = useState<KilnTab>();
   const [query, setQuery] = useState("");
+  const debouncedQuery = useDebouncedValue(query, 250);
   const [filter, setFilter] = useState("current");
+  const initialAuditRange = resolveQuickRange("30d");
+  const [auditItems, setAuditItems] = useState<Records["audit"]>([]);
+  const [auditTotal, setAuditTotal] = useState(0);
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPageSize, setAuditPageSize] = useState(50);
+  const [auditLoading, setAuditLoading] = useState(false);
+  const [auditRangePreset, setAuditRangePreset] = useState<QuickRangePreset>("30d");
+  const [auditFrom, setAuditFrom] = useState(initialAuditRange.from);
+  const [auditTo, setAuditTo] = useState(initialAuditRange.to);
+  const auditTicketRef = useRef(0);
   const { toast, clearToasts } = useAlert();
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [error, setError] = useState("");
@@ -209,7 +226,6 @@ export default function Workspace() {
       endpoints.push("positions");
     if (can("users.manage")) endpoints.push("users");
     if (can("users.manage") || can("roles.manage")) endpoints.push("roles");
-    if (can("audit.read")) endpoints.push("audit");
     await Promise.all(
       endpoints.map(async (key) => {
         const result = await api<{ items: Records[typeof key] }>(`/${key}`);
@@ -221,6 +237,40 @@ export default function Workspace() {
     setError("");
     setMode("workspace");
   }, [api]);
+
+  const loadAudit = useCallback(async () => {
+    if (view !== "audit" || !user || !user.permissions.includes("audit.read")) return;
+    const ticket = ++auditTicketRef.current;
+    setAuditLoading(true);
+    try {
+      const params = new URLSearchParams({
+        page: String(auditPage),
+        pageSize: String(auditPageSize),
+      });
+      if (auditFrom) params.set("from", auditFrom);
+      if (auditTo) params.set("to", auditTo);
+      if (debouncedQuery.trim()) params.set("q", debouncedQuery.trim());
+      const res = await api<{ items: Records["audit"]; total?: number }>(`/audit?${params.toString()}`);
+      if (ticket === auditTicketRef.current) {
+        setAuditItems(res.items);
+        setAuditTotal(res.total ?? res.items.length);
+      }
+    } catch (cause) {
+      if (ticket === auditTicketRef.current && !(cause instanceof ApiError && cause.status === 401)) {
+        setError(cause instanceof Error ? cause.message : "โหลดประวัติการใช้งานไม่สำเร็จ");
+      }
+    } finally {
+      if (ticket === auditTicketRef.current) setAuditLoading(false);
+    }
+  }, [api, auditFrom, auditPage, auditPageSize, auditTo, debouncedQuery, user, view]);
+
+  useEffect(() => {
+    if (mode !== "workspace" || view !== "audit") return;
+    void loadAudit();
+    return () => {
+      auditTicketRef.current++;
+    };
+  }, [loadAudit, mode, view]);
 
   const boot = useCallback(async () => {
     setMode("loading");
@@ -289,6 +339,7 @@ export default function Workspace() {
       return updated;
     });
     setQuery("");
+    setAuditPage(1);
     setFilter("current");
     setDialog(null);
     try {
@@ -661,7 +712,10 @@ export default function Workspace() {
                         aria-label={`ค้นหา${labels[recordView]}`}
                         placeholder={`ค้นหา${recordView === "employees" ? "ชื่อ รหัส หรือแผนก" : labels[recordView]}…`}
                         value={query}
-                        onChange={(event) => setQuery(event.target.value)}
+                        onChange={(event) => {
+                          setQuery(event.target.value);
+                          if (recordView === "audit") setAuditPage(1);
+                        }}
                       />
                     </label>
                     {recordView === "employees" && (
@@ -680,13 +734,30 @@ export default function Workspace() {
                     )}
                   </div>
                 </div>
+                {recordView === "audit" && (
+                  <div style={{ padding: "0 20px 12px" }}>
+                    <QuickRangeBar
+                      preset={auditRangePreset}
+                      from={auditFrom}
+                      to={auditTo}
+                      onChange={(next) => {
+                        setAuditRangePreset(next.preset);
+                        setAuditFrom(next.from);
+                        setAuditTo(next.to);
+                        setAuditPage(1);
+                      }}
+                    />
+                  </div>
+                )}
                 <RecordTable
                   view={recordView}
-                  records={records}
+                  records={recordView === "audit" ? { ...records, audit: auditItems } : records}
                   user={user}
                   permissions={permissions}
                   query={query}
                   filter={filter}
+                  totalCount={recordView === "audit" ? auditTotal : undefined}
+                  serverFiltered={recordView === "audit"}
                   onCreate={create}
                   onEdit={(item) => {
                     if (recordView !== "audit")
@@ -697,11 +768,27 @@ export default function Workspace() {
                       setDialog({ kind: "delete", view: recordView, item });
                   }}
                 />
+                {recordView === "audit" && (
+                  <div style={{ padding: "0 20px 16px" }}>
+                    <PaginationBar
+                      page={auditPage}
+                      pageSize={auditPageSize}
+                      total={auditTotal}
+                      pageSizeOptions={[25, 50, 100]}
+                      loading={auditLoading}
+                      onPageChange={setAuditPage}
+                      onPageSizeChange={(next) => {
+                        setAuditPageSize(next);
+                        setAuditPage(1);
+                      }}
+                    />
+                  </div>
+                )}
                 <div className="panel-foot">
                   <span>ข้อมูลภายในโรงงาน · แสดงตามสิทธิ์ของคุณ</span>
                   <span>
                     {recordView === "audit"
-                      ? "ประวัติล่าสุด 300 รายการ"
+                      ? `ประวัติกิจกรรมทั้งหมด ${auditTotal.toLocaleString("th-TH")} รายการ`
                       : "บันทึกการเปลี่ยนแปลงทุกครั้ง"}
                   </span>
                 </div>

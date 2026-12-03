@@ -345,6 +345,37 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
     ) {
     } else requirePermission(needed);
     if (method === "GET" && !id) {
+      if (
+        resource === "audit" &&
+        (req.query.page !== undefined ||
+          req.query.pageSize !== undefined ||
+          req.query.from !== undefined ||
+          req.query.to !== undefined ||
+          req.query.q !== undefined)
+      ) {
+        const page = Math.max(1, Math.trunc(Number(req.query.page) || 1));
+        const pageSize = Math.min(100, Math.max(1, Math.trunc(Number(req.query.pageSize) || 50)));
+        const from = typeof req.query.from === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.from) ? req.query.from : "";
+        const to = typeof req.query.to === "string" && /^\d{4}-\d{2}-\d{2}$/.test(req.query.to) ? req.query.to : "";
+        const search = typeof req.query.q === "string" ? req.query.q.trim().toLowerCase() : "";
+        const where: string[] = [];
+        const values: unknown[] = [];
+        if (from) { values.push(`${from}T00:00:00+07:00`); where.push(`created_at >= $${values.length}`); }
+        if (to) { values.push(`${to}T23:59:59.999+07:00`); where.push(`created_at <= $${values.length}`); }
+        if (search) {
+          values.push(`%${search}%`);
+          const p = `$${values.length}`;
+          where.push(`(lower(actor) LIKE ${p} OR lower(action) LIKE ${p} OR lower(target) LIKE ${p})`);
+        }
+        const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+        const offset = (page - 1) * pageSize;
+        const [countRow, items] = await Promise.all([
+          one(pool, `SELECT count(*)::integer AS total FROM audit ${whereSql}`, values),
+          all(pool, `SELECT * FROM audit ${whereSql} ORDER BY created_at DESC, id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, pageSize, offset]),
+        ]);
+        const total = Number(countRow?.total ?? 0);
+        return void res.json({ items, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) });
+      }
       const queries: Record<string, string> = {
         employees:
           "SELECT e.*,p.name AS position_name FROM employees e LEFT JOIN positions p ON p.id=e.position_id ORDER BY e.archived,e.id DESC",

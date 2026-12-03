@@ -3,7 +3,13 @@ import {databaseUrl} from './config.js';
 import {migrate} from './database.js';
 import {createApplication} from './app.js';
 import {installPrototype,assertQa} from './kiln-prototype/store.js';
-const pool=new pg.Pool({connectionString:databaseUrl(),max:10});
+const pool=new pg.Pool({
+  connectionString:databaseUrl(),
+  max:Number(process.env.PG_POOL_MAX||20),
+  idleTimeoutMillis:30_000,
+  connectionTimeoutMillis:10_000,
+  statement_timeout:Number(process.env.PG_STATEMENT_TIMEOUT_MS||25_000),
+});
 if(process.env.KILN_QA_MODE==='true')await assertQa(pool);
 await migrate(pool);
 if(process.env.KILN_QA_MODE==='true')await installPrototype(pool);

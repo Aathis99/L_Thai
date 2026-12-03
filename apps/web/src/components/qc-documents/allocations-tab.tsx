@@ -1,8 +1,10 @@
 "use client";
 
-import { useMemo, useState } from 'react';
-import type { Allocation, Qc } from '../../../../api/src/kiln-prototype/model';
+import { useEffect, useState } from 'react';
+import type { Allocation, Item, Load, Qc } from '../../../../api/src/kiln-prototype/model';
+import { useDebouncedValue } from '../../lib/pagination';
 import { computeAllocationPlan } from '../../lib/qc-ui';
+import type { Api } from '../../lib/types';
 import { InlineAlert } from '../alert/inline-alert';
 import { Field } from '../fields';
 import { FireTimeInput, NumberInput } from '../kiln-prototype/forms';
@@ -20,18 +22,36 @@ import {
   qty,
 } from '../kiln-prototype/types';
 import { Card, Choice, Facts, Modal, Section } from '../pressing/shared';
+import { PaginationBar } from '../ui/pagination';
 
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 
+interface PagedAllocationRow {
+  qc: Qc;
+  load: Load;
+  item: Item;
+  roundId: number | null;
+  kiln: string;
+  rail: number | null;
+  allocations: Allocation[];
+  allocated: number;
+  remaining: number;
+  orderAllocated: number;
+}
+
 export function QcAllocationsTab({
+  api,
   data,
+  reloadNonce = 0,
   busy,
   canAllocate,
   canStock,
   canCorrect,
   onMutate,
 }: {
+  api: Api;
   data: Data;
+  reloadNonce?: number;
   busy: boolean;
   canAllocate: boolean;
   canStock: boolean;
@@ -39,67 +59,46 @@ export function QcAllocationsTab({
   onMutate: (command: Command) => Promise<Data | undefined>;
 }) {
   const [query, setQuery] = useState('');
-  const [onlyPending, setOnlyPending] = useState(false);
-  const [allocateTarget, setAllocateTarget] = useState<Qc | null>(null);
-  const [correctTarget, setCorrectTarget] = useState<Allocation | null>(null);
+  const debouncedQuery = useDebouncedValue(query, 250);
+  const [onlyPending, setOnlyPending] = useState(true);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(20);
+  const [rows, setRows] = useState<PagedAllocationRow[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loading, setLoading] = useState(true);
+  const [allocateTarget, setAllocateTarget] = useState<PagedAllocationRow | null>(null);
+  const [correctTarget, setCorrectTarget] = useState<{ allocation: Allocation; qc: Qc } | null>(null);
 
-  const sourceMap = useMemo(() => new Map<string, Source>(data.sources.map((s) => [s.sourceId, s])), [data.sources]);
-  const loadMap = useMemo(() => {
-    const map = new Map<number, { sourceId: string; roundId: number }>();
-    for (const round of data.state.rounds) {
-      for (const load of round.loads) map.set(load.id, { sourceId: load.sourceId, roundId: round.id });
-    }
-    return map;
-  }, [data.state.rounds]);
+  useEffect(() => { setPage(1); }, [debouncedQuery, onlyPending, pageSize]);
 
-  const allocationsByQc = useMemo(() => {
-    const map = new Map<number, Allocation[]>();
-    for (const a of data.state.allocations) {
-      const list = map.get(a.qcId);
-      if (list) list.push(a);
-      else map.set(a.qcId, [a]);
-    }
-    return map;
-  }, [data.state.allocations]);
-
-  const qcById = useMemo(() => new Map(data.state.qcs.map((q) => [q.id, q])), [data.state.qcs]);
-
-  const resolveSource = (loadId: number) => {
-    const load = loadMap.get(loadId);
-    return load ? sourceMap.get(load.sourceId) : undefined;
-  };
-
-  // Total pieces already allocated to each customer order across ALL QCs
-  const orderAllocatedMap = useMemo(() => {
-    const map = new Map<string, number>();
-    for (const a of data.state.allocations) {
-      if (a.destination !== 'order') continue;
-      const q = qcById.get(a.qcId);
-      if (!q) continue;
-      const src = resolveSource(q.loadId);
-      if (!src) continue;
-      map.set(src.orderKey, (map.get(src.orderKey) ?? 0) + a.pieces);
-    }
-    return map;
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.state.allocations, qcById, loadMap, sourceMap]);
-
-  const filteredQcs = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    return data.state.qcs
-      .filter((item) => {
-        const qAllocs = allocationsByQc.get(item.id) ?? [];
-        const aPlusLeft = item.counts['A+'] - sum(qAllocs.filter((a) => a.grade === 'A+').map((a) => a.pieces));
-        if (onlyPending && aPlusLeft <= 0) return false;
-        if (!q) return true;
-        const src = resolveSource(item.loadId);
-        const hay = `${item.id} ${src?.reference ?? ''} ${src?.name ?? ''} ${src?.color ?? ''} ${src?.code ?? ''}`.toLowerCase();
-        return hay.includes(q);
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize),
+      onlyPending: String(onlyPending),
+    });
+    if (debouncedQuery.trim()) params.set('q', debouncedQuery.trim());
+    api<{ items: PagedAllocationRow[]; total: number }>(`/kiln/qc-allocations?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        setRows(res.items);
+        setTotal(res.total);
       })
-      .slice()
-      .reverse();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.state.qcs, query, onlyPending, allocationsByQc, loadMap, sourceMap]);
+      .catch(() => {})
+      .finally(() => { if (active) setLoading(false); });
+    return () => { active = false; };
+  }, [api, page, pageSize, onlyPending, debouncedQuery, reloadNonce]);
+
+  const toSource = (row: PagedAllocationRow): Source => ({
+    ...row.item,
+    sourceId: row.load.sourceId,
+    available: 0,
+    sourceReady: row.item.ready,
+    sourceUsed: 0,
+    code: row.item.purpose === 'customer' ? (row.load.sourceId.startsWith('repair:') ? 'ODP' : 'OD') : (row.load.sourceId.startsWith('repair:') ? 'OSP' : 'OS'),
+  });
 
   const nowBangkokIso = () => `${nowLocal()}:00+07:00`;
 
@@ -124,17 +123,19 @@ export function QcAllocationsTab({
         </label>
       </div>
 
-      <Section title="จัดสรรยอดเกรด A+ ให้ออเดอร์ / รับเข้าสต็อก">
-        {filteredQcs.length > 0 ? (
+      <Section title={`จัดสรรยอดเกรด A+ ให้ออเดอร์ / รับเข้าสต็อก (${qty(total)} รายการ)`}>
+        {rows.length > 0 ? (
+          <>
           <div className="pressing-cards">
-            {filteredQcs.map((q) => {
-              const s = resolveSource(q.loadId);
-              const qAllocations = allocationsByQc.get(q.id) ?? [];
-              const aPlusLeft = Math.max(0, q.counts['A+'] - sum(qAllocations.filter((a) => a.grade === 'A+').map((a) => a.pieces)));
-              const orderAllocatedTotal = s ? (orderAllocatedMap.get(s.orderKey) ?? 0) : 0;
+            {rows.map((row) => {
+              const q = row.qc;
+              const s = toSource(row);
+              const qAllocations = row.allocations;
+              const aPlusLeft = row.remaining;
+              const orderAllocatedTotal = row.orderAllocated;
               const plan = computeAllocationPlan({
-                purpose: s?.purpose ?? 'stock',
-                orderTarget: s?.target ?? 0,
+                purpose: s.purpose,
+                orderTarget: s.target,
                 orderAllocatedTotal,
                 aPlusLeftInQc: aPlusLeft,
               });
@@ -145,7 +146,7 @@ export function QcAllocationsTab({
               return (
                 <Card
                   key={q.id}
-                  title={`ผลคัด #${q.id} · ${s?.reference ?? `รายการ #${q.loadId}`}`}
+                  title={`ผลคัด #${q.id} · ${s.reference}`}
                   meta={
                     <span className={`kiln-pill ${aPlusLeft > 0 ? 'kiln-pill-yellow' : 'kiln-pill-green'}`}>
                       {aPlusLeft > 0 ? `รอจัดสรร ${qty(aPlusLeft)} แผ่น` : 'จัดสรรครบแล้ว'}
@@ -196,7 +197,7 @@ export function QcAllocationsTab({
                           type="button"
                           className="button secondary kiln-sm-btn"
                           disabled={busy}
-                          onClick={() => setAllocateTarget(q)}
+                          onClick={() => setAllocateTarget(row)}
                         >
                           กำหนดจำนวนเอง…
                         </button>
@@ -205,11 +206,11 @@ export function QcAllocationsTab({
                   }
                 >
                   <p className="helper">
-                    {s ? `${s.code} · ${s.name} · ${s.color || 'บรีส'}` : ''} · คัดเมื่อ {dateTime(q.at)}
+                    {`${s.code} · ${s.name} · ${s.color || 'บรีส'}`} · คัดเมื่อ {dateTime(q.at)}
                   </p>
                   <Facts
                     values={
-                      s?.purpose === 'customer'
+                      s.purpose === 'customer'
                         ? {
                             'ลูกค้าสั่ง (เป้าออเดอร์)': `${qty(s.target)} แผ่น`,
                             'กันให้ออเดอร์แล้ว': `${qty(orderAllocatedTotal)} แผ่น`,
@@ -225,7 +226,7 @@ export function QcAllocationsTab({
                           }
                     }
                   />
-                  {s?.purpose === 'customer' && plan.orderMissing > 0 && plan.projectedSurplus > 0 ? (
+                  {s.purpose === 'customer' && plan.orderMissing > 0 && plan.projectedSurplus > 0 ? (
                     <p className="helper">
                       ขั้นตอนแนะนำ: กด <strong>“กันให้ออเดอร์ ({qty(plan.maxForOrderNow)} แผ่น)”</strong> ก่อน จากนั้นกด{' '}
                       <strong>“รับส่วนเกินเข้าสต็อก ({qty(plan.projectedSurplus)} แผ่น)”</strong>
@@ -245,7 +246,7 @@ export function QcAllocationsTab({
                               type="button"
                               className="button warning kiln-sm-btn"
                               disabled={busy}
-                              onClick={() => setCorrectTarget(a)}
+                              onClick={() => setCorrectTarget({ allocation: a, qc: q })}
                             >
                               แก้ยอดจัดสรร
                             </button>
@@ -258,21 +259,28 @@ export function QcAllocationsTab({
               );
             })}
           </div>
+          <PaginationBar
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            pageSizeOptions={[20, 40, 60]}
+            unitLabel="รายการ"
+            loading={loading}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
+          </>
         ) : (
-          <p className="helper">ยังไม่มีผลคัดที่ยืนยันแล้วสำหรับจัดสรร — ยืนยันผลคัดในแท็บ “ใบตรวจสอบคุณภาพ (LT-PD-S-01)” ก่อน</p>
+          <p className="helper">{loading ? 'กำลังโหลดรายการจัดสรร…' : onlyPending ? 'ไม่มีรายการที่มี A+ รอจัดสรรค้างอยู่ — นำเครื่องหมายออกเพื่อดูประวัติทั้งหมด' : 'ยังไม่มีผลคัดที่ยืนยันแล้วสำหรับจัดสรร'}</p>
         )}
       </Section>
 
       {allocateTarget ? (
         <SmartAllocateModal
-          qc={allocateTarget}
-          source={resolveSource(allocateTarget.loadId)}
-          allocations={allocationsByQc.get(allocateTarget.id) ?? []}
-          orderAllocatedTotal={
-            resolveSource(allocateTarget.loadId)
-              ? (orderAllocatedMap.get(resolveSource(allocateTarget.loadId)!.orderKey) ?? 0)
-              : 0
-          }
+          qc={allocateTarget.qc}
+          source={toSource(allocateTarget)}
+          allocations={allocateTarget.allocations}
+          orderAllocatedTotal={allocateTarget.orderAllocated}
           busy={busy}
           canAllocate={canAllocate}
           canStock={canStock}
@@ -283,7 +291,7 @@ export function QcAllocationsTab({
 
       {correctTarget ? (
         <Modal
-          title={`แก้ยอดจัดสรร #${correctTarget.id}`}
+          title={`แก้ยอดจัดสรร #${correctTarget.allocation.id}`}
           size="md"
           busy={busy}
           onClose={() => setCorrectTarget(null)}
@@ -294,7 +302,7 @@ export function QcAllocationsTab({
               const f = new FormData(event.currentTarget);
               const next = await onMutate({
                 op: 'correct',
-                allocations: [{ id: correctTarget.id, pieces: n(f, 'pieces') }],
+                allocations: [{ id: correctTarget.allocation.id, pieces: n(f, 'pieces') }],
                 reason: t(f, 'reason'),
                 note: t(f, 'note'),
               });
@@ -303,10 +311,10 @@ export function QcAllocationsTab({
           >
             <div className="modal-body kiln-modal-stack">
               <p className="helper">
-                ปลายทาง: {correctTarget.destination === 'order' ? 'กันให้ออเดอร์ต้นทาง' : 'รับสต็อก'} · เกรด {correctTarget.grade} · ผลคัด #{correctTarget.qcId} (ยอด {outcomeNames[correctTarget.grade]} ทั้งหมด{' '}
-                {qty(qcById.get(correctTarget.qcId)?.counts[correctTarget.grade] ?? 0)} แผ่น)
+                ปลายทาง: {correctTarget.allocation.destination === 'order' ? 'กันให้ออเดอร์ต้นทาง' : 'รับสต็อก'} · เกรด {correctTarget.allocation.grade} · ผลคัด #{correctTarget.allocation.qcId} (ยอด {outcomeNames[correctTarget.allocation.grade]} ทั้งหมด{' '}
+                {qty(correctTarget.qc.counts[correctTarget.allocation.grade] ?? 0)} แผ่น)
               </p>
-              <NumberInput name="pieces" label="จำนวนแผ่นที่ถูกต้อง" min={0} value={correctTarget.pieces} />
+              <NumberInput name="pieces" label="จำนวนแผ่นที่ถูกต้อง" min={0} value={correctTarget.allocation.pieces} />
               <Field name="reason" label="เหตุผลการแก้ไข" required />
               <Field name="note" label="หมายเหตุเพิ่มเติม (ไม่บังคับ)" />
             </div>

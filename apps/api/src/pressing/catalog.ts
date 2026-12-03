@@ -93,8 +93,7 @@ export async function removeType(db: Db, id: number): Promise<boolean> {
   return referenced;
 }
 
-export function listOrders(db: Db) {
-  return all(db, `WITH totals AS (
+const orderSelectSql = `WITH totals AS (
     SELECT order_id, sum(effective_pieces)::double precision AS pieces FROM pressing_effective_entries GROUP BY order_id
   )
   SELECT o.id,o.type_id,o.target_pieces,o.purpose,o.customer_reference,
@@ -105,10 +104,72 @@ export function listOrders(db: Db) {
     o.target_pieces / o.pieces_per_sqm AS target_square_meters,
     coalesce(t.pieces,0) AS pressed_pieces,
     greatest(o.target_pieces-coalesce(t.pieces,0),0) AS short_pieces,
-     greatest(coalesce(t.pieces,0)-o.target_pieces,0) AS over_pieces,
-     t.order_id IS NOT NULL AS has_entries,
-     EXISTS (SELECT 1 FROM pressing_issues i WHERE i.order_id=o.id) AS has_issues
-  FROM pressing_orders o LEFT JOIN totals t ON t.order_id=o.id ORDER BY o.id`);
+    greatest(coalesce(t.pieces,0)-o.target_pieces,0) AS over_pieces,
+    t.order_id IS NOT NULL AS has_entries,
+    EXISTS (SELECT 1 FROM pressing_issues i WHERE i.order_id=o.id) AS has_issues
+  FROM pressing_orders o LEFT JOIN totals t ON t.order_id=o.id`;
+
+export function listOrders(db: Db) {
+  return all(db, `${orderSelectSql} ORDER BY o.id`);
+}
+
+export async function listOrdersPaged(db: Db, query: Record<string, any>) {
+  const page = Math.max(1, Math.trunc(Number(query.page) || 1));
+  const pageSize = Math.min(100, Math.max(1, Math.trunc(Number(query.pageSize) || 25)));
+  const status = typeof query.status === 'string' ? query.status.trim() : '';
+  const purpose = typeof query.purpose === 'string' ? query.purpose.trim() : '';
+  const search = typeof query.q === 'string' ? query.q.trim().toLowerCase() : '';
+
+  const where: string[] = [];
+  const values: unknown[] = [];
+  if (purpose === 'customer' || purpose === 'stock') {
+    values.push(purpose);
+    where.push(`purpose = $${values.length}`);
+  }
+  if (status === 'active' || status === 'short') {
+    where.push('short_pieces > 0');
+  } else if (status === 'complete') {
+    where.push('short_pieces = 0 AND over_pieces = 0');
+  } else if (status === 'over') {
+    where.push('over_pieces > 0');
+  }
+  if (search) {
+    values.push(`%${search}%`);
+    const p = `$${values.length}`;
+    where.push(`(lower(coalesce(customer_reference,'')) LIKE ${p} OR lower(coalesce(product_name,'')) LIKE ${p} OR lower(coalesce(product_code,'')) LIKE ${p} OR lower(coalesce(color_name,'')) LIKE ${p} OR lower(coalesce(production_clay,'')) LIKE ${p} OR id::text LIKE ${p})`);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const offset = (page - 1) * pageSize;
+
+  const [summaryRow, countRow, items] = await Promise.all([
+    one(db, `WITH base AS (${orderSelectSql})
+      SELECT count(*)::integer AS total_orders,
+        count(*) FILTER (WHERE short_pieces > 0)::integer AS short_orders,
+        count(*) FILTER (WHERE short_pieces = 0 AND over_pieces = 0)::integer AS complete_orders,
+        count(*) FILTER (WHERE over_pieces > 0)::integer AS over_orders,
+        coalesce(sum(target_pieces),0)::bigint AS total_target_pieces,
+        coalesce(sum(pressed_pieces),0)::bigint AS total_pressed_pieces
+      FROM base`),
+    one(db, `WITH base AS (${orderSelectSql}) SELECT count(*)::integer AS total FROM base ${whereSql}`, values),
+    all(db, `WITH base AS (${orderSelectSql}) SELECT * FROM base ${whereSql} ORDER BY id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, pageSize, offset]),
+  ]);
+
+  const total = Number(countRow?.total ?? 0);
+  return {
+    items,
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    summary: {
+      totalOrders: Number(summaryRow?.total_orders ?? 0),
+      shortOrders: Number(summaryRow?.short_orders ?? 0),
+      completeOrders: Number(summaryRow?.complete_orders ?? 0),
+      overOrders: Number(summaryRow?.over_orders ?? 0),
+      totalTargetPieces: Number(summaryRow?.total_target_pieces ?? 0),
+      totalPressedPieces: Number(summaryRow?.total_pressed_pieces ?? 0),
+    },
+  };
 }
 
 export async function createOrder(db: Db, body: Body): Promise<number> {

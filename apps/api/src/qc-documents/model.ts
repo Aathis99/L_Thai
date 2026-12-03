@@ -1,6 +1,6 @@
 import {fail,text} from '../auth.js';
 import {calendarDate,integer} from '../pressing/catalog.js';
-import {loadById,rootItem,transition,type Model,type Command} from '../kiln-prototype/model.js';
+import {buildStateIndex,loadById,rootItem,transition,type Model,type Command,type StateIndex} from '../kiln-prototype/model.js';
 import type {DocumentCounts,QcDocument,QcDocumentContext,QcDocumentEntry,QcDocumentLine,QcCandidate,QcReport} from './types.js';
 import {symptomNames} from './types.js';
 
@@ -15,25 +15,33 @@ function date(value:unknown){
  if(Number(value.slice(11,13))>23||Number(value.slice(14,16))>59||(value[16]===':'&&Number(value.slice(17,19))>59))fail('เวลาคัดไม่ถูกต้อง');
  return value;
 }
-function grouped(s:Model):QcCandidate[]{
+function grouped(s:Model,idx=buildStateIndex(s)):QcCandidate[]{
  const groups=new Map<string,QcCandidate>();
- for(const round of s.rounds.filter(r=>r.unloadedAt))for(const load of round.loads){
-  const item=rootItem(s,load.sourceId);
-  const identity=item.productId??(item.typeId?`type:${item.typeId}`:`source:${item.id}`);
-  const groupKey=JSON.stringify([round.id,identity,item.typeId??item.id,item.clayTypeId??item.clay,item.clayColorId??item.clayColor??null,item.colorId??(item.color?item.id:null)]);
-  const group=groups.get(groupKey)??{groupKey,roundId:round.id,kiln:s.kilns.find(k=>k.id===round.kilnId)?.name??`เตา ${round.kilnId}`,rail:round.rail,startedAt:round.startedAt,unloadedAt:round.unloadedAt,unloadSummary:round.unloadSummary,loads:[]};
-  const repair=/^repair:(\d+):(underfired|touchup)$/.exec(load.sourceId),parent=repair?s.qcDocuments?.find(d=>d.entries.some(e=>e.lines.some(l=>l.qcId===Number(repair[1])))):undefined;
-  group.loads.push({id:load.id,sourceId:load.sourceId,orderKey:item.orderKey,reference:item.reference,name:item.name,clay:item.clay,clayColor:item.clayColor,color:item.color,code:item.purpose==='stock'?(repair?'OSP':'OS'):(repair?'ODP':'OD'),...(repair?{parentQcId:Number(repair[1]),parentDocumentId:parent?.id,parentDocumentNumber:parent?.number,repairKind:repair[2] as 'underfired'|'touchup'}:{})});
-  groups.set(groupKey,group);
+ const kilnNames=new Map(s.kilns.map(k=>[k.id,k.name]));
+ const docByQcId=new Map<number,QcDocument>();
+ for(const d of s.qcDocuments??[])for(const e of d.entries)for(const l of e.lines)if(l.qcId!==undefined)docByQcId.set(l.qcId,d);
+ for(const round of s.rounds){
+  if(!round.unloadedAt)continue;
+  for(const load of round.loads){
+   const item=rootItem(s,load.sourceId,new Set(),idx);
+   const identity=item.productId??(item.typeId?`type:${item.typeId}`:`source:${item.id}`);
+   const groupKey=JSON.stringify([round.id,identity,item.typeId??item.id,item.clayTypeId??item.clay,item.clayColorId??item.clayColor??null,item.colorId??(item.color?item.id:null)]);
+   const group=groups.get(groupKey)??{groupKey,roundId:round.id,kiln:kilnNames.get(round.kilnId)??`เตา ${round.kilnId}`,rail:round.rail,startedAt:round.startedAt,unloadedAt:round.unloadedAt,unloadSummary:round.unloadSummary,loads:[]};
+   const repair=/^repair:(\d+):(underfired|touchup)$/.exec(load.sourceId),parent=repair?docByQcId.get(Number(repair[1])):undefined;
+   group.loads.push({id:load.id,sourceId:load.sourceId,orderKey:item.orderKey,reference:item.reference,name:item.name,clay:item.clay,clayColor:item.clayColor,color:item.color,code:item.purpose==='stock'?(repair?'OSP':'OS'):(repair?'ODP':'OD'),...(repair?{parentQcId:Number(repair[1]),parentDocumentId:parent?.id,parentDocumentNumber:parent?.number,repairKind:repair[2] as 'underfired'|'touchup'}:{})});
+   groups.set(groupKey,group);
+  }
  }
- return [...groups.values()].filter(g=>g.loads.some(l=>loadById(s,l.id).pieces>0));
+ return [...groups.values()].filter(g=>g.loads.some(l=>loadById(s,l.id,idx).pieces>0));
 }
-export function documentCandidates(s:Model):QcCandidate[]{
- return grouped(s).filter(g=>!s.qcDocuments?.some(d=>d.groupKey===g.groupKey)&&!s.qcs.some(q=>g.loads.some(l=>l.id===q.loadId)));
+export function documentCandidates(s:Model,idx=buildStateIndex(s)):QcCandidate[]{
+ const docKeys=new Set((s.qcDocuments??[]).map(d=>d.groupKey));
+ return grouped(s,idx).filter(g=>!docKeys.has(g.groupKey)&&!g.loads.some(l=>(idx.qcsByLoad.get(l.id)?.length??0)>0));
 }
-export function historicalQcGroup(s:Model,loadId:number){
- const group=grouped(s).find(g=>g.loads.some(l=>l.id===loadId));
- return !!group&&!s.qcDocuments?.some(d=>d.groupKey===group.groupKey)&&s.qcs.some(q=>group.loads.some(l=>l.id===q.loadId));
+export function historicalQcGroup(s:Model,loadId:number,idx=buildStateIndex(s)){
+ const docKeys=new Set((s.qcDocuments??[]).map(d=>d.groupKey));
+ const group=grouped(s,idx).find(g=>g.loads.some(l=>l.id===loadId));
+ return !!group&&!docKeys.has(group.groupKey)&&group.loads.some(l=>(idx.qcsByLoad.get(l.id)?.length??0)>0);
 }
 function parseLines(value:unknown,doc:QcDocument):QcDocumentLine[]{
  if(!Array.isArray(value))fail('รายการผลคัดไม่ถูกต้อง');
@@ -62,24 +70,38 @@ function parseEntry(c:Command,doc:QcDocument,ctx:QcDocumentContext,previous?:QcD
  });
  return {id:previous?.id??0,status:'draft',at:c.at?date(c.at):'',workers,note:text(c.note??'','หมายเหตุ',false,250),lines:parseLines(c.lines,doc),recordedBy:previous?.recordedBy??ctx.actor};
 }
-function confirmedEntry(s:Model,entry:QcDocumentEntry){
- return {...entry,lines:entry.lines.map(line=>{const q=s.qcs.find(q=>q.id===line.qcId);if(!q)fail('ไม่พบผลคัดต้นทางของใบ QC',409);return {...line,counts:{'A+':q.counts['A+'],waste:q.counts.waste,underfired:q.counts.underfired,touchup:q.counts.touchup},defects:q.defects};})};
+function confirmedEntry(s:Model,entry:QcDocumentEntry,idx?:StateIndex){
+ return {...entry,lines:entry.lines.map(line=>{const q=idx?idx.qcById.get(line.qcId!):s.qcs.find(q=>q.id===line.qcId);if(!q)fail('ไม่พบผลคัดต้นทางของใบ QC',409);return {...line,counts:{'A+':q.counts['A+'],waste:q.counts.waste,underfired:q.counts.underfired,touchup:q.counts.touchup},defects:q.defects};})};
 }
-export function documentReport(s:Model,doc:QcDocument):QcReport{
- const round=s.rounds.find(r=>r.id===doc.roundId)??fail('ไม่พบรอบเผาของใบ QC',409);
- const entries=doc.entries.filter(e=>e.status==='confirmed').map(e=>confirmedEntry(s,e));
+export function documentReport(s:Model,doc:QcDocument,idx?:StateIndex):QcReport{
+ const round=(idx?idx.roundById.get(doc.roundId):s.rounds.find(r=>r.id===doc.roundId))??fail('ไม่พบรอบเผาของใบ QC',409);
+ const entries=doc.entries.filter(e=>e.status==='confirmed').map(e=>confirmedEntry(s,e,idx));
  const counts=empty(),symptoms=new Map<string,number>(),orders=new Map<string,QcReport['orders'][number]>();
- for(const l of doc.loads){const order=orders.get(l.orderKey)??{orderKey:l.orderKey,reference:l.reference,loadIds:[],input:0,counts:empty()};order.loadIds.push(l.id);order.input+=loadById(s,l.id).pieces;orders.set(l.orderKey,order);}
- for(const entry of entries)for(const line of entry.lines){add(counts,line.counts);add(orders.get(doc.loads.find(l=>l.id===line.loadId)!.orderKey)!.counts,line.counts);for(const d of line.defects)symptoms.set(d.name,(symptoms.get(d.name)??0)+d.pieces);}
+ const loadOrderKey=new Map<number,string>();
+ const loadPieces=new Map<number,number>();
+ for(const l of doc.loads){
+  const p=loadById(s,l.id,idx).pieces;
+  loadOrderKey.set(l.id,l.orderKey);
+  loadPieces.set(l.id,p);
+  const order=orders.get(l.orderKey)??{orderKey:l.orderKey,reference:l.reference,loadIds:[],input:0,counts:empty()};
+  order.loadIds.push(l.id);order.input+=p;orders.set(l.orderKey,order);
+ }
+ const confirmedByLoad=new Map<number,number>();
+ for(const entry of entries)for(const line of entry.lines){
+  add(counts,line.counts);
+  add(orders.get(loadOrderKey.get(line.loadId)!)!.counts,line.counts);
+  confirmedByLoad.set(line.loadId,(confirmedByLoad.get(line.loadId)??0)+total(line.counts));
+  for(const d of line.defects)symptoms.set(d.name,(symptoms.get(d.name)??0)+d.pieces);
+ }
  const input=sum([...orders.values()].map(o=>o.input)),confirmed=total(counts),draftPieces=sum(doc.entries.filter(e=>e.status==='draft').flatMap(e=>e.lines.map(l=>total(l.counts))));
  const missing:string[]=[];
- if(!input||doc.loads.some(l=>sum(entries.flatMap(e=>e.lines.filter(x=>x.loadId===l.id).map(x=>total(x.counts))))!==loadById(s,l.id).pieces))missing.push('ยังคัดไม่ครบทุกงานต้นทาง');
+ if(!input||doc.loads.some(l=>(confirmedByLoad.get(l.id)??0)!==loadPieces.get(l.id)))missing.push('ยังคัดไม่ครบทุกงานต้นทาง');
  if(doc.entries.some(e=>e.status==='draft'))missing.push('มีผลคัดร่างค้าง');
  if(!round.startedAt||!round.withdrawnAt||!round.unloadedAt)missing.push('ข้อมูลวันเวลาในงานเตายังไม่ครบ');
  if(entries.some(e=>!e.at||!e.workers.length))missing.push('วันที่หรือผู้คัดยังไม่ครบ');
  const first=doc.loads[0];if(!first?.name||!first.clay||doc.loads.some(l=>!l.reference))missing.push('ข้อมูลสินค้า/ดิน/ออเดอร์ยังไม่ครบ');
  const actualDefects=[...symptoms].map(([name,pieces])=>({name,pieces}));
- return {formVersion:1,sources:doc.loads.map(l=>({...l,pieces:loadById(s,l.id).pieces})),printSymptoms:[...symptomNames,...actualDefects.filter(d=>!symptomNames.includes(d.name)).map(d=>d.name)].map(name=>({name,pieces:symptoms.get(name)??0})),number:doc.number,roundId:doc.roundId,kiln:s.kilns.find(k=>k.id===round.kilnId)?.name??String(round.kilnId),rail:round.rail,name:first.name,clay:first.clay,clayColor:first.clayColor??'',color:first.color,
+ return {formVersion:1,sources:doc.loads.map(l=>({...l,pieces:loadPieces.get(l.id)!})),printSymptoms:[...symptomNames,...actualDefects.filter(d=>!symptomNames.includes(d.name)).map(d=>d.name)].map(name=>({name,pieces:symptoms.get(name)??0})),number:doc.number,roundId:doc.roundId,kiln:s.kilns.find(k=>k.id===round.kilnId)?.name??String(round.kilnId),rail:round.rail,name:first.name,clay:first.clay,clayColor:first.clayColor??'',color:first.color,
   startedAt:round.startedAt,withdrawnAt:round.withdrawnAt??'',unloadedAt:round.unloadedAt??'',...(round.unloadSummary?{unloadSummary:round.unloadSummary}:{}),input,output:input,confirmed,pending:input-confirmed,draftPieces,counts,
   defects:actualDefects,orders:[...orders.values()],entries,ready:missing.length===0,missing,
   officialCurrent:missing.length===0&&doc.reports.at(-1)?.dataVersion===doc.version};

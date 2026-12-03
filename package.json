@@ -19,6 +19,10 @@
     "db:migrate": "npm run db:migrate --workspace=@lthai/api",
     "data:migrate": "npm run data:migrate --workspace=@lthai/api",
     "employees:import": "npm run employees:import --workspace=@lthai/api",
+    "bench:seed": "node scripts/benchmark/seed.mjs",
+    "bench:db": "node scripts/benchmark/bench-db.mjs",
+    "bench:api": "node scripts/benchmark/bench-api.mjs",
+    "bench:report": "node scripts/benchmark/report.mjs",
     "legacy": "node server.mjs"
   }
 }

@@ -1,8 +1,10 @@
 "use client";
 
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type { Load, Round } from '../../../../api/src/kiln-prototype/model';
 import { analyzeRailItems, formatSqm, type SourceLike } from '../../lib/kiln';
+import { resolveQuickRange, useDebouncedValue, type QuickRangePreset } from '../../lib/pagination';
+import type { Api } from '../../lib/types';
 import { Field } from '../fields';
 import { NumberInput, QcFields, readQc } from '../kiln-prototype/forms';
 import {
@@ -16,16 +18,23 @@ import {
   qty,
 } from '../kiln-prototype/types';
 import { Card, Modal, Section } from '../pressing/shared';
+import { PaginationBar, QuickRangeBar } from '../ui/pagination';
 import { UnloadSummaryCard } from './summary-card';
 
+type RoundItemMeta = { reference: string; name: string; clay: string; color: string; rate: number; purpose: string };
+
 export function KilnHistory({
+  api,
   data,
+  reloadNonce = 0,
   busy,
   canCorrect,
   onMutate,
   onOpenQc,
 }: {
+  api: Api;
   data: Data;
+  reloadNonce?: number;
   busy: boolean;
   canCorrect: boolean;
   onMutate: (command: Command, successText: string) => Promise<boolean>;
@@ -33,7 +42,71 @@ export function KilnHistory({
 }) {
   const [subView, setSubView] = useState<'rounds' | 'audit'>('rounds');
   const [kilnFilter, setKilnFilter] = useState(0);
+  const [search, setSearch] = useState('');
+  const debouncedSearch = useDebouncedValue(search, 250);
+  const initRange = resolveQuickRange('30d');
+  const [rangePreset, setRangePreset] = useState<QuickRangePreset>('30d');
+  const [fromDate, setFromDate] = useState(initRange.from);
+  const [toDate, setToDate] = useState(initRange.to);
+  const [roundPage, setRoundPage] = useState(1);
+  const [roundPageSize, setRoundPageSize] = useState(15);
+  const [rounds, setRounds] = useState<Round[]>([]);
+  const [roundsTotal, setRoundsTotal] = useState(data.qcKpi?.totalCompletedRounds ?? 0);
+  const [itemMeta, setItemMeta] = useState<Record<string, RoundItemMeta>>({});
+  const [loadingRounds, setLoadingRounds] = useState(true);
+
+  const [eventPage, setEventPage] = useState(1);
+  const [eventPageSize, setEventPageSize] = useState(25);
+  const [events, setEvents] = useState<Data['history']>([]);
+  const [eventsTotal, setEventsTotal] = useState(0);
+  const [loadingEvents, setLoadingEvents] = useState(false);
+
   const [correctTarget, setCorrectTarget] = useState<{ round: Round; load: Load } | null>(null);
+
+  useEffect(() => { setRoundPage(1); }, [kilnFilter, debouncedSearch, fromDate, toDate, roundPageSize]);
+
+  useEffect(() => {
+    if (subView !== 'rounds') return;
+    let active = true;
+    setLoadingRounds(true);
+    const params = new URLSearchParams({
+      page: String(roundPage),
+      pageSize: String(roundPageSize),
+    });
+    if (kilnFilter) params.set('kilnId', String(kilnFilter));
+    if (fromDate) params.set('from', fromDate);
+    if (toDate) params.set('to', toDate);
+    if (debouncedSearch.trim()) params.set('q', debouncedSearch.trim());
+    api<{ items: Round[]; itemMeta: Record<string, RoundItemMeta>; total: number }>(`/kiln/rounds?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        setRounds(res.items);
+        setItemMeta(res.itemMeta ?? {});
+        setRoundsTotal(res.total);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setLoadingRounds(false); });
+    return () => { active = false; };
+  }, [api, subView, roundPage, roundPageSize, kilnFilter, fromDate, toDate, debouncedSearch, reloadNonce]);
+
+  useEffect(() => {
+    if (subView !== 'audit') return;
+    let active = true;
+    setLoadingEvents(true);
+    const params = new URLSearchParams({
+      page: String(eventPage),
+      pageSize: String(eventPageSize),
+    });
+    api<{ items: Data['history']; total: number }>(`/kiln/events?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        setEvents(res.items);
+        setEventsTotal(res.total);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setLoadingEvents(false); });
+    return () => { active = false; };
+  }, [api, subView, eventPage, eventPageSize, reloadNonce]);
 
   const sourceMap = useMemo(
     () => new Map<string, SourceLike>(data.sources.map((s) => [s.sourceId, s])),
@@ -41,14 +114,7 @@ export function KilnHistory({
   );
   const kilnMap = useMemo(() => new Map(data.state.kilns.map((k) => [k.id, k])), [data.state.kilns]);
 
-  const completedRounds = useMemo(
-    () =>
-      data.state.rounds
-        .filter((r) => Boolean(r.unloadedAt) && (!kilnFilter || r.kilnId === kilnFilter))
-        .slice()
-        .reverse(),
-    [data.state.rounds, kilnFilter],
-  );
+  const completedRounds = rounds;
 
   const qcDocByRound = useMemo(() => {
     const map = new Map<number, string[]>();
@@ -69,39 +135,60 @@ export function KilnHistory({
             className={`button ${subView === 'rounds' ? 'primary' : 'secondary'}`}
             onClick={() => setSubView('rounds')}
           >
-            รอบที่เอาออกแล้ว ({completedRounds.length})
+            รอบที่เอาออกแล้ว ({qty(data.qcKpi?.totalCompletedRounds ?? roundsTotal)})
           </button>
           <button
             type="button"
             className={`button ${subView === 'audit' ? 'primary' : 'secondary'}`}
             onClick={() => setSubView('audit')}
           >
-            ประวัติเปลี่ยนสถานะและแก้ไข ({data.history.length})
+            ประวัติเปลี่ยนสถานะและแก้ไข{eventsTotal > 0 ? ` (${qty(eventsTotal)})` : ''}
           </button>
         </div>
         {subView === 'rounds' ? (
-          <label className="field kiln-filter-compact">
-            <span>กรองเตา</span>
-            <select value={kilnFilter} onChange={(e) => setKilnFilter(Number(e.target.value))}>
-              <option value={0}>ทุกเตา</option>
-              {data.state.kilns.map((k) => (
-                <option key={k.id} value={k.id}>
-                  {k.name}
-                </option>
-              ))}
-            </select>
-          </label>
+          <div className="clay-filters" style={{ marginTop: 8, width: '100%' }}>
+            <div className="clay-filter-search">
+              <Field
+                label="ค้นหารอบ / ออเดอร์ / สี / หมายเหตุ"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="เช่น OD-2569, เตา 1"
+              />
+            </div>
+            <label className="field kiln-filter-compact">
+              <span>กรองเตา</span>
+              <select value={kilnFilter} onChange={(e) => setKilnFilter(Number(e.target.value))}>
+                <option value={0}>ทุกเตา</option>
+                {data.state.kilns.map((k) => (
+                  <option key={k.id} value={k.id}>
+                    {k.name}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <QuickRangeBar
+              preset={rangePreset}
+              from={fromDate}
+              to={toDate}
+              onChange={({ preset, from, to }) => {
+                setRangePreset(preset);
+                setFromDate(from);
+                setToDate(to);
+              }}
+            />
+          </div>
         ) : null}
       </div>
 
       {subView === 'rounds' ? (
-        <Section title="ประวัติรอบเผาและผลสรุปหลังเผา">
+        <Section title={`ประวัติรอบเผาและผลสรุปหลังเผา (${qty(roundsTotal)} รอบตามเงื่อนไข)`}>
           {completedRounds.length > 0 ? (
+            <>
             <div className="kiln-rounds-stack">
               {completedRounds.map((round) => {
                 const kiln = kilnMap.get(round.kilnId);
                 const entries = round.loads.map((l) => {
-                  const s = sourceMap.get(l.sourceId);
+                  const s = sourceMap.get(l.sourceId) ?? itemMeta[l.sourceId];
                   return {
                     sourceId: l.sourceId,
                     reference: s?.reference ?? l.sourceId,
@@ -109,9 +196,9 @@ export function KilnHistory({
                     color: s?.color ?? '',
                     pieces: l.pieces,
                     rate: s?.rate ?? 0,
-                    colorTempMin: l.criteria.colorTempMin ?? s?.colorTempMin ?? null,
-                    colorTempMax: l.criteria.colorTempMax ?? s?.colorTempMax ?? null,
-                    atmosphere: l.criteria.atmosphere ?? s?.atmosphere ?? null,
+                    colorTempMin: l.criteria.colorTempMin ?? null,
+                    colorTempMax: l.criteria.colorTempMax ?? null,
+                    atmosphere: l.criteria.atmosphere ?? null,
                     loadId: l.id,
                   };
                 });
@@ -124,7 +211,7 @@ export function KilnHistory({
                     title={`รอบ #${round.id} · ${kiln?.name ?? `เตา ${round.kilnId}`} ราง ${round.rail}`}
                     meta={
                       <span className={`kiln-pill ${docs.length > 0 ? 'kiln-pill-green' : 'kiln-pill-yellow'}`}>
-                        {docs.length > 0 ? `เปิดใบ QC แล้ว (${docs.join(', ')})` : 'รอเปิดใบ QC'}
+                        {docs.length > 0 ? `เปิดใบ QC แล้ว (${docs.join(', ')})` : 'เอาออกแล้ว'}
                       </span>
                     }
                     actions={
@@ -144,7 +231,7 @@ export function KilnHistory({
 
                     <ul className="kiln-mini-list">
                       {round.loads.map((load) => {
-                        const s = sourceMap.get(load.sourceId);
+                        const s = sourceMap.get(load.sourceId) ?? itemMeta[load.sourceId];
                         return (
                           <li key={load.id} className="kiln-load-row">
                             <span>
@@ -176,16 +263,28 @@ export function KilnHistory({
                 );
               })}
             </div>
+            <PaginationBar
+              page={roundPage}
+              pageSize={roundPageSize}
+              total={roundsTotal}
+              pageSizeOptions={[15, 30, 50]}
+              unitLabel="รอบ"
+              loading={loadingRounds}
+              onPageChange={setRoundPage}
+              onPageSizeChange={setRoundPageSize}
+            />
+            </>
           ) : (
-            <p className="helper">ยังไม่มีประวัติรอบเผาที่เอาออกแล้ว</p>
+            <p className="helper">{loadingRounds ? 'กำลังโหลดประวัติรอบเผา…' : 'ไม่พบประวัติรอบเผาในช่วงเวลาที่เลือก'}</p>
           )}
         </Section>
       ) : (
-        <Section title="ประวัติการเปลี่ยนแปลงและสถานะเตา (ล่าสุด 100 รายการ)">
-          {data.history.length > 0 ? (
+        <Section title={`ประวัติการเปลี่ยนแปลงและสถานะเตา (${qty(eventsTotal)} รายการ)`}>
+          {events.length > 0 ? (
+            <>
             <div className="pressing-cards">
-              {data.history.map((h) => (
-                <Card key={h.id} title={`ฉบับ ${h.revision} · ${operationNames[h.command.op] ?? h.command.op}`}>
+              {events.map((h) => (
+                <Card key={h.id} title={`ฉบับ ${h.revision} · ${operationNames[h.command?.op] ?? h.command?.op ?? 'อัปเดต'}`}>
                   <p className="helper">
                     {h.actor} · {dateTime(h.recorded_at)}
                   </p>
@@ -204,8 +303,19 @@ export function KilnHistory({
                 </Card>
               ))}
             </div>
+            <PaginationBar
+              page={eventPage}
+              pageSize={eventPageSize}
+              total={eventsTotal}
+              pageSizeOptions={[25, 50, 100]}
+              unitLabel="รายการ"
+              loading={loadingEvents}
+              onPageChange={setEventPage}
+              onPageSizeChange={setEventPageSize}
+            />
+            </>
           ) : (
-            <p className="helper">ยังไม่มีประวัติการเปลี่ยนแปลง</p>
+            <p className="helper">{loadingEvents ? 'กำลังโหลดประวัติการเปลี่ยนแปลง…' : 'ยังไม่มีประวัติการเปลี่ยนแปลง'}</p>
           )}
         </Section>
       )}

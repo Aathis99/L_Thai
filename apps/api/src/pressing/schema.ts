@@ -43,6 +43,8 @@ export async function migratePressing(db: Db): Promise<void> {
       recorded_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
     CREATE INDEX IF NOT EXISTS pressing_entries_order_id_idx ON pressing_entries(order_id);
+    CREATE INDEX IF NOT EXISTS pressing_entries_pressed_on_idx ON pressing_entries(pressed_on DESC, id DESC);
+    CREATE INDEX IF NOT EXISTS pressing_entries_recorded_at_idx ON pressing_entries(recorded_at DESC);
 
     CREATE TABLE IF NOT EXISTS pressing_stock_sources (
       id SERIAL PRIMARY KEY,
@@ -78,6 +80,9 @@ export async function migratePressing(db: Db): Promise<void> {
       issued_by INTEGER NOT NULL REFERENCES users(id),
       issued_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    CREATE INDEX IF NOT EXISTS pressing_issues_order_id_idx ON pressing_issues(order_id);
+    CREATE INDEX IF NOT EXISTS pressing_issues_type_id_idx ON pressing_issues(type_id);
+    CREATE INDEX IF NOT EXISTS pressing_issues_issued_at_idx ON pressing_issues(issued_at DESC, id DESC);
     CREATE TABLE IF NOT EXISTS pressing_issue_lines (
       id SERIAL PRIMARY KEY,
       issue_id INTEGER NOT NULL REFERENCES pressing_issues(id),

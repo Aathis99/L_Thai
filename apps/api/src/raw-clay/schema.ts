@@ -5,9 +5,11 @@ export async function migrateRawClay(db:Db):Promise<void>{await db.query(`
  INSERT INTO raw_clay_state(id) VALUES(1) ON CONFLICT DO NOTHING;
  CREATE TABLE IF NOT EXISTS raw_clay_documents(id serial PRIMARY KEY,document jsonb NOT NULL);
  CREATE TABLE IF NOT EXISTS raw_clay_images(id serial PRIMARY KEY,document_id integer NOT NULL REFERENCES raw_clay_documents(id),bytes bytea NOT NULL CHECK(octet_length(bytes)<=1048576),created_at timestamptz NOT NULL DEFAULT now());
+ CREATE INDEX IF NOT EXISTS raw_clay_images_document_idx ON raw_clay_images(document_id);
  CREATE TABLE IF NOT EXISTS raw_clay_revisions(id serial PRIMARY KEY,document_id integer NOT NULL REFERENCES raw_clay_documents(id),version integer NOT NULL,document jsonb NOT NULL,actor text NOT NULL,reason text NOT NULL,at timestamptz NOT NULL DEFAULT now(),movements jsonb NOT NULL,UNIQUE(document_id,version));
  CREATE TABLE IF NOT EXISTS raw_clay_requests(request_id uuid PRIMARY KEY,actor_id integer NOT NULL REFERENCES users(id),fingerprint text NOT NULL,response jsonb NOT NULL);
  CREATE INDEX IF NOT EXISTS raw_clay_history_document ON raw_clay_revisions(document_id,version);
+ CREATE INDEX IF NOT EXISTS raw_clay_revisions_movements_gin ON raw_clay_revisions USING GIN (movements jsonb_path_ops);
  CREATE TABLE IF NOT EXISTS raw_clay_suppliers(
   id serial PRIMARY KEY, name text NOT NULL, accepting boolean NOT NULL DEFAULT true,
   merged_into integer REFERENCES raw_clay_suppliers(id), version integer NOT NULL DEFAULT 1,

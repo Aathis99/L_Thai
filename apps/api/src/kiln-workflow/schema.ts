@@ -7,6 +7,8 @@ export async function migrateKilnWorkflow(db:Db){
   CREATE TABLE IF NOT EXISTS kiln_workflow_events(
    id serial PRIMARY KEY,request_id text NOT NULL UNIQUE,payload jsonb NOT NULL,revision integer NOT NULL,
    actor text NOT NULL,recorded_at timestamptz NOT NULL DEFAULT clock_timestamp(),before_state jsonb NOT NULL,after_state jsonb NOT NULL);
+  ALTER TABLE kiln_workflow_events ADD COLUMN IF NOT EXISTS changes jsonb;
+  CREATE INDEX IF NOT EXISTS kiln_workflow_events_recorded_at_idx ON kiln_workflow_events(recorded_at DESC, id DESC);
   CREATE TABLE IF NOT EXISTS firing_shape_ranges(type_id integer PRIMARY KEY REFERENCES pressing_types(id),minimum integer NOT NULL CHECK(minimum>0),maximum integer NOT NULL CHECK(maximum>=minimum));
   CREATE TABLE IF NOT EXISTS kiln_order_grade_policies(order_id integer PRIMARY KEY REFERENCES pressing_orders(id),accepted jsonb NOT NULL);
   CREATE TABLE IF NOT EXISTS kiln_workflow_sources(source_id text PRIMARY KEY,order_id integer NOT NULL UNIQUE REFERENCES pressing_orders(id),type_id integer NOT NULL REFERENCES pressing_types(id));
@@ -22,6 +24,8 @@ export async function migrateKilnWorkflow(db:Db){
    clay text NOT NULL,color_id integer,color_name text,grade text NOT NULL CHECK(grade IN('A+','A-','B')),
    destination text NOT NULL CHECK(destination IN('order','stock')),pieces integer NOT NULL CHECK(pieces>0),
    recorded_at timestamptz NOT NULL,recorded_by integer NOT NULL REFERENCES users(id));
+  CREATE INDEX IF NOT EXISTS kiln_workflow_allocations_order_idx ON kiln_workflow_allocations(order_id);
+  CREATE INDEX IF NOT EXISTS kiln_workflow_allocations_destination_idx ON kiln_workflow_allocations(destination);
   CREATE TABLE IF NOT EXISTS kiln_round_images(
    id serial PRIMARY KEY,round_id integer NOT NULL,position smallint NOT NULL CHECK(position BETWEEN 1 AND 3),
    bytes bytea NOT NULL CHECK(octet_length(bytes)>0 AND octet_length(bytes)<=1048576),

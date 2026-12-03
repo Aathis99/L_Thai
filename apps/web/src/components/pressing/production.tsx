@@ -5,7 +5,6 @@ import {
   bangkokDate,
   count,
   entryFormValues,
-  filterEntries,
   formInteger,
   formText,
   orderName,
@@ -20,9 +19,20 @@ import {
   type PressingEntry,
   type ProductionOrder,
 } from "../../lib/pressing";
+import { resolveQuickRange, useDebouncedValue, type QuickRangePreset } from "../../lib/pagination";
 import type { Api } from "../../lib/types";
 import { Field } from "../fields";
+import { PaginationBar, QuickRangeBar } from "../ui/pagination";
 import { Choice, Facts, FormDialog, Modal, Section, type PressingActions } from "./shared";
+
+type PagedPressingEntry = PressingEntry & {
+  customer_reference?: string | null;
+  order_purpose?: "customer" | "stock";
+  product_name?: string | null;
+  product_code?: string | null;
+  production_clay?: string | null;
+  color_name?: string | null;
+};
 
 type Editor =
   | { kind: "record" }
@@ -40,37 +50,73 @@ function orderSubtitle(data: PressingData, order?: ProductionOrder) {
 export default function Production({
   data,
   actions,
+  reloadNonce = 0,
+  totalOrdersHint = 0,
   onGoOrders,
 }: {
   data: PressingData;
   actions: PressingActions;
+  reloadNonce?: number;
+  totalOrdersHint?: number;
   onGoOrders?: () => void;
 }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [detailId, setDetailId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [orderFilter, setOrderFilter] = useState("");
-  const [fromDate, setFromDate] = useState("");
-  const [toDate, setToDate] = useState("");
+  const initRange = resolveQuickRange("30d");
+  const [rangePreset, setRangePreset] = useState<QuickRangePreset>("30d");
+  const [fromDate, setFromDate] = useState(initRange.from);
+  const [toDate, setToDate] = useState(initRange.to);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(50);
+  const [rows, setRows] = useState<PagedPressingEntry[]>([]);
+  const [total, setTotal] = useState(0);
+  const [loadingPage, setLoadingPage] = useState(true);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, orderFilter, fromDate, toDate, pageSize]);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingPage(true);
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize),
+    });
+    if (orderFilter) params.set("order_id", orderFilter);
+    if (fromDate) params.set("from", fromDate);
+    if (toDate) params.set("to", toDate);
+    if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
+    actions.api<{ items: PagedPressingEntry[]; total: number }>(`/pressing/entries?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        setRows(res.items);
+        setTotal(res.total);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingPage(false);
+      });
+    return () => { active = false; };
+  }, [actions.api, page, pageSize, orderFilter, fromDate, toDate, debouncedSearch, reloadNonce]);
 
   const canRecord = actions.can("pressing.record");
   const canCorrect = actions.can("pressing.correct");
   const activeOrders = data.orders.filter((order) => data.types.some((tile) => tile.id === order.type_id && tile.active));
-  const filtered = filterEntries(data.entries, data.orders, data.types, {
-    search,
-    orderId: orderFilter,
-    from: fromDate,
-    to: toDate,
-  });
+  const overallOrders = Math.max(totalOrdersHint, data.orders.length);
+  const filtered = rows;
   const hasFilters = Boolean(search.trim() || orderFilter || fromDate || toDate);
-  const detailEntry = detailId === null ? null : data.entries.find((entry) => entry.id === detailId) ?? null;
+  const detailEntry = detailId === null ? null : rows.find((entry) => entry.id === detailId) ?? null;
 
   const close = () => setEditor(null);
   const dialog = { api: actions.api, onSaved: actions.onSaved, onClose: close };
 
   return (
     <>
-      {data.entries.length > 0 && (
+      {overallOrders > 0 && (
         <Section title="ค้นหาและตัวกรอง">
           <div className="clay-filters">
             <div className="clay-filter-search">
@@ -81,21 +127,31 @@ export default function Production({
               />
             </div>
             <Choice
-              label="ใบสั่งผลิต"
+              label="ใบสั่งผลิตค้าง"
               name="order_filter"
               empty="ทุกใบสั่งผลิต"
               value={orderFilter}
               onChange={setOrderFilter}
               options={data.orders.map((order) => ({ value: order.id, label: orderName(order) }))}
             />
-            <Field label="ตั้งแต่วันที่" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
-            <Field label="ถึงวันที่" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+          </div>
+          <div style={{ marginTop: 10 }}>
+            <QuickRangeBar
+              preset={rangePreset}
+              from={fromDate}
+              to={toDate}
+              onChange={({ preset, from, to }) => {
+                setRangePreset(preset);
+                setFromDate(from);
+                setToDate(to);
+              }}
+            />
           </div>
         </Section>
       )}
 
       <Section
-        title={data.entries.length ? `รายการปั๊ม (${count(filtered.length)} จาก ${count(data.entries.length)} รายการ)` : "รายการปั๊ม"}
+        title={`รายการปั๊ม (${count(total)} รายการ)`}
         action={canRecord && (
           <button
             className="button primary"
@@ -106,11 +162,11 @@ export default function Production({
           </button>
         )}
       >
-        {canRecord && (!activeOrders.length || !data.workers.length) && data.orders.length > 0 && (
+        {canRecord && (!activeOrders.length || !data.workers.length) && overallOrders > 0 && (
           <p className="helper">การบันทึกยอดปั๊มต้องมีใบสั่งผลิตที่ใช้งานและพนักงานที่ยังทำงานอยู่</p>
         )}
 
-        {!data.orders.length ? (
+        {!overallOrders ? (
           <div className="pressing-empty">
             <p>ยังไม่มีใบสั่งผลิตสำหรับบันทึกยอด — สร้างใบสั่งผลิตใบแรกก่อนเริ่มลงยอดปั๊ม</p>
             {onGoOrders && (
@@ -119,23 +175,9 @@ export default function Production({
               </button>
             )}
           </div>
-        ) : !data.entries.length ? (
+        ) : !filtered.length && !loadingPage ? (
           <div className="pressing-empty">
-            <p>ยังไม่มีรายการปั๊ม — กดบันทึกยอดเมื่อเริ่มปั๊มกระเบื้องได้ทันที</p>
-            {canRecord && (
-              <button
-                type="button"
-                className="button primary"
-                disabled={!activeOrders.length || !data.workers.length}
-                onClick={() => setEditor({ kind: "record" })}
-              >
-                ＋ บันทึกยอดปั๊มรายการแรก
-              </button>
-            )}
-          </div>
-        ) : !filtered.length ? (
-          <div className="pressing-empty">
-            <p>ไม่พบรายการปั๊มตามตัวกรอง</p>
+            <p>ไม่พบรายการปั๊มในช่วงเวลาหรือตัวกรองที่เลือก</p>
             {hasFilters && (
               <button
                 type="button"
@@ -143,15 +185,17 @@ export default function Production({
                 onClick={() => {
                   setSearch("");
                   setOrderFilter("");
+                  setRangePreset("all");
                   setFromDate("");
                   setToDate("");
                 }}
               >
-                ล้างตัวกรอง
+                ค้นหาทั้งหมด (ไม่จำกัดช่วงวันที่)
               </button>
             )}
           </div>
         ) : (
+          <>
           <div className="table-wrap">
             <table>
               <thead>
@@ -168,7 +212,14 @@ export default function Production({
               <tbody>
                 {filtered.map((entry) => {
                   const order = data.orders.find((item) => item.id === entry.order_id);
-                  const subtitle = orderSubtitle(data, order);
+                  const subtitle = order
+                    ? orderSubtitle(data, order)
+                    : [entry.product_code, entry.product_name, entry.production_clay ? `ดิน${entry.production_clay}` : ""].filter(Boolean).join(" · ");
+                  const title = order
+                    ? orderName(order)
+                    : entry.customer_reference
+                      ? entry.customer_reference
+                      : `ใบสั่ง #${entry.order_id}`;
                   return (
                     <tr key={entry.id}>
                       <td className="whitespace-nowrap">
@@ -176,7 +227,7 @@ export default function Production({
                         <span className="subtext">#{entry.id}</span>
                       </td>
                       <td>
-                        <strong>{order ? orderName(order) : `ใบสั่ง #${entry.order_id}`}</strong>
+                        <strong>{title}</strong>
                         {subtitle && <span className="subtext">{subtitle}</span>}
                       </td>
                       <td>{entry.employee_name}</td>
@@ -206,6 +257,17 @@ export default function Production({
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            pageSizeOptions={[25, 50, 100]}
+            unitLabel="รายการ"
+            loading={loadingPage}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
+          </>
         )}
       </Section>
 

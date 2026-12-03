@@ -1,16 +1,18 @@
 "use client";
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { splitAlertCopy } from '../../lib/alerts';
+import { resolveQuickRange, useDebouncedValue, type QuickRangePreset } from '../../lib/pagination';
 import { computeQcKpi } from '../../lib/qc-ui';
 import type { Api, SessionUser } from '../../lib/types';
 import type { Data, Command } from '../kiln-prototype/types';
-import type { QcDocumentEntry, QcReport, QcReportVersion } from '../../../../api/src/qc-documents/types';
+import type { QcDocument, QcDocumentEntry, QcReport, QcReportVersion } from '../../../../api/src/qc-documents/types';
 import { InlineAlert } from '../alert/inline-alert';
 import { useAlert } from '../alert/provider';
 import { Field } from '../fields';
 import { UnloadSummaryCard } from '../kiln/summary-card';
 import { qty } from '../kiln-prototype/types';
 import { Card, Choice, Facts, Section } from '../pressing/shared';
+import { PaginationBar, QuickRangeBar } from '../ui/pagination';
 import { QcAllocationsTab } from './allocations-tab';
 import EntryForm from './entry-form';
 import { QcRepairTab } from './repair-tab';
@@ -49,11 +51,22 @@ export default function QcDocumentsPage({
   const [activeTab, setActiveTab] = useState<QcTab>('ใบตรวจสอบคุณภาพ (LT-PD-S-01)');
   const [data, setData] = useState<Data>();
   const [selected, setSelected] = useState<number>();
+  const [selectedDetail, setSelectedDetail] = useState<{ document: QcDocument; report: QcReport } | null>(null);
   const [query, setQuery] = useState('');
+  const debouncedQuery = useDebouncedValue(query, 250);
   const [kiln, setKiln] = useState('');
   const [status, setStatus] = useState('');
-  const [from, setFrom] = useState('');
-  const [to, setTo] = useState('');
+  const initRange = resolveQuickRange('30d');
+  const [rangePreset, setRangePreset] = useState<QuickRangePreset>('30d');
+  const [from, setFrom] = useState(initRange.from);
+  const [to, setTo] = useState(initRange.to);
+  const [docPage, setDocPage] = useState(1);
+  const [docPageSize, setDocPageSize] = useState(25);
+  const [pagedDocs, setPagedDocs] = useState<QcDocument[]>([]);
+  const [pagedReports, setPagedReports] = useState<Record<number, QcReport>>({});
+  const [docsTotal, setDocsTotal] = useState(0);
+  const [loadingDocs, setLoadingDocs] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [errorStale, setErrorStale] = useState(false);
@@ -66,8 +79,11 @@ export default function QcDocumentsPage({
   const can = (p: string) => user.permissions.includes('finishing.' + p);
   const refresh = useCallback(async () => {
     const n = ++generation.current;
-    const next = await api<Data>('/kiln/state');
-    if (n === generation.current) setData(next);
+    const next = await api<Data>('/kiln/state?view=active');
+    if (n === generation.current) {
+      setData(next);
+      setReloadNonce((v) => v + 1);
+    }
     return next;
   }, [api]);
 
@@ -77,6 +93,45 @@ export default function QcDocumentsPage({
       generation.current++;
     };
   }, [refresh]);
+
+  useEffect(() => { setDocPage(1); }, [debouncedQuery, kiln, status, from, to, docPageSize]);
+
+  useEffect(() => {
+    if (activeTab !== 'ใบตรวจสอบคุณภาพ (LT-PD-S-01)' || selected !== undefined) return;
+    let active = true;
+    setLoadingDocs(true);
+    const params = new URLSearchParams({
+      page: String(docPage),
+      pageSize: String(docPageSize),
+    });
+    if (kiln) params.set('kiln', kiln);
+    if (status) params.set('status', status);
+    if (from) params.set('from', from);
+    if (to) params.set('to', to);
+    if (debouncedQuery.trim()) params.set('q', debouncedQuery.trim());
+    api<{ items: QcDocument[]; reports: Record<number, QcReport>; total: number }>(`/kiln/qc-documents?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        setPagedDocs(res.items);
+        setPagedReports(res.reports ?? {});
+        setDocsTotal(res.total);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setLoadingDocs(false); });
+    return () => { active = false; };
+  }, [api, activeTab, selected, docPage, docPageSize, kiln, status, from, to, debouncedQuery, reloadNonce]);
+
+  useEffect(() => {
+    if (selected === undefined) {
+      setSelectedDetail(null);
+      return;
+    }
+    let active = true;
+    api<{ document: QcDocument; report: QcReport }>(`/kiln/qc-documents/${selected}`)
+      .then((res) => { if (active) setSelectedDetail(res); })
+      .catch((e) => { if (active) setError((e as Error).message); });
+    return () => { active = false; };
+  }, [api, selected, reloadNonce]);
 
   const mutate = async (command: Command, baseOverride?: Data, silentToast = false): Promise<Data | undefined> => {
     const base = baseOverride ?? data;
@@ -88,12 +143,13 @@ export default function QcDocumentsPage({
     if (request.current?.key !== key) {
       request.current = {
         key,
-        body: { request_id: crypto.randomUUID(), revision: base.revision, catalog_version: base.catalogVersion, command },
+        body: { request_id: crypto.randomUUID(), revision: base.revision, catalog_version: base.catalogVersion, view: 'active', command },
       };
     }
     try {
       const next = await api<Data>('/kiln/action', 'POST', request.current.body);
       setData(next);
+      setReloadNonce((v) => v + 1);
       request.current = null;
       if (!silentToast) toast.success('บันทึกข้อมูล QC เรียบร้อย');
       return next;
@@ -122,10 +178,11 @@ export default function QcDocumentsPage({
     try {
       const afterSave = await mutate(command, data, true);
       if (!afterSave) return false;
-      const savedDoc = afterSave.state.qcDocuments?.find((d) => d.id === command.documentId);
+      const freshDetail = await api<{ document: QcDocument; report: QcReport }>(`/kiln/qc-documents/${command.documentId}`);
+      setSelectedDetail(freshDetail);
       const targetEntryId =
         command.entryId ??
-        savedDoc?.entries
+        freshDetail.document.entries
           .filter((e) => e.status === 'draft')
           .at(-1)?.id;
       if (!targetEntryId) {
@@ -148,20 +205,26 @@ export default function QcDocumentsPage({
   const reload = async () => {
     if (busy) return;
     try {
-      const next = await refresh();
+      await refresh();
       request.current = null;
       setError('');
       setErrorStale(false);
-      const latest = next.state.qcDocuments?.find((d) => d.id === selected)?.entries.find((e) => e.id === editor?.entry?.id);
-      const result = refreshedEditor(editor?.entry, latest);
-      if (result.kind === 'close') {
-        setEditor(null);
-        toast.warning('ผลคัดที่กำลังแก้มีสถานะเปลี่ยนแล้ว', 'กรุณาตรวจรายการล่าสุดก่อนทำรายการต่อ');
-      } else if (result.kind === 'replace') {
-        setEditor({ entry: result.entry, epoch: (editor?.epoch ?? 0) + 1 });
-        toast.warning('มีการแก้ไขผลคัดนี้แล้ว', 'โหลดค่าล่าสุดแทนค่าที่เปิดค้างไว้ กรุณาตรวจทานและกรอกใหม่');
+      if (selected !== undefined) {
+        const fresh = await api<{ document: QcDocument; report: QcReport }>(`/kiln/qc-documents/${selected}`);
+        setSelectedDetail(fresh);
+        const latest = fresh.document.entries.find((e) => e.id === editor?.entry?.id);
+        const result = refreshedEditor(editor?.entry, latest);
+        if (result.kind === 'close') {
+          setEditor(null);
+          toast.warning('ผลคัดที่กำลังแก้มีสถานะเปลี่ยนแล้ว', 'กรุณาตรวจรายการล่าสุดก่อนทำรายการต่อ');
+        } else if (result.kind === 'replace') {
+          setEditor({ entry: result.entry, epoch: (editor?.epoch ?? 0) + 1 });
+          toast.warning('มีการแก้ไขผลคัดนี้แล้ว', 'โหลดค่าล่าสุดแทนค่าที่เปิดค้างไว้ กรุณาตรวจทานและกรอกใหม่');
+        } else {
+          toast.info('โหลดข้อมูลล่าสุดแล้ว', 'กรุณาตรวจทานก่อนส่งอีกครั้ง');
+        }
       } else {
-        toast.info('โหลดข้อมูลล่าสุดแล้ว', 'กรุณาตรวจทานก่อนส่งอีกครั้ง');
+        toast.info('โหลดข้อมูลล่าสุดแล้ว');
       }
     } catch (e) {
       setError((e as Error).message);
@@ -171,6 +234,14 @@ export default function QcDocumentsPage({
 
   const kpi = useMemo(() => {
     if (!data) return null;
+    if (data.qcKpi) {
+      return {
+        candidatesCount: data.qcKpi.pendingCandidates,
+        openDocsCount: data.qcKpi.draftDocs,
+        aPlusPendingAlloc: data.qcKpi.pendingAllocations,
+        repairPendingPrepare: data.qcKpi.pendingRepairs,
+      };
+    }
     return computeQcKpi({
       qcCandidatesCount: data.qcCandidates?.length ?? 0,
       qcReports: data.qcReports,
@@ -201,9 +272,9 @@ export default function QcDocumentsPage({
     );
   }
 
-  const documents = data.state.qcDocuments ?? [];
-  const doc = documents.find((d) => d.id === selected);
-  const report = doc ? data.qcReports?.[doc.id] : undefined;
+  const documents = pagedDocs;
+  const doc = selected !== undefined ? selectedDetail?.document : undefined;
+  const report = selected !== undefined ? selectedDetail?.report : undefined;
   const button = (label: string, command: Command, permission = 'qc') =>
     can(permission) && (
       <button className="button secondary" disabled={busy} onClick={() => void mutate(command)}>
@@ -212,15 +283,8 @@ export default function QcDocumentsPage({
     );
 
   // Compute remaining A+ / repair for the currently open QC document so we can show a 1-click next-step CTA
-  const docLoadIds = new Set(doc?.loads.map((l) => l.id) ?? []);
-  const docQcs = data.state.qcs.filter((q) => docLoadIds.has(q.loadId));
-  const docAPlusLeft = docQcs.reduce((sum, q) => {
-    const used = data.state.allocations
-      .filter((a) => a.qcId === q.id && a.grade === 'A+')
-      .reduce((s, a) => s + a.pieces, 0);
-    return sum + Math.max(0, q.counts['A+'] - used);
-  }, 0);
-  const docRepairTotal = docQcs.reduce((sum, q) => sum + q.counts.underfired + q.counts.touchup, 0);
+  const docAPlusLeft = report?.counts['A+'] ?? 0;
+  const docRepairTotal = (report?.counts.underfired ?? 0) + (report?.counts.touchup ?? 0);
 
   const tabCounts: Record<QcTab, number> = {
     'ใบตรวจสอบคุณภาพ (LT-PD-S-01)': kpi.candidatesCount + kpi.openDocsCount,
@@ -300,7 +364,9 @@ export default function QcDocumentsPage({
 
       {activeTab === 'จัดสรรออเดอร์ / รับสต็อก' ? (
         <QcAllocationsTab
+          api={api}
           data={data}
+          reloadNonce={reloadNonce}
           busy={busy}
           canAllocate={can('allocate')}
           canStock={can('stock')}
@@ -311,7 +377,9 @@ export default function QcDocumentsPage({
 
       {activeTab === 'ซ่อม / เผาซ้ำ' ? (
         <QcRepairTab
+          api={api}
           data={data}
+          reloadNonce={reloadNonce}
           busy={busy}
           canQc={can('qc')}
           canCorrect={can('correct')}
@@ -338,8 +406,11 @@ export default function QcDocumentsPage({
                             disabled={busy}
                             onClick={async () => {
                               const next = await mutate({ op: 'qc-document-open', loadId: candidate.loads[0].id });
-                              const saved = next?.state.qcDocuments?.find((d) => d.groupKey === candidate.groupKey);
-                              if (saved) setSelected(saved.id);
+                              if (next) {
+                                const latestList = await api<{ items: QcDocument[] }>('/kiln/qc-documents?page=1&pageSize=10');
+                                const saved = latestList.items.find((d) => d.groupKey === candidate.groupKey);
+                                if (saved) setSelected(saved.id);
+                              }
                             }}
                           >
                             เปิดใบ QC เพื่อเริ่มคัด
@@ -365,7 +436,7 @@ export default function QcDocumentsPage({
                 ) : null}
               </Section>
 
-              <Section title="ขั้นที่ 2 · รายการใบตรวจสอบคุณภาพ LT-PD-S-01">
+              <Section title={`ขั้นที่ 2 · รายการใบตรวจสอบคุณภาพ LT-PD-S-01 (${qty(docsTotal)} ใบตามเงื่อนไข)`}>
                 <p className="helper">หนึ่งใบต่อรอบเผาและสินค้า/ดิน/สีเดียวกัน แยกยอดตามออเดอร์ต้นทาง</p>
                 <div className="qc-filters">
                   <Field label="ค้นเลข QC / ออเดอร์ / ใบสั่งผลิต" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -383,13 +454,24 @@ export default function QcDocumentsPage({
                     value={status}
                     onChange={setStatus}
                     empty="ทุกสถานะ"
-                    options={['ร่าง', 'กำลังคัด', 'คัดครบ รอออกฉบับทางการ', 'คัดครบ รอข้อมูล/ร่างค้าง', 'ฉบับทางการ'].map((s) => ({
-                      value: s,
-                      label: s,
-                    }))}
+                    options={[
+                      { value: 'draft', label: 'มีผลคัดร่างค้าง' },
+                      { value: 'pending', label: 'ยังคัดไม่ครบ' },
+                      { value: 'ready', label: 'คัดครบพร้อมออกฉบับทางการ' },
+                    ]}
                   />
-                  <Field label="สร้างตั้งแต่" type="date" value={from} onChange={(e) => setFrom(e.target.value)} />
-                  <Field label="ถึงวันที่" type="date" value={to} onChange={(e) => setTo(e.target.value)} />
+                </div>
+                <div style={{ marginBottom: 12 }}>
+                  <QuickRangeBar
+                    preset={rangePreset}
+                    from={from}
+                    to={to}
+                    onChange={({ preset, from: nextFrom, to: nextTo }) => {
+                      setRangePreset(preset);
+                      setFrom(nextFrom);
+                      setTo(nextTo);
+                    }}
+                  />
                 </div>
                 <div className="qc-table-scroll">
                   <table className="qc-table">
@@ -405,23 +487,9 @@ export default function QcDocumentsPage({
                       </tr>
                     </thead>
                     <tbody>
-                      {documents
-                        .filter((d) => {
-                          const r = data.qcReports?.[d.id];
-                          const createdDay = new Date(Date.parse(d.createdAt) + 7 * 3600000).toISOString().slice(0, 10);
-                          return (
-                            r &&
-                            matchesQc(r, query) &&
-                            (!kiln || r.kiln === kiln) &&
-                            (!status || reportStatus(r) === status) &&
-                            (!from || createdDay >= from) &&
-                            (!to || createdDay <= to)
-                          );
-                        })
-                        .slice()
-                        .reverse()
-                        .map((d) => {
-                          const r = data.qcReports![d.id];
+                      {documents.map((d) => {
+                          const r = pagedReports[d.id];
+                          if (!r) return null;
                           return (
                             <tr key={d.id}>
                               <td>
@@ -458,7 +526,19 @@ export default function QcDocumentsPage({
                     </tbody>
                   </table>
                 </div>
-                {documents.length === 0 ? <p className="helper">ยังไม่มีใบ QC เปิดใบจากงานออกเตาด้านบน</p> : null}
+                {documents.length === 0 && !loadingDocs ? (
+                  <p className="helper">ไม่พบใบ QC ในช่วงเวลาหรือตัวกรองที่เลือก</p>
+                ) : null}
+                <PaginationBar
+                  page={docPage}
+                  pageSize={docPageSize}
+                  total={docsTotal}
+                  pageSizeOptions={[25, 50, 100]}
+                  unitLabel="ใบ"
+                  loading={loadingDocs}
+                  onPageChange={setDocPage}
+                  onPageSizeChange={setDocPageSize}
+                />
               </Section>
             </>
           )

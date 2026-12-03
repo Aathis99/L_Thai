@@ -2,12 +2,14 @@
 
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {splitAlertCopy} from '../../lib/alerts';
+import type {QuickRangePreset} from '../../lib/pagination';
 import type {Api,SessionUser} from '../../lib/types';
 import {canRawClay,clayPileKey,clayRequestEnvelope,clayWeightPreview,canRebaseClayEditor,currentClaySupplier,displayClayWeight,displayClayTime,kindLabels,statusLabels,receiptDuplicates,type ClayState,type ClayKind,type ClayDocument,type ClayRevision,type ClayStock,type ClayCommand,type ClayMovement,type ClayRequestEnvelope,type ClayCorrectionPreview,type ClayPile} from '../../lib/raw-clay';
 import {InlineAlert} from '../alert/inline-alert';
 import {useAlert} from '../alert/provider';
 import {Field} from '../fields';
 import {Facts,Modal,Section} from '../pressing/shared';
+import {PaginationBar,QuickRangeBar} from '../ui/pagination';
 import ClayForm from './form';
 import SupplierManager from './supplier-manager';
 import {clayName,MovementTable,StockGroups,StockPreviewStatus,supplierName,supplierStatus} from './stock';
@@ -50,8 +52,8 @@ function StockKpiStrip({state,tab}:{state:ClayState;tab:ClayKind|'stock'}){
  const activeSuppliers=state.suppliers.filter(s=>!s.mergedInto);
  const acceptingSuppliers=activeSuppliers.filter(s=>s.accepting).length;
  const stockSupplierIds=new Set(state.stock.map(s=>s.supplierId));
- const draftCount=state.documents.filter(d=>d.status==='draft').length;
- const confirmedCount=state.documents.filter(d=>d.status==='confirmed').length;
+ const draftCount=state.counts?.draft??state.documents.filter(d=>d.status==='draft').length;
+ const confirmedCount=state.counts?.confirmed??state.documents.filter(d=>d.status==='confirmed').length;
  return <section className="clay-kpi-grid" aria-label="สรุปสต็อกวัตถุดิบ">
   <article className="clay-kpi-card">
    <div>
@@ -65,9 +67,9 @@ function StockKpiStrip({state,tab}:{state:ClayState;tab:ClayKind|'stock'}){
   </article>
   <article className="clay-kpi-card">
    <div>
-    <div className="clay-kpi-label">{tab==='stock'?'ผู้ขายที่เปิดรับเข้า':'รายการร่างในหน้านี้'}</div>
+    <div className="clay-kpi-label">{tab==='stock'?'ผู้ขายที่เปิดรับเข้า':'รายการร่างตามตัวกรอง'}</div>
     <div className="clay-kpi-value">{tab==='stock'?acceptingSuppliers:draftCount}<span className="clay-kpi-unit">{tab==='stock'?'ราย':'รายการ'}</span></div>
-    <div className={`clay-kpi-sub${tab!=='stock'&&draftCount>0?' warn':''}`}>{tab==='stock'?`ทั้งหมด ${activeSuppliers.length} รายในทะเบียน (หยุดรับเข้า ${activeSuppliers.length-acceptingSuppliers} ราย)`:(draftCount>0?'ยังไม่รวมเข้าสต็อกจนกว่าจะยืนยัน':'ไม่มีรายการร่างค้างตรวจในหน้านี้')}</div>
+    <div className={`clay-kpi-sub${tab!=='stock'&&draftCount>0?' warn':''}`}>{tab==='stock'?`ทั้งหมด ${activeSuppliers.length} รายในทะเบียน (หยุดรับเข้า ${activeSuppliers.length-acceptingSuppliers} ราย)`:(draftCount>0?'ยังไม่รวมเข้าสต็อกจนกว่าจะยืนยัน':'ไม่มีรายการร่างค้างตรวจ')}</div>
    </div>
    <span className={`clay-kpi-icon ${tab==='stock'?'good':'warn'}`} aria-hidden="true">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>
@@ -77,7 +79,7 @@ function StockKpiStrip({state,tab}:{state:ClayState;tab:ClayKind|'stock'}){
    <div>
     <div className="clay-kpi-label">{tab==='stock'?'กองวัตถุดิบที่มีสต็อก':`รายการ${kindLabels[tab]}ตามตัวกรอง`}</div>
     <div className="clay-kpi-value">{tab==='stock'?state.stock.length:state.total}<span className="clay-kpi-unit">{tab==='stock'?'กอง':'รายการ'}</span></div>
-    <div className="clay-kpi-sub">{tab==='stock'?'แยกตามผู้ขาย ประเภทดิน และสีดิน':`ยืนยันแล้ว ${confirmedCount} รายการในหน้านี้`}</div>
+    <div className="clay-kpi-sub">{tab==='stock'?'แยกตามผู้ขาย ประเภทดิน และสีดิน':`ยืนยันแล้ว ${confirmedCount.toLocaleString('th-TH')} รายการ`}</div>
    </div>
    <span className="clay-kpi-icon good" aria-hidden="true">
     <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
@@ -89,7 +91,9 @@ function StockKpiStrip({state,tab}:{state:ClayState;tab:ClayKind|'stock'}){
 export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
  const {toast,clearToasts}=useAlert();
  const [tab,setTab]=useState<ClayKind|'stock'>('stock'),[state,setState]=useState<ClayState|null>(null),[error,setError]=useState(''),[loadError,setLoadError]=useState(''),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
- const [filters,setFilters]=useState({search:'',status:'',clayTypeId:'',supplierId:'',from:'',to:''}),[page,setPage]=useState(1);
+ const [filters,setFilters]=useState({search:'',status:'',clayTypeId:'',supplierId:'',from:'',to:''}),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(25),[rangePreset,setRangePreset]=useState<QuickRangePreset>('all');
+ const [debouncedSearch,setDebouncedSearch]=useState('');
+ useEffect(()=>{if(debouncedSearch===filters.search)return;const timer=setTimeout(()=>setDebouncedSearch(filters.search),220);return()=>clearTimeout(timer);},[debouncedSearch,filters.search]);
  const [editor,setEditor]=useState<Editor|null>(null),[detail,setDetail]=useState<ClayDetail|null>(null),[cancelling,setCancelling]=useState(false);
  const [stockScope,setStockScope]=useState<{stock:ClayStock[];clayTypeId:number;supplierId:number}|null>(null);
  const [fullStock,setFullStock]=useState<ClayStock[]|undefined>(undefined),[stockPreviewFailed,setStockPreviewFailed]=useState(false);
@@ -101,7 +105,7 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
  const refresh=useCallback(async()=>{
   const ticket=++latest.current;setLoading(true);
   try{
-   const query=new URLSearchParams({...filters,page:String(page),pageSize:'30',...(tab==='stock'?{}:{kind:tab})});
+   const query=new URLSearchParams({search:debouncedSearch,status:filters.status,clayTypeId:filters.clayTypeId,supplierId:filters.supplierId,from:filters.from,to:filters.to,page:String(page),pageSize:String(pageSize),...(tab==='stock'?{}:{kind:tab})});
    const result=await api<ClayState>(`/raw-clay/state?${query}`);
    if(ticket!==latest.current)return null;
    setState(result);setLoadError('');
@@ -117,7 +121,7 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
    return result;
   }catch(cause){if(ticket===latest.current)setLoadError(cause instanceof Error?cause.message:'โหลดข้อมูลไม่สำเร็จ');return null;}
   finally{if(ticket===latest.current)setLoading(false);}
- },[api,filters,page,tab]);
+ },[api,debouncedSearch,filters.clayTypeId,filters.from,filters.status,filters.supplierId,filters.to,page,pageSize,tab]);
  useEffect(()=>{void refresh();return()=>{latest.current++;};},[refresh]);
  function stockForPile(pile:ClayPile){
   if(stockScope&&(!stockScope.clayTypeId||stockScope.clayTypeId===pile.clayTypeId)&&
@@ -206,6 +210,13 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
   {loadError&&<InlineAlert tone="error" {...splitAlertCopy(loadError,'โหลดข้อมูลไม่สำเร็จ')} />}
   {error&&!editor&&!detail&&<InlineAlert tone="error" {...splitAlertCopy(error,'ไม่สามารถทำรายการได้')} />}
   <Section title="ค้นหาและช่วงรายงาน">
+   <QuickRangeBar
+    preset={rangePreset}
+    from={filters.from}
+    to={filters.to}
+    showDateInputs={false}
+    onChange={next=>{setRangePreset(next.preset);setPage(1);setFilters(f=>({...f,from:next.from,to:next.to}));}}
+   />
    <div className="clay-filters">
     {tab!=='stock'&&<div className="clay-filter-search"><Field label="ผู้ขาย / เลขบิล / ทะเบียน / เลขรายการ" value={filters.search} onChange={e=>filterChange('search',e.target.value)}/></div>}
     <label className="field"><span>ผู้ขาย</span><select value={filters.supplierId} onChange={e=>filterChange('supplierId',e.target.value)}>
@@ -217,8 +228,8 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
     {tab!=='stock'&&<label className="field"><span>สถานะ</span><select value={filters.status} onChange={e=>filterChange('status',e.target.value)}>
      <option value="">ทั้งหมด</option>{Object.entries(statusLabels).map(([value,label])=><option key={value} value={value}>{label}</option>)}
     </select></label>}
-    <Field label="ตั้งแต่วันที่" type="date" value={filters.from} onChange={e=>filterChange('from',e.target.value)}/>
-    <Field label="ถึงวันที่" type="date" value={filters.to} onChange={e=>filterChange('to',e.target.value)}/>
+    <Field label="ตั้งแต่วันที่" type="date" value={filters.from} onChange={e=>{setRangePreset('custom');filterChange('from',e.target.value);}}/>
+    <Field label="ถึงวันที่" type="date" value={filters.to} onChange={e=>{setRangePreset('custom');filterChange('to',e.target.value);}}/>
    </div>
   </Section>
   {loading&&<p role="status">กำลังโหลด…</p>}
@@ -249,13 +260,15 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
      {tab==='receipt'&&<td className="num-col">{doc.imageIds.length}</td>}
      <td><button className="button secondary" disabled={listDisabled} onClick={()=>void openDocument(doc.id)}>เปิด / ประวัติ</button></td>
     </tr>)}{!state.documents.length&&<tr><td colSpan={tab==='receipt'?10:8}>ไม่พบรายการตามตัวกรอง</td></tr>}</tbody></table></div>
-    <div className="raw-clay-pagination">
-     <span>หน้า {state.page} · ทั้งหมด {state.total} รายการ</span>
-     <div className="pressing-actions">
-      <button className="button secondary" disabled={page<=1||loading||listDisabled} onClick={()=>setPage(p=>p-1)}>ก่อนหน้า</button>
-      <button className="button secondary" disabled={page*state.pageSize>=state.total||loading||listDisabled} onClick={()=>setPage(p=>p+1)}>ถัดไป</button>
-     </div>
-    </div>
+    <PaginationBar
+     page={state.page}
+     pageSize={pageSize}
+     total={state.total}
+     pageSizeOptions={[25,50,100]}
+     loading={loading||listDisabled}
+     onPageChange={setPage}
+     onPageSizeChange={next=>{setPageSize(next);setPage(1);}}
+    />
    </Section>}
    {detail&&currentDoc&&!editor&&<Modal title={`${kindLabels[currentDoc.kind]} · ${currentDoc.number}`} busy={listDisabled} guardDismissal size="lg" onClose={()=>{
     if(!pending.current&&!inFlight.current){detailTicket.current++;setDetail(null);setCancelling(false);setError('');setConflict(false);}

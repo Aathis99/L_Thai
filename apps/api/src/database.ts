@@ -91,6 +91,7 @@ export async function migrate(pool:pg.Pool){
       CREATE TABLE IF NOT EXISTS sessions(token_hash TEXT PRIMARY KEY,user_id INTEGER NOT NULL REFERENCES users(id),expires BIGINT NOT NULL);
       CREATE INDEX IF NOT EXISTS sessions_user_index ON sessions(user_id);
       CREATE TABLE IF NOT EXISTS audit(id SERIAL PRIMARY KEY,actor TEXT NOT NULL,action TEXT NOT NULL,target TEXT NOT NULL,created_at TIMESTAMPTZ NOT NULL DEFAULT now());
+      CREATE INDEX IF NOT EXISTS audit_created_at_idx ON audit(created_at DESC, id DESC);
       CREATE TABLE IF NOT EXISTS data_migrations(key TEXT PRIMARY KEY,details JSONB NOT NULL DEFAULT '{}',created_at TIMESTAMPTZ NOT NULL DEFAULT now());
     `);
     await migratePressing(db);

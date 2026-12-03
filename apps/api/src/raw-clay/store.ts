@@ -72,16 +72,26 @@ export async function state(db:Db,q:Record<string,any>){
  const snapshot=await readLedger(db);
  const docs=snapshot.documents;
  const page=Math.max(1,Math.trunc(Number(q.page)||1));
- const pageSize=Math.min(100,Math.max(1,Math.trunc(Number(q.pageSize)||30)));
+ const pageSize=Math.min(100,Math.max(1,Math.trunc(Number(q.pageSize)||25)));
  for(const field of ['from','to'])if(q[field]&&!/^\d{4}-\d{2}-\d{2}$/.test(q[field]))fail('ช่วงวันที่ไม่ถูกต้อง');
  const search=String(q.search||'').toLowerCase(),supplierId=Number(q.supplierId);
  if(q.supplierId&&(!Number.isSafeInteger(supplierId)||supplierId<=0))fail('รหัสผู้ขายไม่ถูกต้อง');
- const mergesAtEnd=q.to?snapshot.merges.filter(m=>new Date(m.occurredAt).toLocaleDateString('en-CA',{timeZone:'Asia/Bangkok'})<=q.to):snapshot.merges;
+ const bkkDay=(at:string)=>at&&at.endsWith('+07:00')?at.slice(0,10):new Date(Date.parse(at||'1970-01-01')+25_200_000).toISOString().slice(0,10);
+ const mergesAtEnd=q.to?snapshot.merges.filter(m=>bkkDay(m.occurredAt)<=q.to):snapshot.merges;
  const filtered=docs.filter(d=>(!q.kind||d.kind===q.kind)&&(!q.status||d.status===q.status)&&(!q.clayTypeId||d.data.clayTypeId===Number(q.clayTypeId))&&(!supplierId||belongsTo(d,supplierId,mergesAtEnd))&&(!search||JSON.stringify(d.data).toLowerCase().includes(search)||d.number.toLowerCase().includes(search))&&(!q.from||String(d.data.occurredAt||'').slice(0,10)>=q.from)&&(!q.to||String(d.data.occurredAt||'').slice(0,10)<=q.to)).reverse();
+ let draftCount=0,confirmedCount=0,cancelledCount=0;
+ for(const d of filtered){if(d.status==='draft')draftCount++;else if(d.status==='confirmed')confirmedCount++;else if(d.status==='cancelled')cancelledCount++;}
  const stockFilter=(s:{supplierId:number|null;clayTypeId:number})=>(!supplierId||s.supplierId===supplierId)&&(!q.clayTypeId||s.clayTypeId===Number(q.clayTypeId));
- return {revision:snapshot.revision,suppliers:snapshot.suppliers,documents:filtered.slice((page-1)*pageSize,page*pageSize),total:filtered.length,page,pageSize,
-  stock:replay(docs,undefined,undefined,snapshot.merges).filter(stockFilter),summary:replay(docs,q.from,q.to,snapshot.merges).filter(stockFilter),
-  clay_types:await all(db,'SELECT id,code,name,active FROM clay_types ORDER BY id'),clay_colors:await all(db,'SELECT id,code,name,active FROM clay_colors ORDER BY id'),employees:await all(db,`SELECT id,concat_ws(' ',nullif(prefix,''),first_name,nullif(last_name,'')) name,active FROM employees WHERE archived=0 ORDER BY code`)};
+ const fullStock=replay(docs,undefined,undefined,snapshot.merges).filter(stockFilter);
+ const periodSummary=(!q.from&&!q.to)?fullStock:replay(docs,q.from,q.to,snapshot.merges).filter(stockFilter);
+ const [clay_types,clay_colors,employees]=await Promise.all([
+  all(db,'SELECT id,code,name,active FROM clay_types ORDER BY id'),
+  all(db,'SELECT id,code,name,active FROM clay_colors ORDER BY id'),
+  all(db,`SELECT id,concat_ws(' ',nullif(prefix,''),first_name,nullif(last_name,'')) name,active FROM employees WHERE archived=0 ORDER BY code`),
+ ]);
+ return {revision:snapshot.revision,suppliers:snapshot.suppliers,documents:filtered.slice((page-1)*pageSize,page*pageSize),total:filtered.length,page,pageSize,totalPages:Math.max(1,Math.ceil(filtered.length/pageSize)),
+  counts:{total:filtered.length,draft:draftCount,confirmed:confirmedCount,cancelled:cancelledCount},
+  stock:fullStock,summary:periodSummary,clay_types,clay_colors,employees};
 }
 async function prepareDocumentData(db:Db,snapshot:LedgerSnapshot,mode:string,kind:Kind,old:Document|undefined,proposed:Data|undefined):Promise<Data>{
  if(mode==='cancel')return {...old!.data};
@@ -184,9 +194,12 @@ export async function action(db:Db,body:any,actor:{id:number;username:string;per
  if(p.images){for(const image of p.images){if(image.id!==undefined){if(!Number.isInteger(image.id)||!await one(db,'SELECT 1 FROM raw_clay_images WHERE id=$1 AND document_id=$2',[image.id,id]))fail('ภาพไม่ใช่ของเอกสารนี้');imageIds.push(image.id);}else{const bytes=await encodeImage(image.data,image.contentType);imageIds.push((await one(db,'INSERT INTO raw_clay_images(document_id,bytes) VALUES($1,$2) RETURNING id',[id,bytes])).id);}}if(new Set(imageIds).size!==imageIds.length)fail('ภาพซ้ำ');}
  const originalCreator=old?.createdBy??(old?(await one(db,'SELECT actor FROM raw_clay_revisions WHERE document_id=$1 ORDER BY version LIMIT 1',[old.id]))?.actor:undefined)??old?.actor??actor.username;
  const doc:Document={id,number:old?.number??`${kind==='receipt'?'RC':kind==='issue'?'RI':'RA'}-${new Date().getFullYear()+543}-${String(id).padStart(6,'0')}`,kind,status:mode==='cancel'?'cancelled':mode==='confirm'||mode==='correct'?'confirmed':'draft',version:(old?.version||0)+1,sequence:old?.sequence??(mode==='confirm'?current.revision+1:null),data,imageIds,createdAt:old?.createdAt||now,updatedAt:now,actor:actor.username,createdBy:originalCreator,...(old?.confirmedBy?{confirmedBy:old.confirmedBy}:mode==='confirm'?{confirmedBy:actor.username}:{})};
- docs=docs.filter(d=>d.id!==id).concat(doc);const {movements}=calculateLedger(docs,snapshot.merges);
+ const prevLedger=calculateLedger(snapshot.documents,snapshot.merges);
+ const prevByKey=new Map(prevLedger.movements.map(m=>[`${m.documentId}:${pileKey(m)}`,JSON.stringify(m)]));
+ docs=docs.filter(d=>d.id!==id).concat(doc);const {movements:allMovements}=calculateLedger(docs,snapshot.merges);
+ const changedMovements=allMovements.filter(m=>m.documentId===id||prevByKey.get(`${m.documentId}:${pileKey(m)}`)!==JSON.stringify(m));
  await db.query('UPDATE raw_clay_documents SET document=$2 WHERE id=$1',[id,JSON.stringify(doc)]);
- await db.query('INSERT INTO raw_clay_revisions(document_id,version,document,actor,reason,movements) VALUES($1,$2,$3,$4,$5,$6)',[id,doc.version,JSON.stringify(doc),actor.username,reason||data.reason||'',JSON.stringify(movements)]);
+ await db.query('INSERT INTO raw_clay_revisions(document_id,version,document,actor,reason,movements) VALUES($1,$2,$3,$4,$5,$6)',[id,doc.version,JSON.stringify(doc),actor.username,reason||data.reason||'',JSON.stringify(changedMovements)]);
  await db.query('UPDATE raw_clay_state SET revision=revision+1 WHERE id=1');const response={revision:current.revision+1,document:doc};
  await db.query('INSERT INTO raw_clay_requests(request_id,actor_id,fingerprint,response) VALUES($1,$2,$3,$4)',[body.requestId,actor.id,fingerprint,JSON.stringify(response)]);await audit(db,actor.username,'raw_clay.'+mode,doc.number);return response;
 }

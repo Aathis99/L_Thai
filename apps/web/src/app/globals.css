@@ -4922,4 +4922,59 @@
       min-width: 0;
     }
   }
+
+  /* Shared Server-Side Pagination & Quick Date Range Bar */
+  .lthai-pagination {
+    margin-top: 12px;
+    border-radius: 10px;
+  }
+  .quick-range-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+  }
+  .quick-range-pills {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    padding: 3px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+  }
+  .quick-range-pill {
+    min-height: 32px;
+    padding: 4px 10px;
+    border-radius: 7px;
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    font-size: 13px;
+    font-weight: 600;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  .quick-range-pill:hover {
+    color: var(--text-main);
+    background: var(--surface);
+  }
+  .quick-range-pill.is-active {
+    background: var(--color-factory-green);
+    color: #ffffff;
+  }
+  [data-theme="dark"] .quick-range-pill.is-active {
+    background: #78c2a4;
+    color: #111a16;
+  }
+  .quick-range-dates {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+  }
+  .quick-range-dates input[type="date"] {
+    min-height: 36px;
+    padding: 4px 8px;
+    font-size: 13px;
+  }
 }

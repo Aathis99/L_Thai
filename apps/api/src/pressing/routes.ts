@@ -2,10 +2,10 @@ import type { Request, Response } from 'express';
 import { finishingRequest } from '../finishing/requests.js';
 import { fail } from '../auth.js';
 import { all, audit, type Db } from '../database.js';
-import { createOrder, listOrders, listTypes, listWorkers, removeOrder, removeType, saveType, updateOrderTarget } from './catalog.js';
+import { createOrder, listOrders, listOrdersPaged, listTypes, listWorkers, removeOrder, removeType, saveType, updateOrderTarget } from './catalog.js';
 import {
-  adjustEntry, confirmOpeningReady, editEntry, listEntries, listEntryAdjustments, listIssueReversals,
-  listIssues, listStock, recordEntry, recordIssue, recordOpening, releaseSurplus, reverseIssue,
+  adjustEntry, confirmOpeningReady, editEntry, listEntries, listEntriesPaged, listEntryAdjustments, listIssueReversals,
+  listIssues, listIssuesPaged, listStock, listStockPaged, recordEntry, recordIssue, recordOpening, releaseSurplus, reverseIssue,
 } from './stock.js';
 
 export interface PressingAccess {
@@ -30,12 +30,25 @@ export async function handlePressingRoute(req: Request, res: Response, access: P
   }
   if (method === 'GET' && req.path === '/pressing/entries') {
     access.require('pressing.read');
+    if (req.query.page !== undefined || req.query.pageSize !== undefined || req.query.from !== undefined || req.query.to !== undefined || req.query.q !== undefined) {
+      res.json(await listEntriesPaged(access.db, req.query));
+      return true;
+    }
     const orderId = req.query.order_id === undefined ? undefined : routeId(req.query.order_id);
     res.json({ items: await listEntries(access.db, orderId) });
     return true;
   }
   if (method === 'GET' && req.path === '/pressing/stock') {
     access.require('pressing.read');
+    if (req.query.page !== undefined || req.query.pageSize !== undefined) {
+      res.json(await listStockPaged(access.db, req.query));
+      return true;
+    }
+    if (req.query.onlyRemaining === 'true' || req.query.onlyRemaining === '1' || req.query.type_id !== undefined) {
+      const typeId = typeof req.query.type_id === 'string' && /^[1-9]\d*$/.test(req.query.type_id) ? Number(req.query.type_id) : undefined;
+      res.json({ items: await listStock(access.db, { onlyRemaining: req.query.onlyRemaining === 'true' || req.query.onlyRemaining === '1', typeId }) });
+      return true;
+    }
     res.json({ items: await listStock(access.db) });
     return true;
   }
@@ -70,6 +83,10 @@ export async function handlePressingRoute(req: Request, res: Response, access: P
 
   if (method === 'GET' && req.path === '/pressing/issues') {
     access.require('pressing.read');
+    if (req.query.page !== undefined || req.query.pageSize !== undefined || req.query.from !== undefined || req.query.to !== undefined || req.query.q !== undefined || req.query.type_id !== undefined) {
+      res.json(await listIssuesPaged(access.db, req.query));
+      return true;
+    }
     res.json({ items: await listIssues(access.db) });
     return true;
   }
@@ -114,6 +131,10 @@ export async function handlePressingRoute(req: Request, res: Response, access: P
 
   if (method === 'GET' && rawId === undefined) {
     access.require('pressing.read');
+    if (resource === 'orders' && (req.query.page !== undefined || req.query.pageSize !== undefined || req.query.status !== undefined || req.query.purpose !== undefined || req.query.q !== undefined)) {
+      res.json(await listOrdersPaged(access.db, req.query));
+      return true;
+    }
     const list = { types: listTypes, orders: listOrders, workers: listWorkers }[resource as 'types' | 'orders' | 'workers'];
     res.json({ items: await list(access.db) });
     return true;

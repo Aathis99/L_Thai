@@ -20,6 +20,8 @@ export default function RecordTable({
   permissions,
   query,
   filter,
+  totalCount,
+  serverFiltered = false,
   onEdit,
   onDelete,
   onCreate,
@@ -30,6 +32,8 @@ export default function RecordTable({
   permissions: Record<string, string>;
   query: string;
   filter: string;
+  totalCount?: number;
+  serverFiltered?: boolean;
   onEdit: (item: EditableRecord) => void;
   onDelete: (item: EditableRecord) => void;
   onCreate: () => void;
@@ -173,7 +177,8 @@ export default function RecordTable({
     }));
   } else {
     headers = ["วัน / เวลา", "ผู้ทำรายการ", "การเปลี่ยนแปลง", "รหัสรายการ"];
-    rows = records.audit.filter(match).map((item) => ({
+    const auditList = serverFiltered ? records.audit : records.audit.filter(match);
+    rows = auditList.map((item) => ({
       id: item.id,
       cells: [
         new Date(item.created_at).toLocaleString("th-TH", {
@@ -194,10 +199,11 @@ export default function RecordTable({
   const creatable =
     view !== "audit" &&
     (view === "employees" ? can("employees.create") : can(`${view}.manage`));
+  const displayTotal = totalCount ?? rows.length;
   return (
     <>
       <p className="result-summary" aria-live="polite">
-        พบ {rows.length.toLocaleString("th-TH")} รายการ
+        พบ {displayTotal.toLocaleString("th-TH")} รายการ
       </p>
       {rows.length ? (
         <div className="w-full overflow-auto">

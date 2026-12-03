@@ -1,6 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { paginateSlice } from "../../lib/pagination";
 import {
   filterStockItems,
   formatStockQty,
@@ -10,6 +11,7 @@ import {
   type StockItem,
 } from "../../lib/stock";
 import { Section } from "../pressing/shared";
+import { PaginationBar } from "../ui/pagination";
 import type { ImagePreviewTarget } from "./modals";
 
 const STATUS_LABELS = {
@@ -38,11 +40,19 @@ export default function GeneralStockTab({
 }) {
   const [query, setQuery] = useState("");
   const [statusFilter, setStatusFilter] = useState<"all" | "low" | "out" | "inactive">("all");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
 
   const filtered = useMemo(
     () => filterStockItems(items, { categoryId: category.id, query, status: statusFilter }),
     [category.id, items, query, statusFilter],
   );
+
+  useEffect(() => {
+    setPage(1);
+  }, [category.id, query, statusFilter]);
+
+  const paged = useMemo(() => paginateSlice(filtered, page, pageSize), [filtered, page, pageSize]);
 
   const counts = useMemo(() => {
     let active = 0;
@@ -131,7 +141,7 @@ export default function GeneralStockTab({
               </tr>
             </thead>
             <tbody>
-              {filtered.map((item) => {
+              {paged.items.map((item) => {
                 const status = itemStockStatus(item);
                 return (
                   <tr key={item.id} className={!item.active ? "stock-row-muted" : undefined}>
@@ -215,6 +225,19 @@ export default function GeneralStockTab({
           </table>
         </div>
       )}
+      {filtered.length > 0 ? (
+        <PaginationBar
+          page={paged.page}
+          pageSize={pageSize}
+          total={paged.total}
+          pageSizeOptions={[25, 50, 100]}
+          onPageChange={setPage}
+          onPageSizeChange={(next) => {
+            setPageSize(next);
+            setPage(1);
+          }}
+        />
+      ) : null}
     </Section>
   );
 }

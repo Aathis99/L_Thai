@@ -4,7 +4,7 @@ import { integer, listWorkers, prepareLegacyOrder } from '../pressing/catalog.js
 import { fail } from '../auth.js';
 import type { PressingAccess } from '../pressing/routes.js';
 import { correctLoad, createRound, finishRound, listRanges, listRounds, listSources, loadRound, setRange } from './firing.js';
-import { confirmFinishingIssue, correctGlazing, listFinishingIssues, listGlazing, recordGlazing } from './glazing.js';
+import { confirmFinishingIssue, correctGlazing, listFinishingIssues, listFinishingIssuesPaged, listGlazing, listGlazingPaged, recordGlazing } from './glazing.js';
 import { allocateGood, correctQc, listQc, listReceipts, receiveStock, recordQc, voidAllocation, voidQc, voidReceipt } from './qc.js';
 import { finishingRequest } from './requests.js';
 import {assertMeshSources} from '../tile-catalog/mesh.js';
@@ -70,6 +70,14 @@ export async function handleFinishingRoute(req: Request, res: Response, access: 
   }
   if (req.method === 'GET' && Object.hasOwn(reads, resource)) {
     access.require('finishing.read');
+    if (resource === 'issues' && (req.query.page !== undefined || req.query.pageSize !== undefined || req.query.status !== undefined || req.query.q !== undefined)) {
+      res.json(await listFinishingIssuesPaged(access.db, req.query));
+      return true;
+    }
+    if (resource === 'glazing' && (req.query.page !== undefined || req.query.pageSize !== undefined || req.query.from !== undefined || req.query.to !== undefined || req.query.q !== undefined)) {
+      res.json(await listGlazingPaged(access.db, req.query));
+      return true;
+    }
     res.json({ items: await reads[resource as keyof typeof reads](access.db) });
     return true;
   }

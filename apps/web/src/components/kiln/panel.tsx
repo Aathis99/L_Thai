@@ -52,10 +52,14 @@ export default function KilnPanel({
     [user.permissions],
   );
 
+  const [reloadNonce, setReloadNonce] = useState(0);
   const refresh = useCallback(async () => {
     const current = ++generation.current;
-    const next = await api<Data>('/kiln/state');
-    if (current === generation.current) setData(next);
+    const next = await api<Data>('/kiln/state?view=active');
+    if (current === generation.current) {
+      setData(next);
+      setReloadNonce((n) => n + 1);
+    }
     return next;
   }, [api]);
 
@@ -92,6 +96,7 @@ export default function KilnPanel({
             request_id: crypto.randomUUID(),
             revision: data.revision,
             catalog_version: data.catalogVersion,
+            view: 'active',
             command,
           },
         };
@@ -99,6 +104,7 @@ export default function KilnPanel({
       try {
         const next = await api<Data>('/kiln/action', 'POST', requestRef.current.body);
         setData(next);
+        setReloadNonce((n) => n + 1);
         requestRef.current = null;
         toast.success(successText);
         return true;
@@ -293,7 +299,9 @@ export default function KilnPanel({
 
       {tab === 'ประวัติ' ? (
         <KilnHistory
+          api={api}
           data={data}
+          reloadNonce={reloadNonce}
           busy={busy}
           canCorrect={can('correct')}
           onMutate={mutate}

@@ -1,8 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import {
   count,
   destinations,
-  filterAndSortOrders,
   formInteger,
   formText,
   orderName,
@@ -15,8 +14,10 @@ import {
   type ProductionOrder,
   type TileType,
 } from "../../lib/pressing";
+import { useDebouncedValue } from "../../lib/pagination";
 import { catalogOrderSelection, productLabel, productProfiles, profileLabel, readyProductionProfiles, sizeUnits, type CatalogState } from "../../lib/tile-catalog";
 import { Field } from "../fields";
+import { PaginationBar } from "../ui/pagination";
 import { Choice, Facts, FormDialog, Modal, Section, type PressingActions } from "./shared";
 import ProductPicker from "./product-picker";
 
@@ -63,17 +64,54 @@ function formatDiff(order: ProductionOrder) {
 export default function Orders({
   data,
   actions,
+  reloadNonce = 0,
+  totalOrdersHint = 0,
   onQuickRecord,
 }: {
   data: PressingData;
   actions: PressingActions;
+  reloadNonce?: number;
+  totalOrdersHint?: number;
   onQuickRecord?: (orderId: number) => void;
 }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [detailId, setDetailId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
+  const debouncedSearch = useDebouncedValue(search, 250);
   const [purposeFilter, setPurposeFilter] = useState<"" | "customer" | "stock">("");
-  const [statusFilter, setStatusFilter] = useState<"" | OrderProgressStatus>("");
+  const [statusFilter, setStatusFilter] = useState<"" | OrderProgressStatus>("short");
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(25);
+  const [rows, setRows] = useState<ProductionOrder[]>(data.orders.slice(0, 25));
+  const [total, setTotal] = useState(data.orders.length);
+  const [loadingPage, setLoadingPage] = useState(false);
+
+  useEffect(() => {
+    setPage(1);
+  }, [debouncedSearch, purposeFilter, statusFilter, pageSize]);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingPage(true);
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize),
+    });
+    if (statusFilter) params.set("status", statusFilter);
+    if (purposeFilter) params.set("purpose", purposeFilter);
+    if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
+    actions.api<{ items: ProductionOrder[]; total: number }>(`/pressing/orders?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        setRows(res.items);
+        setTotal(res.total);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingPage(false);
+      });
+    return () => { active = false; };
+  }, [actions.api, page, pageSize, statusFilter, purposeFilter, debouncedSearch, reloadNonce]);
 
   const manage = actions.can("pressing.manage");
   const prepare = actions.can("finishing.read") && actions.can("finishing.prepare");
@@ -83,17 +121,14 @@ export default function Orders({
   const readyProducts = data.catalog?.products.filter((product) => productProfiles(product, data.catalog!.profiles).length) ?? [];
   const readyProfiles = readyProductionProfiles(data.catalog?.profiles ?? activeTypes);
 
-  const filtered = filterAndSortOrders(data.orders, data.types, {
-    search,
-    purpose: purposeFilter,
-    status: statusFilter,
-  });
+  const filtered = rows;
+  const overallOrdersCount = Math.max(totalOrdersHint, total, data.orders.length);
   const hasFilters = Boolean(search.trim() || purposeFilter || statusFilter);
-  const detailOrder = detailId === null ? null : data.orders.find((order) => order.id === detailId) ?? null;
+  const detailOrder = detailId === null ? null : rows.find((order) => order.id === detailId) ?? data.orders.find((order) => order.id === detailId) ?? null;
 
   const dialog = { api: actions.api, onSaved: actions.onSaved, onClose: () => setEditor(null) };
   const deleting = editor?.kind === "delete" && editor.order;
-  const currentOrder = deleting && data.orders.find((order) => order.id === deleting.id);
+  const currentOrder = deleting && (rows.find((order) => order.id === deleting.id) ?? data.orders.find((order) => order.id === deleting.id));
   const displayedOrder = currentOrder || deleting;
 
   const canQuickRecordOrder = (order: ProductionOrder) =>
@@ -101,7 +136,7 @@ export default function Orders({
 
   return (
     <>
-      {data.orders.length > 0 && (
+      {overallOrdersCount > 0 && (
         <Section title="ค้นหาและตัวกรอง">
           <div className="clay-filters">
             <div className="clay-filter-search">
@@ -128,8 +163,8 @@ export default function Orders({
                 value={statusFilter}
                 onChange={(event) => setStatusFilter(event.target.value as "" | OrderProgressStatus)}
               >
+                <option value="short">{orderProgressLabels.short} (งานค้าง)</option>
                 <option value="">ทั้งหมด</option>
-                <option value="short">{orderProgressLabels.short}</option>
                 <option value="complete">{orderProgressLabels.complete}</option>
                 <option value="over">{orderProgressLabels.over}</option>
               </select>
@@ -139,7 +174,7 @@ export default function Orders({
       )}
 
       <Section
-        title={data.orders.length ? `ใบสั่งผลิต (${count(filtered.length)} จาก ${count(data.orders.length)} ใบ)` : "ใบสั่งผลิต"}
+        title={overallOrdersCount ? `ใบสั่งผลิต (${count(total)} ใบตามเงื่อนไข · ทั้งหมด ${count(overallOrdersCount)} ใบ)` : "ใบสั่งผลิต"}
         action={manage && (
           <button className="button primary" onClick={() => setEditor({ kind: "order" })}>
             ＋ เพิ่มใบสั่งผลิต
@@ -154,7 +189,7 @@ export default function Orders({
           </p>
         )}
 
-        {!data.orders.length ? (
+        {!overallOrdersCount ? (
           <div className="pressing-empty">
             <p>ยังไม่มีใบสั่งผลิต — เริ่มต้นด้วยการเพิ่มใบสั่งผลิตใบแรกเพื่อเปิดงานปั๊ม</p>
             {manage && (
@@ -163,9 +198,9 @@ export default function Orders({
               </button>
             )}
           </div>
-        ) : !filtered.length ? (
+        ) : !filtered.length && !loadingPage ? (
           <div className="pressing-empty">
-            <p>ไม่พบใบสั่งผลิตตามตัวกรอง</p>
+            <p>{statusFilter === "short" && !search.trim() ? "ไม่มีใบสั่งผลิตค้างในขณะนี้" : "ไม่พบใบสั่งผลิตตามตัวกรอง"}</p>
             {hasFilters && (
               <button
                 type="button"
@@ -176,11 +211,12 @@ export default function Orders({
                   setStatusFilter("");
                 }}
               >
-                ล้างตัวกรอง
+                แสดงทั้งหมด
               </button>
             )}
           </div>
         ) : (
+          <>
           <div className="table-wrap">
             <table>
               <thead>
@@ -251,6 +287,17 @@ export default function Orders({
               </tbody>
             </table>
           </div>
+          <PaginationBar
+            page={page}
+            pageSize={pageSize}
+            total={total}
+            pageSizeOptions={[25, 50, 100]}
+            unitLabel="ใบ"
+            loading={loadingPage}
+            onPageChange={setPage}
+            onPageSizeChange={setPageSize}
+          />
+          </>
         )}
       </Section>
 

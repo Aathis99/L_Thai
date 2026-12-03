@@ -6,6 +6,8 @@ export const outcomeNames = { 'A+': 'A+', 'A-': 'A-', B: 'B', waste: 'เสี�
 export type Source = Item & { sourceId: string; available: number; sourceReady: number; sourceUsed: number; code: string };
 export interface Data {
   qcWorkers?:QcWorker[];qcCandidates?:QcCandidate[];qcReports?:Record<number,QcReport>;
+  qcKpi?:{pendingCandidates:number;draftDocs:number;pendingAllocations:number;pendingRepairs:number;totalDocs:number;totalCompletedRounds:number};
+  orderAllocatedMap?:Record<string,number>;
   catalogVersion?:string;
   revision: number; state: Model; sources: Source[]; copiedItems: Item[];
   summary: { planned: number; reserved: number; throughput: number; freshFired: number; waitingQc: number; repairWaiting: number; waste: number; orderReady: number; stock: number };

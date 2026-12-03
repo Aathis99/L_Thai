@@ -34,6 +34,7 @@ export async function migrateFinishing(db: Db) {
       CHECK (pressing_waste::bigint + glazing_waste + good_pieces = pieces)
     );
     CREATE INDEX IF NOT EXISTS glazing_batches_issue_idx ON glazing_batches(issue_id);
+    CREATE INDEX IF NOT EXISTS glazing_batches_worked_on_idx ON glazing_batches(worked_on DESC, id DESC);
     CREATE TABLE IF NOT EXISTS glazing_batch_workers (
       batch_id integer NOT NULL REFERENCES glazing_batches(id),
       employee_id integer NOT NULL REFERENCES employees(id),

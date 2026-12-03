@@ -1,14 +1,11 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { formatEmployeeName } from "../../lib/employee-names";
 import {
   computeAutoGoodPieces,
-  filterAndSortGlazingIssues,
-  filterGlazingBatches,
   filterGlazingWorkers,
   finishingProductName,
   finishingTileName,
   glazingIssueStatus,
-  glazingKpi,
   previewGlazingCounts,
   type FinishingTile,
   type GlazingCountPreview,
@@ -16,13 +13,15 @@ import {
   type GlazingIssueStatus,
 } from "../../lib/finishing";
 import { bangkokDate, count, formText, type PressingWorker } from "../../lib/pressing";
+import { resolveQuickRange, useDebouncedValue, type QuickRangePreset } from "../../lib/pagination";
 import type { Api, SessionUser } from "../../lib/types";
 import { useAlert } from "../alert/provider";
 import { Field } from "../fields";
 import { Choice, Facts, FormDialog, Modal, Section } from "../pressing/shared";
+import { PaginationBar, QuickRangeBar } from "../ui/pagination";
 import FinishingPage, { NumberField, number, type Batch, type FinishingActions, type Issue } from "./shared";
 
-const resources = ["issues", "glazing", "workers"] as const;
+const resources = ["workers"] as const;
 
 const tabs = [
   { id: "issues", label: "ใบเบิกสำหรับงานชุบ" },
@@ -54,22 +53,49 @@ function IssueStatusPill({ status }: { status: GlazingIssueStatus }) {
   );
 }
 
-function GlazingKpiStrip({ issues, batches }: { issues: readonly Issue[]; batches: readonly Batch[] }) {
-  const kpi = useMemo(() => glazingKpi(issues, batches), [issues, batches]);
+type IssueSummary = {
+  activeCount: number;
+  doneCount: number;
+  pendingConfirmCount: number;
+  totalUnglazedPieces: number;
+};
+
+type BatchSummary = {
+  totalBatches: number;
+  totalGoodPieces: number;
+  totalWastePieces: number;
+  todayBatches: number;
+  todayGoodPieces: number;
+};
+
+function GlazingKpiStrip({
+  issueSummary,
+  batchSummary,
+}: {
+  issueSummary: IssueSummary | null;
+  batchSummary: BatchSummary | null;
+}) {
+  const readyIssues = issueSummary ? Math.max(0, issueSummary.activeCount - issueSummary.pendingConfirmCount) : 0;
+  const pendingPrepIssues = issueSummary?.pendingConfirmCount ?? 0;
+  const totalUnglazedPieces = issueSummary?.totalUnglazedPieces ?? 0;
+  const todayGoodPieces = batchSummary?.todayGoodPieces ?? 0;
+  const todayBatches = batchSummary?.todayBatches ?? 0;
+  const totalBatches = batchSummary?.totalBatches ?? 0;
+  const totalGoodPieces = batchSummary?.totalGoodPieces ?? 0;
   return (
     <section className="clay-kpi-grid" aria-label="สรุปงานชุบเคลือบ">
       <article className="clay-kpi-card">
         <div>
           <div className="clay-kpi-label">ใบเบิกรอชุบ</div>
           <div className="clay-kpi-value">
-            {count(kpi.readyIssues)}
+            {count(readyIssues)}
             <span className="clay-kpi-unit">ใบ</span>
           </div>
-          <div className={`clay-kpi-sub${kpi.readyIssues > 0 || kpi.pendingPrepIssues > 0 ? " warn" : ""}`}>
-            {kpi.readyIssues > 0
-              ? `คงเหลือรอชุบ ${count(kpi.totalUnglazedPieces)} แผ่น`
+          <div className={`clay-kpi-sub${readyIssues > 0 || pendingPrepIssues > 0 ? " warn" : ""}`}>
+            {readyIssues > 0
+              ? `คงเหลือรอชุบ ${count(totalUnglazedPieces)} แผ่น`
               : "ไม่มีใบเบิกรอชุบ"}
-            {kpi.pendingPrepIssues > 0 ? ` · รอยืนยัน ${count(kpi.pendingPrepIssues)} ใบ` : ""}
+            {pendingPrepIssues > 0 ? ` · รอยืนยัน ${count(pendingPrepIssues)} ใบ` : ""}
           </div>
         </div>
         <span className="clay-kpi-icon warn" aria-hidden="true">
@@ -83,12 +109,12 @@ function GlazingKpiStrip({ issues, batches }: { issues: readonly Issue[]; batche
         <div>
           <div className="clay-kpi-label">ดีพร้อมเผาวันนี้</div>
           <div className="clay-kpi-value">
-            {count(kpi.todayGoodPieces)}
+            {count(todayGoodPieces)}
             <span className="clay-kpi-unit">แผ่น</span>
           </div>
           <div className="clay-kpi-sub">
-            {kpi.todayBatches > 0
-              ? `รับชุบวันนี้ ${count(kpi.todayPieces)} แผ่น · ${count(kpi.todayBatches)} ชุด`
+            {todayBatches > 0
+              ? `บันทึกชุบวันนี้ ${count(todayBatches)} ชุด`
               : "ยังไม่มีบันทึกชุบวันนี้"}
           </div>
         </div>
@@ -102,11 +128,11 @@ function GlazingKpiStrip({ issues, batches }: { issues: readonly Issue[]; batche
         <div>
           <div className="clay-kpi-label">ชุดงานชุบทั้งหมด</div>
           <div className="clay-kpi-value">
-            {count(kpi.totalBatches)}
+            {count(totalBatches)}
             <span className="clay-kpi-unit">ชุด</span>
           </div>
           <div className="clay-kpi-sub">
-            ดีพร้อมเผาสะสม {count(kpi.totalGoodPieces)} แผ่น
+            ดีพร้อมเผาสะสม {count(totalGoodPieces)} แผ่น
           </div>
         </div>
         <span className="clay-kpi-icon good" aria-hidden="true">
@@ -637,8 +663,6 @@ function GlazingWorkspace({
   api: Api;
   data: {
     types: FinishingTile[];
-    issues: Issue[];
-    glazing: Batch[];
     workers: PressingWorker[];
   };
   actions: FinishingActions;
@@ -646,10 +670,28 @@ function GlazingWorkspace({
   const { toast } = useAlert();
   const [tab, setTab] = useState<(typeof tabs)[number]["id"]>("issues");
   const [issueSearch, setIssueSearch] = useState("");
+  const debouncedIssueSearch = useDebouncedValue(issueSearch, 250);
   const [issueStatusFilter, setIssueStatusFilter] = useState<GlazingIssueFilter>("active");
+  const [issuePage, setIssuePage] = useState(1);
+  const [issuePageSize, setIssuePageSize] = useState(25);
+  const [issues, setIssues] = useState<Issue[]>([]);
+  const [issuesTotal, setIssuesTotal] = useState(0);
+  const [issueSummary, setIssueSummary] = useState<IssueSummary | null>(null);
+  const [loadingIssues, setLoadingIssues] = useState(true);
+
+  const initRange = resolveQuickRange("30d");
   const [batchSearch, setBatchSearch] = useState("");
-  const [fromDate, setFromDate] = useState("");
-  const [toDate, setToDate] = useState("");
+  const debouncedBatchSearch = useDebouncedValue(batchSearch, 250);
+  const [batchPreset, setBatchPreset] = useState<QuickRangePreset>("30d");
+  const [fromDate, setFromDate] = useState(initRange.from);
+  const [toDate, setToDate] = useState(initRange.to);
+  const [batchPage, setBatchPage] = useState(1);
+  const [batchPageSize, setBatchPageSize] = useState(50);
+  const [batches, setBatches] = useState<Batch[]>([]);
+  const [batchesTotal, setBatchesTotal] = useState(0);
+  const [batchSummary, setBatchSummary] = useState<BatchSummary | null>(null);
+  const [loadingBatches, setLoadingBatches] = useState(false);
+  const [reloadNonce, setReloadNonce] = useState(0);
 
   const [recordIssueId, setRecordIssueId] = useState<number | null>(null);
   const [detailIssueId, setDetailIssueId] = useState<number | null>(null);
@@ -660,23 +702,70 @@ function GlazingWorkspace({
   const canPrepare = actions.can("prepare");
   const canCorrect = actions.can("correct");
 
-  const colorIssuesCount = useMemo(
-    () => data.issues.filter((item) => item.destination === "color" && item.net_pieces > 0).length,
-    [data.issues],
-  );
-  const filteredIssues = useMemo(
-    () => filterAndSortGlazingIssues(data.issues, data.types, { search: issueSearch, status: issueStatusFilter }),
-    [data.issues, data.types, issueSearch, issueStatusFilter],
-  );
-  const filteredBatches = useMemo(
-    () => filterGlazingBatches(data.glazing, { search: batchSearch, from: fromDate, to: toDate }),
-    [data.glazing, batchSearch, fromDate, toDate],
-  );
+  useEffect(() => { setIssuePage(1); }, [debouncedIssueSearch, issueStatusFilter, issuePageSize]);
+  useEffect(() => { setBatchPage(1); }, [debouncedBatchSearch, fromDate, toDate, batchPageSize]);
 
-  const recordIssue = recordIssueId === null ? null : data.issues.find((item) => item.id === recordIssueId) ?? null;
-  const detailIssue = detailIssueId === null ? null : data.issues.find((item) => item.id === detailIssueId) ?? null;
-  const detailBatch = detailBatchId === null ? null : data.glazing.find((item) => item.id === detailBatchId) ?? null;
-  const correctBatch = correctBatchId === null ? null : data.glazing.find((item) => item.id === correctBatchId) ?? null;
+  useEffect(() => {
+    let active = true;
+    setLoadingIssues(true);
+    const serverStatus = issueStatusFilter === "done" ? "done" : issueStatusFilter === "all" ? "all" : "active";
+    const params = new URLSearchParams({
+      page: String(issuePage),
+      pageSize: String(issuePageSize),
+      status: serverStatus,
+    });
+    if (debouncedIssueSearch.trim()) params.set("q", debouncedIssueSearch.trim());
+    api<{ items: Issue[]; total: number; summary?: IssueSummary }>(`/finishing/issues?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        const refined = issueStatusFilter === "ready"
+          ? res.items.filter((i) => glazingIssueStatus(i) === "ready")
+          : issueStatusFilter === "pending_prep"
+            ? res.items.filter((i) => glazingIssueStatus(i) === "needs_confirm" || glazingIssueStatus(i) === "needs_order")
+            : res.items;
+        setIssues(refined);
+        setIssuesTotal(res.total);
+        if (res.summary) setIssueSummary(res.summary);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setLoadingIssues(false); });
+    return () => { active = false; };
+  }, [api, issuePage, issuePageSize, issueStatusFilter, debouncedIssueSearch, reloadNonce]);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingBatches(true);
+    const params = new URLSearchParams({
+      page: String(batchPage),
+      pageSize: String(tab === "batches" ? batchPageSize : 1),
+    });
+    if (tab === "batches") {
+      if (fromDate) params.set("from", fromDate);
+      if (toDate) params.set("to", toDate);
+      if (debouncedBatchSearch.trim()) params.set("q", debouncedBatchSearch.trim());
+    }
+    api<{ items: Batch[]; total: number; summary?: BatchSummary }>(`/finishing/glazing?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        if (tab === "batches") {
+          setBatches(res.items);
+          setBatchesTotal(res.total);
+        }
+        if (res.summary) setBatchSummary(res.summary);
+      })
+      .catch(() => {})
+      .finally(() => { if (active) setLoadingBatches(false); });
+    return () => { active = false; };
+  }, [api, tab, batchPage, batchPageSize, fromDate, toDate, debouncedBatchSearch, reloadNonce]);
+
+  const colorIssuesCount = (issueSummary?.activeCount ?? 0) + (issueSummary?.doneCount ?? 0);
+  const filteredIssues = issues;
+  const filteredBatches = batches;
+
+  const recordIssue = recordIssueId === null ? null : issues.find((item) => item.id === recordIssueId) ?? null;
+  const detailIssue = detailIssueId === null ? null : issues.find((item) => item.id === detailIssueId) ?? null;
+  const detailBatch = detailBatchId === null ? null : batches.find((item) => item.id === detailBatchId) ?? null;
+  const correctBatch = correctBatchId === null ? null : batches.find((item) => item.id === correctBatchId) ?? null;
 
   const hasIssueFilter = Boolean(issueSearch.trim() || issueStatusFilter !== "all");
   const hasBatchFilter = Boolean(batchSearch.trim() || fromDate || toDate);
@@ -694,14 +783,19 @@ function GlazingWorkspace({
     );
   }
 
+  async function refreshAll() {
+    await actions.refresh();
+    setReloadNonce((n) => n + 1);
+  }
+
   async function onSaved() {
     toast.success("บันทึกข้อมูลเรียบร้อยแล้ว");
-    await actions.refresh();
+    await refreshAll();
   }
 
   return (
     <>
-      <GlazingKpiStrip issues={data.issues} batches={data.glazing} />
+      <GlazingKpiStrip issueSummary={issueSummary} batchSummary={batchSummary} />
 
       <div className="pressing-navigation">
         <nav aria-label="เมนูงานชุบเคลือบ">
@@ -717,7 +811,7 @@ function GlazingWorkspace({
             </button>
           ))}
         </nav>
-        <button type="button" className="button secondary" onClick={() => void actions.refresh()}>
+        <button type="button" className="button secondary" onClick={() => void refreshAll()}>
           โหลดล่าสุด
         </button>
       </div>
@@ -749,15 +843,15 @@ function GlazingWorkspace({
           <Section
             title={
               colorIssuesCount
-                ? `ใบเบิกสำหรับงานชุบ (${count(filteredIssues.length)} จาก ${count(colorIssuesCount)} ใบ)`
+                ? `ใบเบิกสำหรับงานชุบ (${count(issuesTotal)} ใบตามเงื่อนไข · ทั้งหมด ${count(colorIssuesCount)} ใบ)`
                 : "ใบเบิกสำหรับงานชุบ"
             }
           >
-            {!colorIssuesCount ? (
+            {!colorIssuesCount && !loadingIssues ? (
               <div className="pressing-empty">
                 <p>ยังไม่มีใบเบิกสำหรับงานชุบเคลือบที่ผูกใบสั่งผลิต</p>
               </div>
-            ) : !filteredIssues.length ? (
+            ) : !filteredIssues.length && !loadingIssues ? (
               <div className="pressing-empty">
                 <p>
                   {issueStatusFilter === "active" && !issueSearch.trim()
@@ -778,6 +872,7 @@ function GlazingWorkspace({
                 )}
               </div>
             ) : (
+              <>
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -849,43 +944,58 @@ function GlazingWorkspace({
                   </tbody>
                 </table>
               </div>
+              <PaginationBar
+                page={issuePage}
+                pageSize={issuePageSize}
+                total={issuesTotal}
+                pageSizeOptions={[25, 50, 100]}
+                unitLabel="ใบ"
+                loading={loadingIssues}
+                onPageChange={setIssuePage}
+                onPageSizeChange={setIssuePageSize}
+              />
+              </>
             )}
           </Section>
         </>
       ) : (
         <>
-          {data.glazing.length > 0 && (
-            <Section title="ค้นหาและตัวกรอง">
-              <div className="clay-filters">
-                <div className="clay-filter-search">
-                  <Field
-                    label="ชุดชุบ # / ออเดอร์ / สีเคลือบ / ผู้ทำงาน"
-                    value={batchSearch}
-                    placeholder="พิมพ์ชื่อผู้ทำงาน ออเดอร์ หรือสีเคลือบ"
-                    onChange={(event) => setBatchSearch(event.target.value)}
-                  />
-                </div>
-                <Field label="ตั้งแต่วันที่" type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} />
-                <Field label="ถึงวันที่" type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} />
+          <Section title="ค้นหาและตัวกรอง">
+            <div className="clay-filters">
+              <div className="clay-filter-search">
+                <Field
+                  label="ชุดชุบ # / ออเดอร์ / สีเคลือบ / ผู้ทำงาน"
+                  value={batchSearch}
+                  placeholder="พิมพ์ชื่อผู้ทำงาน ออเดอร์ หรือสีเคลือบ"
+                  onChange={(event) => setBatchSearch(event.target.value)}
+                />
               </div>
-            </Section>
-          )}
+            </div>
+            <div style={{ marginTop: 10 }}>
+              <QuickRangeBar
+                preset={batchPreset}
+                from={fromDate}
+                to={toDate}
+                onChange={({ preset, from, to }) => {
+                  setBatchPreset(preset);
+                  setFromDate(from);
+                  setToDate(to);
+                }}
+              />
+            </div>
+          </Section>
 
           <Section
-            title={
-              data.glazing.length
-                ? `ชุดงานชุบเคลือบ (${count(filteredBatches.length)} จาก ${count(data.glazing.length)} ชุด)`
-                : "ชุดงานชุบเคลือบ"
-            }
+            title={`ชุดงานชุบเคลือบ (${count(batchesTotal)} ชุดตามเงื่อนไข · ทั้งหมด ${count(batchSummary?.totalBatches ?? batchesTotal)} ชุด)`}
           >
-            {!data.glazing.length ? (
+            {!(batchSummary?.totalBatches ?? batchesTotal) && !loadingBatches ? (
               <div className="pressing-empty">
                 <p>ยังไม่มีชุดงานชุบเคลือบ — เลือกใบเบิกในแท็บ “ใบเบิกสำหรับงานชุบ” เพื่อบันทึกชุดแรก</p>
                 <button type="button" className="button primary" onClick={() => setTab("issues")}>
                   ไปที่ใบเบิกสำหรับงานชุบ
                 </button>
               </div>
-            ) : !filteredBatches.length ? (
+            ) : !filteredBatches.length && !loadingBatches ? (
               <div className="pressing-empty">
                 <p>ไม่พบชุดงานชุบเคลือบตามตัวกรอง</p>
                 {hasBatchFilter && (
@@ -894,15 +1004,17 @@ function GlazingWorkspace({
                     className="button secondary"
                     onClick={() => {
                       setBatchSearch("");
+                      setBatchPreset("all");
                       setFromDate("");
                       setToDate("");
                     }}
                   >
-                    ล้างตัวกรอง
+                    ค้นหาทั้งหมด (ไม่จำกัดช่วงวันที่)
                   </button>
                 )}
               </div>
             ) : (
+              <>
               <div className="table-wrap">
                 <table>
                   <thead>
@@ -958,6 +1070,17 @@ function GlazingWorkspace({
                   </tbody>
                 </table>
               </div>
+              <PaginationBar
+                page={batchPage}
+                pageSize={batchPageSize}
+                total={batchesTotal}
+                pageSizeOptions={[25, 50, 100]}
+                unitLabel="ชุด"
+                loading={loadingBatches}
+                onPageChange={setBatchPage}
+                onPageSizeChange={setBatchPageSize}
+              />
+              </>
             )}
           </Section>
         </>
@@ -967,7 +1090,7 @@ function GlazingWorkspace({
         <IssueDetailModal
           issue={detailIssue}
           types={data.types}
-          batches={data.glazing}
+          batches={batches}
           orderTitle={actions.orderName(detailIssue.order_id)}
           canGlaze={canGlaze}
           canPrepare={canPrepare}

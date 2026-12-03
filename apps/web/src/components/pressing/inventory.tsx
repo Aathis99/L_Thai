@@ -1,9 +1,11 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   allocations, bangkokDate, count, destinations, formInteger, formText, openingStockPayload, orderName, tileName, timestamp,
   type Allocation, type IssueReversal, type PressingData, type StockIssue, type StockSource,
 } from "../../lib/pressing";
+import { paginateSlice, resolveQuickRange, type QuickRangePreset } from "../../lib/pagination";
 import { Field } from "../fields";
+import { PaginationBar, QuickRangeBar } from "../ui/pagination";
 import { Card, Check, Choice, Facts, FormDialog, HistoryDialog, Section, type PressingActions } from "./shared";
 
 type Editor =
@@ -31,23 +33,68 @@ function availability(source: StockSource, orderId: number, canTransfer: boolean
   return options;
 }
 
-export default function Inventory({ data, actions }: { data: PressingData; actions: PressingActions }) {
+export default function Inventory({ data, actions, reloadNonce = 0 }: { data: PressingData; actions: PressingActions; reloadNonce?: number }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [filter, setFilter] = useState("");
+  const [stockPage, setStockPage] = useState(1);
+  const [stockPageSize, setStockPageSize] = useState(20);
+  const initRange = resolveQuickRange("30d");
+  const [issuePreset, setIssuePreset] = useState<QuickRangePreset>("30d");
+  const [issueFrom, setIssueFrom] = useState(initRange.from);
+  const [issueTo, setIssueTo] = useState(initRange.to);
+  const [issuePage, setIssuePage] = useState(1);
+  const [issuePageSize, setIssuePageSize] = useState(20);
+  const [issues, setIssues] = useState<StockIssue[]>([]);
+  const [issuesTotal, setIssuesTotal] = useState(0);
+  const [loadingIssues, setLoadingIssues] = useState(false);
+
+  useEffect(() => {
+    setStockPage(1);
+    setIssuePage(1);
+  }, [filter]);
+
+  useEffect(() => {
+    setIssuePage(1);
+  }, [issueFrom, issueTo, issuePageSize]);
+
+  useEffect(() => {
+    let active = true;
+    setLoadingIssues(true);
+    const params = new URLSearchParams({
+      page: String(issuePage),
+      pageSize: String(issuePageSize),
+    });
+    if (filter) params.set("type_id", filter);
+    if (issueFrom) params.set("from", issueFrom);
+    if (issueTo) params.set("to", issueTo);
+    actions.api<{ items: StockIssue[]; total: number }>(`/pressing/issues?${params.toString()}`)
+      .then((res) => {
+        if (!active) return;
+        setIssues(res.items);
+        setIssuesTotal(res.total);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingIssues(false);
+      });
+    return () => { active = false; };
+  }, [actions.api, filter, issueFrom, issueTo, issuePage, issuePageSize, reloadNonce]);
+
   const canManage = actions.can("pressing.manage");
   const canIssue = actions.can("pressing.issue");
   const canRelease = actions.can("pressing.release");
   const canCorrect = actions.can("pressing.correct");
   const readyStock = data.stock.filter((source) => source.ready && source.remaining_pieces > 0);
   const activeTypes = data.types.filter((tile) => tile.active);
-  const sources = filter ? data.stock.filter((source) => source.type_id === Number(filter)) : data.stock;
-  const issues = filter ? data.issues.filter((issue) => issue.type_id === Number(filter)) : data.issues;
+  const allSources = (filter ? data.stock.filter((source) => source.type_id === Number(filter)) : data.stock).slice().reverse();
+  const pagedSources = paginateSlice(allSources, stockPage, stockPageSize);
+  const sources = pagedSources.items;
   const close = () => setEditor(null);
   const dialog = { api: actions.api, onSaved: actions.onSaved, onClose: close };
 
   return (
     <div className="pressing-stack">
-      <Section title="สต็อกงานปั๊ม" action={(canManage || canIssue) && (
+      <Section title={`สต็อกงานปั๊มคงเหลือ (${count(allSources.length)} แหล่ง)`} action={(canManage || canIssue) && (
         <div className="pressing-actions">
           {canManage && (
             <button className="button success" disabled={!activeTypes.length} onClick={() => setEditor({ kind: "opening" })}>ลงยอดตั้งต้น</button>
@@ -64,8 +111,9 @@ export default function Inventory({ data, actions }: { data: PressingData; actio
           </div>
         )}
         {sources.length ? (
+          <>
           <div className="pressing-cards">
-            {[...sources].reverse().map((source) => {
+            {sources.map((source) => {
               const order = data.orders.find((item) => item.id === source.order_id);
               const awaitingConfirmation = source.entry_id === null && source.ready_on === null && !source.ready;
               return (
@@ -97,12 +145,37 @@ export default function Inventory({ data, actions }: { data: PressingData; actio
               );
             })}
           </div>
-        ) : <p>ยังไม่มีแหล่งสต็อก</p>}
+          {allSources.length > stockPageSize && (
+            <PaginationBar
+              page={pagedSources.page}
+              pageSize={stockPageSize}
+              total={allSources.length}
+              pageSizeOptions={[20, 40, 60]}
+              unitLabel="แหล่ง"
+              onPageChange={setStockPage}
+              onPageSizeChange={setStockPageSize}
+            />
+          )}
+          </>
+        ) : <p>ยังไม่มีแหล่งสต็อกคงเหลือ</p>}
       </Section>
-      <Section title="ประวัติการเบิก">
+      <Section title={`ประวัติการเบิก (${count(issuesTotal)} ใบ)`}>
+        <div style={{ marginBottom: 12 }}>
+          <QuickRangeBar
+            preset={issuePreset}
+            from={issueFrom}
+            to={issueTo}
+            onChange={({ preset, from, to }) => {
+              setIssuePreset(preset);
+              setIssueFrom(from);
+              setIssueTo(to);
+            }}
+          />
+        </div>
         {issues.length ? (
+          <>
           <div className="pressing-cards">
-            {[...issues].reverse().map((issue) => {
+            {issues.map((issue) => {
               const order = data.orders.find((item) => item.id === issue.order_id);
               return (
                 <Card key={issue.id} title={`ใบเบิก #${issue.id} · ${tileName(data.types, issue.type_id)}`}
@@ -131,7 +204,18 @@ export default function Inventory({ data, actions }: { data: PressingData; actio
               );
             })}
           </div>
-        ) : <p>ยังไม่มีการเบิก</p>}
+          <PaginationBar
+            page={issuePage}
+            pageSize={issuePageSize}
+            total={issuesTotal}
+            pageSizeOptions={[20, 40, 60]}
+            unitLabel="ใบเบิก"
+            loading={loadingIssues}
+            onPageChange={setIssuePage}
+            onPageSizeChange={setIssuePageSize}
+          />
+          </>
+        ) : <p>{loadingIssues ? "กำลังโหลดประวัติการเบิก…" : "ไม่พบประวัติการเบิกในช่วงเวลานี้"}</p>}
       </Section>
       {editor?.kind === "opening" && canManage && <OpeningForm {...dialog} data={data} />}
       {editor?.kind === "issue" && canIssue && <IssueForm {...dialog} data={data} readyStock={readyStock} canTransfer={canRelease} />}

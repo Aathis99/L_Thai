@@ -27,6 +27,83 @@ export function listEntries(db: Db, orderId?: number) {
   orderId === undefined ? [] : [orderId]);
 }
 
+export async function listEntriesPaged(db: Db, query: Record<string, any>) {
+  const page = Math.max(1, Math.trunc(Number(query.page) || 1));
+  const pageSize = Math.min(100, Math.max(1, Math.trunc(Number(query.pageSize) || 50)));
+  const from = typeof query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.from) ? query.from : '';
+  const to = typeof query.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.to) ? query.to : '';
+  const orderId = typeof query.order_id === 'string' && /^[1-9]\d*$/.test(query.order_id) ? Number(query.order_id) : null;
+  const search = typeof query.q === 'string' ? query.q.trim().toLowerCase() : '';
+
+  const where: string[] = [];
+  const values: unknown[] = [];
+  if (orderId !== null) {
+    values.push(orderId);
+    where.push(`e.order_id = $${values.length}`);
+  }
+  if (from) {
+    values.push(from);
+    where.push(`e.pressed_on >= $${values.length}::date`);
+  }
+  if (to) {
+    values.push(to);
+    where.push(`e.pressed_on <= $${values.length}::date`);
+  }
+  if (search) {
+    values.push(`%${search}%`);
+    const p = `$${values.length}`;
+    where.push(`(lower(coalesce(w.first_name,'') || ' ' || coalesce(w.last_name,'')) LIKE ${p} OR lower(coalesce(e.note,'')) LIKE ${p} OR lower(coalesce(o.customer_reference,'')) LIKE ${p} OR lower(coalesce(o.product_snapshot->>'name','')) LIKE ${p} OR e.id::text LIKE ${p} OR e.order_id::text LIKE ${p})`);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const offset = (page - 1) * pageSize;
+
+  const [summaryRow, countRow, items] = await Promise.all([
+    one(db, `SELECT
+      count(*)::integer AS total_entries,
+      coalesce(sum(effective_pieces),0)::bigint AS total_pieces,
+      count(*) FILTER (WHERE pressed_on = (now() AT TIME ZONE 'Asia/Bangkok')::date)::integer AS today_entries,
+      coalesce(sum(effective_pieces) FILTER (WHERE pressed_on = (now() AT TIME ZONE 'Asia/Bangkok')::date),0)::bigint AS today_pieces
+      FROM pressing_effective_entries`),
+    one(db, `SELECT count(*)::integer AS total
+      FROM pressing_entries e
+      JOIN pressing_orders o ON o.id=e.order_id
+      JOIN employees w ON w.id=e.employee_id
+      ${whereSql}`, values),
+    all(db, `SELECT e.id,e.order_id,to_char(e.pressed_on,'YYYY-MM-DD') AS pressed_on,
+      e.full_racks,e.loose_pieces,e.note,e.effective_pieces AS pieces,e.original_pieces,e.pieces_per_rack,e.rest_days,
+      to_char(s.ready_on,'YYYY-MM-DD') AS ready_on,
+      CASE WHEN e.effective_pieces=e.pieces THEN e.square_meters
+        ELSE e.effective_pieces/e.pieces_per_sqm END AS square_meters,
+      e.employee_id,concat_ws(' ',nullif(w.prefix,''),nullif(w.first_name,''),nullif(w.last_name,'')) AS employee_name,
+      e.recorded_by,u.username AS recorded_by_username,e.recorded_at,
+      o.customer_reference,o.purpose AS order_purpose,o.product_snapshot->>'name' AS product_name,o.product_snapshot->>'product_code' AS product_code,
+      o.production_clay,o.color_name
+      FROM pressing_effective_entries e
+      JOIN pressing_stock_sources s ON s.entry_id=e.id
+      JOIN pressing_orders o ON o.id=e.order_id
+      JOIN employees w ON w.id=e.employee_id
+      JOIN users u ON u.id=e.recorded_by
+      ${whereSql}
+      ORDER BY e.pressed_on DESC, e.id DESC
+      LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, pageSize, offset]),
+  ]);
+
+  const total = Number(countRow?.total ?? 0);
+  return {
+    items,
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    summary: {
+      totalEntries: Number(summaryRow?.total_entries ?? 0),
+      totalPieces: Number(summaryRow?.total_pieces ?? 0),
+      todayEntries: Number(summaryRow?.today_entries ?? 0),
+      todayPieces: Number(summaryRow?.today_pieces ?? 0),
+    },
+  };
+}
+
 function parseEntryValues(body: Body) {
   return {
     pressed_on: calendarDate(body.pressed_on, 'วันที่ปั๊ม'),
@@ -148,8 +225,38 @@ const stockBalances = `SELECT s.id,s.type_id,s.entry_id,e.order_id,to_char(e.pre
     THEN e.effective_pieces-released.pieces-issued.restricted ELSE 0 END),0)::integer AS transferable_pieces
   ${stockSources}`;
 
-export function listStock(db: Db) {
-  return all(db, stockBalances + ' ORDER BY s.id');
+export function listStock(db: Db, options?: { onlyRemaining?: boolean; typeId?: number }) {
+  const where: string[] = [];
+  const values: unknown[] = [];
+  if (options?.typeId) {
+    values.push(options.typeId);
+    where.push(`s.type_id = $${values.length}`);
+  }
+  if (options?.onlyRemaining) {
+    where.push(`(coalesce(e.effective_pieces,s.opening_pieces)-issued.general-issued.restricted) > 0`);
+  }
+  const whereSql = where.length ? ` WHERE ${where.join(' AND ')}` : '';
+  return all(db, `${stockBalances}${whereSql} ORDER BY s.id`, values);
+}
+
+export async function listStockPaged(db: Db, query: Record<string, any>) {
+  const page = Math.max(1, Math.trunc(Number(query.page) || 1));
+  const pageSize = Math.min(100, Math.max(1, Math.trunc(Number(query.pageSize) || 20)));
+  const onlyRemaining = String(query.onlyRemaining ?? 'true') !== 'false';
+  const typeId = typeof query.type_id === 'string' && /^[1-9]\d*$/.test(query.type_id) ? Number(query.type_id) : undefined;
+  const allRows = await listStock(db, { onlyRemaining, typeId });
+  const total = allRows.length;
+  const totalRemainingPieces = allRows.reduce((n, r) => n + Number(r.remaining_pieces ?? 0), 0);
+  const readyPieces = allRows.filter((r) => r.ready).reduce((n, r) => n + Number(r.remaining_pieces ?? 0), 0);
+  const items = allRows.slice((page - 1) * pageSize, page * pageSize);
+  return {
+    items,
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    summary: { totalSources: total, totalRemainingPieces, readyPieces },
+  };
 }
 
 async function entryForCorrection(db: Db, entryId: number) {
@@ -244,6 +351,57 @@ export function listIssues(db: Db) {
       'allocation',l.allocation) ORDER BY l.id) AS lines
     FROM pressing_issues i JOIN users u ON u.id=i.issued_by JOIN pressing_issue_lines l ON l.issue_id=i.id
     GROUP BY i.id,u.username ORDER BY i.id`);
+}
+
+export async function listIssuesPaged(db: Db, query: Record<string, any>) {
+  const page = Math.max(1, Math.trunc(Number(query.page) || 1));
+  const pageSize = Math.min(100, Math.max(1, Math.trunc(Number(query.pageSize) || 20)));
+  const from = typeof query.from === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.from) ? query.from : '';
+  const to = typeof query.to === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(query.to) ? query.to : '';
+  const typeId = typeof query.type_id === 'string' && /^[1-9]\d*$/.test(query.type_id) ? Number(query.type_id) : null;
+  const search = typeof query.q === 'string' ? query.q.trim().toLowerCase() : '';
+
+  const where: string[] = [];
+  const values: unknown[] = [];
+  if (typeId !== null) {
+    values.push(typeId);
+    where.push(`i.type_id = $${values.length}`);
+  }
+  if (from) {
+    values.push(`${from}T00:00:00+07:00`);
+    where.push(`i.issued_at >= $${values.length}`);
+  }
+  if (to) {
+    values.push(`${to}T23:59:59.999+07:00`);
+    where.push(`i.issued_at <= $${values.length}`);
+  }
+  if (search) {
+    values.push(`%${search}%`);
+    const p = `$${values.length}`;
+    where.push(`(i.id::text LIKE ${p} OR coalesce(i.order_id::text,'') LIKE ${p} OR lower(coalesce(o.customer_reference,'')) LIKE ${p} OR lower(u.username) LIKE ${p})`);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const offset = (page - 1) * pageSize;
+
+  const [countRow, items] = await Promise.all([
+    one(db, `SELECT count(*)::integer AS total
+      FROM pressing_issues i JOIN users u ON u.id=i.issued_by LEFT JOIN pressing_orders o ON o.id=i.order_id
+      ${whereSql}`, values),
+    all(db, `SELECT i.id,i.type_id,i.order_id,i.destination,i.confirmed_ready,i.pooled,i.finishing_ready,
+      i.issued_by,u.username AS issued_by_username,i.issued_at,
+      jsonb_agg(jsonb_build_object('id',l.id,'source_id',l.source_id,'pieces',l.pieces,
+        'allocation',l.allocation) ORDER BY l.id) AS lines
+      FROM pressing_issues i JOIN users u ON u.id=i.issued_by
+      LEFT JOIN pressing_orders o ON o.id=i.order_id
+      JOIN pressing_issue_lines l ON l.issue_id=i.id
+      ${whereSql}
+      GROUP BY i.id,u.username
+      ORDER BY i.issued_at DESC, i.id DESC
+      LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, pageSize, offset]),
+  ]);
+
+  const total = Number(countRow?.total ?? 0);
+  return { items, total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)) };
 }
 
 type IssueLine = { source_id: number; pieces: number; allocation: 'general' | 'order' | 'transfer' };
