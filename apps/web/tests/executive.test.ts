@@ -145,3 +145,118 @@ test("executive components obey 24-hour time rule, System-Wide Alert, and forbid
     assert.doesNotMatch(src, /จ้อ/, `${file} must use ศิลาแลง instead of จ้อ`);
   }
 });
+
+test("Executive React components render 6-stage equation, milled-clay gap, intraday fallback notice, pre-kiln queues, and locked finance roadmap", async () => {
+  const { registerHooks } = await import("node:module");
+  const { createElement } = await import("react");
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const { loadBindings, transformSync } = await import("next/dist/build/swc/index.js");
+
+  await loadBindings();
+  registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (specifier.startsWith(".") && !/\.[a-z]+$/i.test(specifier) && context.parentURL) {
+        for (const suffix of [".tsx", ".ts"]) {
+          const url = new URL(`${specifier}${suffix}`, context.parentURL);
+          if (existsSync(url)) return nextResolve(url.href, context);
+        }
+      }
+      return nextResolve(specifier, context);
+    },
+    load(url, context, nextLoad) {
+      if (url.endsWith(".tsx")) {
+        return {
+          format: "module",
+          shortCircuit: true,
+          source: transformSync(readFileSync(fileURLToPath(url), "utf8"), {
+            filename: fileURLToPath(url),
+            jsc: { parser: { syntax: "typescript", tsx: true }, transform: { react: { runtime: "automatic" } } },
+            module: { type: "es6" },
+          }).code,
+        };
+      }
+      return nextLoad(url, context);
+    },
+  });
+
+  const { TimeBar } = await import("../src/components/executive/time-bar.tsx");
+  const { PipelineSection } = await import("../src/components/executive/pipeline-section.tsx");
+  const { InsightsSection, FinanceRoadmapCard } = await import("../src/components/executive/insights-section.tsx");
+
+  const timeHtml = renderToStaticMarkup(
+    createElement(TimeBar, {
+      preset: "custom",
+      clay: "all",
+      customFrom: { date: "2026-12-02", hour: "08", minute: "00" },
+      customTo: { date: "2026-12-02", hour: "12", minute: "00" },
+      rangeMeta: {
+        preset: "custom",
+        from: "2026-12-02T08:00:00+07:00",
+        to: "2026-12-02T12:00:59.999+07:00",
+        previousFrom: "2026-12-01T08:00:00+07:00",
+        previousTo: "2026-12-01T12:00:59.999+07:00",
+        timeMode: "intraday",
+        intradayFallbackStages: ["pressing", "glazing"],
+      },
+      loading: false,
+      onPresetChange() {},
+      onShift() {},
+      onClayChange() {},
+      onCustomFromChange() {},
+      onCustomToChange() {},
+      onApplyCustom() {},
+    }),
+  );
+  assert.match(timeHtml, /ชม\. \(00–23\)/);
+  assert.match(timeHtml, /เวลาที่บันทึกรายการ/);
+
+  const overview: ExecutiveOverviewResponse = {
+    meta: {
+      experimental: true,
+      notice: "ส่วนงานผู้บริหาร (รุ่นทดลอง)",
+      generatedAt: "2026-12-02T15:00:00+07:00",
+      clay: "all",
+      missingSqmItems: 0,
+      range: {
+        preset: "today",
+        from: "2026-12-02T00:00:00+07:00",
+        to: "2026-12-02T23:59:59.999+07:00",
+        previousFrom: "2026-12-01T00:00:00+07:00",
+        previousTo: "2026-12-01T23:59:59.999+07:00",
+        timeMode: "full-day",
+        intradayFallbackStages: [],
+      },
+    },
+    kpis: {
+      rawClayReceivedKg: { value: 1200, prev: 1000, deltaPct: 20 },
+      pressedPieces: { value: 500, sqm: 20, prev: 400, deltaPct: 25 },
+      qcPassedGood: { value: 450, aPlus: 450, sqm: 18, passRatePct: 95, prev: 400, deltaPct: 12.5 },
+      finishedDelivered: { value: 300, orderAllocated: 250, stockDispatched: 50, sqm: 12, prev: 200, deltaPct: 50 },
+    },
+    stages: {
+      rawClay: { unit: "kg", opening: 800, received: 1200, deducted: 0, transferred: 400, closing: 1600, liveBalance: 1600, sqm: null, comparison: { receivedPrev: 1000, receivedDeltaPct: 20, transferredPrev: 300, transferredDeltaPct: 33.3 }, breakdown: { adjustmentNetKg: 0, receiptDocs: 1, issueDocs: 1 }, gapNote: "ยังไม่มีการบันทึกสต็อกดินโม่แล้ว (กก.) — เริ่มนับเป็นแผ่นที่งานปั๊ม" },
+      pressing: { unit: "pieces", opening: 100, received: 500, deducted: 0, transferred: 300, closing: 300, liveBalance: 300, sqm: { opening: 4, received: 20, deducted: 0, transferred: 12, closing: 12, liveBalance: 12 }, comparison: { receivedPrev: 400, receivedDeltaPct: 25, transferredPrev: 250, transferredDeltaPct: 20 }, breakdown: { pressedOnly: 500, openingAdded: 0, toGlazing: 250, toKilnBreeze: 50, liveResting: 100, liveReady: 200 } },
+      glazing: { unit: "pieces", opening: 50, received: 250, deducted: 10, transferred: 200, closing: 90, liveBalance: 90, sqm: null, comparison: { receivedPrev: 200, receivedDeltaPct: 25, transferredPrev: 180, transferredDeltaPct: 11.1 }, breakdown: { issuedGross: 250, reversed: 0, pressingWaste: 6, glazingWaste: 4, glazedGood: 220, waitingGlaze: 20, waitingKiln: 70, waitingConfirmPieces: 0 } },
+      kiln: { unit: "pieces", opening: 0, received: 250, deducted: 0, transferred: 200, closing: 50, liveBalance: 50, sqm: null, comparison: { receivedPrev: 200, receivedDeltaPct: 25, transferredPrev: 200, transferredDeltaPct: 0 }, breakdown: { fromGlazing: 200, fromBreeze: 50, fromRepair: 0, breezeWaiting: 15, repairWaiting: 10, kilnStatus: { idle: 4, firing: 2, paused: 0, disabled: 2 } } },
+      qc: { unit: "pieces", opening: 0, received: 200, deducted: 20, transferred: 150, closing: 30, liveBalance: 30, sqm: null, comparison: { receivedPrev: 200, receivedDeltaPct: 0, transferredPrev: 150, transferredDeltaPct: 0 }, breakdown: { passedGood: 180, aPlus: 180, otherGrades: 0, waste: 10, underfired: 6, touchup: 4, toOrder: 100, toStock: 50, draftPieces: 0, passRatePct: 90, meshCompleted: 0, meshWaiting: 0 } },
+      finishedStock: { unit: "pieces", opening: 100, received: 50, deducted: 0, transferred: 50, closing: 100, liveBalance: 100, sqm: null, comparison: { receivedPrev: 50, receivedDeltaPct: 0, transferredPrev: 50, transferredDeltaPct: 0 }, breakdown: { fromQc: 50, opening: 0, adjustNet: 0, dispatched: 50 } },
+    },
+    drilldowns: { rawClay: [], pressing: [], glazing: [], kiln: [], qc: [], finishedStock: [] },
+    alerts: { wasteSummary: [], topDefects: [], openOrders: [] },
+    generalStock: { categories: [], lowStockItems: [], topMovements: [] },
+  };
+
+  const pipeHtml = renderToStaticMarkup(createElement(PipelineSection, { data: overview }));
+  assert.match(pipeHtml, /ยกมาต้นช่วง/);
+  assert.match(pipeHtml, /ดินโม่แล้ว/);
+  assert.match(pipeHtml, /บรีสรอเข้าเตา/);
+  assert.match(pipeHtml, /งานซ่อมรอเผาซ้ำ/);
+
+  const insightsHtml = renderToStaticMarkup(createElement(InsightsSection, { data: overview }));
+  assert.match(insightsHtml, /สัดส่วนของเสียแต่ละขั้น/);
+  assert.match(insightsHtml, /สรุปคลังทั่วไปของโรงงาน/);
+
+  const financeHtml = renderToStaticMarkup(createElement(FinanceRoadmapCard));
+  assert.match(financeHtml, /เตรียมรองรับระยะถัดไป/);
+  assert.doesNotMatch(financeHtml, /<input/i);
+});

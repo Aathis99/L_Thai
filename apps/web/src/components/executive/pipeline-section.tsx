@@ -1,0 +1,554 @@
+"use client";
+
+import { memo, useDeferredValue, useMemo, useState } from "react";
+import {
+  formatDeltaBadge,
+  formatExecutiveDateTime24h,
+  formatKgWithTon,
+  formatNumber,
+  formatPiecesAndSqm,
+  type ExecutiveOverviewResponse,
+  type StageKey,
+  type StageMetric,
+} from "../../lib/executive";
+
+interface StageMeta {
+  key: StageKey;
+  step: number;
+  title: string;
+  subtitle: string;
+  receivedLabel: string;
+  deductedLabel: string;
+  transferredLabel: string;
+  closingLabel: string;
+}
+
+const STAGE_META: StageMeta[] = [
+  {
+    key: "rawClay",
+    step: 1,
+    title: "วัตถุดิบดิน",
+    subtitle: "กองดินก่อนโม่ (กก. / ตัน)",
+    receivedLabel: "+ รับเข้า",
+    deductedLabel: "± ปรับยอด",
+    transferredLabel: "− เบิกเข้าโม่",
+    closingLabel: "= คงเหลือ",
+  },
+  {
+    key: "pressing",
+    step: 2,
+    title: "งานปั๊ม & สต็อกดินปั๊ม",
+    subtitle: "แผ่นปั๊ม (พักรอ / พร้อมเบิก)",
+    receivedLabel: "+ ปั๊มได้ / ยกยอด",
+    deductedLabel: "± ปรับยอด",
+    transferredLabel: "− เบิกชุบ / บรีส",
+    closingLabel: "= คงเหลือ",
+  },
+  {
+    key: "glazing",
+    step: 3,
+    title: "งานชุบเคลือบ",
+    subtitle: "รับจากปั๊ม → ชุบ → รอเข้าเตา",
+    receivedLabel: "+ รับเข้าชุบ",
+    deductedLabel: "− เสียปั๊ม / ชุบ",
+    transferredLabel: "− ส่งเข้าเตา",
+    closingLabel: "= รอชุบ / รอเผา",
+  },
+  {
+    key: "kiln",
+    step: 4,
+    title: "งานเตาเผา",
+    subtitle: "เข้าเตา → กำลังเผา → ออกเตา",
+    receivedLabel: "+ เข้าเตาเผา",
+    deductedLabel: "หักเสีย (คัดที่ QC)",
+    transferredLabel: "− เอาออกจากเตา",
+    closingLabel: "= กำลังเผาในเตา",
+  },
+  {
+    key: "qc",
+    step: 5,
+    title: "ตรวจสอบคุณภาพ (QC)",
+    subtitle: "ออกเตา → คัดเกรด → จัดสรร",
+    receivedLabel: "+ ออกเตารอคัด",
+    deductedLabel: "− เสีย / ส่งซ่อม",
+    transferredLabel: "− ออเดอร์ / สต็อก",
+    closingLabel: "= รอคัด / รอจัดสรร",
+  },
+  {
+    key: "finishedStock",
+    step: 6,
+    title: "สต็อกสินค้าสำเร็จ",
+    subtitle: "กระเบื้องพร้อมเบิกจ่าย",
+    receivedLabel: "+ รับจาก QC / ยกมา",
+    deductedLabel: "± ปรับยอด",
+    transferredLabel: "− เบิกจ่ายออก",
+    closingLabel: "= คงเหลือพร้อมขาย",
+  },
+];
+
+function formatStageValue(
+  stage: StageMetric,
+  field: "opening" | "received" | "deducted" | "transferred" | "closing" | "liveBalance",
+): { primary: string; secondary: string | null } {
+  const val = stage[field];
+  if (stage.unit === "kg") return formatKgWithTon(val);
+  return formatPiecesAndSqm(val, stage.sqm ? stage.sqm[field] : null);
+}
+
+function DeltaPill({ deltaPct }: { deltaPct: number | null }) {
+  const badge = formatDeltaBadge(deltaPct);
+  return (
+    <span className={`exec-delta ${badge.direction}`}>
+      {badge.direction === "up" ? (
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+          <polyline points="18 15 12 9 6 15" />
+        </svg>
+      ) : badge.direction === "down" ? (
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" aria-hidden="true">
+          <polyline points="6 9 12 15 18 9" />
+        </svg>
+      ) : null}
+      <span>{badge.label}</span>
+    </span>
+  );
+}
+
+function StageDrilldownContent({
+  stageKey,
+  data,
+  query,
+}: {
+  stageKey: StageKey;
+  data: ExecutiveOverviewResponse;
+  query: string;
+}) {
+  const q = query.trim().toLowerCase();
+
+  if (stageKey === "rawClay") {
+    const rows = data.drilldowns.rawClay.filter(
+      (r) => !q || r.supplierName.toLowerCase().includes(q) || r.clay.toLowerCase().includes(q),
+    );
+    if (!rows.length) return <p className="exec-empty">ไม่มีรายการวัตถุดิบดินที่ตรงเงื่อนไข</p>;
+    return (
+      <div className="exec-table-wrap">
+        <table className="exec-table">
+          <thead>
+            <tr>
+              <th>ประเภทดิน</th>
+              <th>ผู้ขาย</th>
+              <th className="num">ยกมา (กก.)</th>
+              <th className="num">รับเข้า (กก.)</th>
+              <th className="num">ปรับยอดสุทธิ</th>
+              <th className="num">เบิกเข้าโม่</th>
+              <th className="num">คงเหลือปลายช่วง</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <td>{r.clay}</td>
+                <td>{r.supplierName}</td>
+                <td className="num">{formatNumber(r.openingKg)}</td>
+                <td className="num positive">+{formatNumber(r.receivedKg)}</td>
+                <td className="num">{r.adjustmentNetKg >= 0 ? `+${formatNumber(r.adjustmentNetKg)}` : formatNumber(r.adjustmentNetKg)}</td>
+                <td className="num">{formatNumber(r.issuedKg)}</td>
+                <td className="num strong">{formatNumber(r.closingKg)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  if (stageKey === "pressing") {
+    const rows = data.drilldowns.pressing.filter(
+      (r) => !q || r.label.toLowerCase().includes(q) || r.clay.toLowerCase().includes(q),
+    );
+    if (!rows.length) return <p className="exec-empty">ไม่มีรายการงานปั๊มที่ตรงเงื่อนไข</p>;
+    return (
+      <div className="exec-table-wrap">
+        <table className="exec-table">
+          <thead>
+            <tr>
+              <th>แบบกระเบื้อง</th>
+              <th>ดิน</th>
+              <th className="num">ปั๊มได้ (แผ่น)</th>
+              <th className="num">ตร.ม.</th>
+              <th className="num">เบิกไปชุบ</th>
+              <th className="num">เบิกบรีสเข้าเตา</th>
+              <th className="num">กำลังพัก (ปัจจุบัน)</th>
+              <th className="num">พร้อมเบิก (ปัจจุบัน)</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <td>{r.label}</td>
+                <td>{r.clay}</td>
+                <td className="num positive">+{formatNumber(r.pressedPieces)}</td>
+                <td className="num">{r.sqmPressed > 0 ? formatNumber(r.sqmPressed) : "-"}</td>
+                <td className="num">{formatNumber(r.toGlazing)}</td>
+                <td className="num">{formatNumber(r.toKilnBreeze)}</td>
+                <td className="num">{formatNumber(r.liveResting)}</td>
+                <td className="num strong">{formatNumber(r.liveReady)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  if (stageKey === "glazing") {
+    const rows = data.drilldowns.glazing.filter(
+      (r) => !q || r.label.toLowerCase().includes(q) || r.colorName.toLowerCase().includes(q) || r.clay.toLowerCase().includes(q),
+    );
+    if (!rows.length) return <p className="exec-empty">ไม่มีรายการงานชุบเคลือบที่ตรงเงื่อนไข</p>;
+    return (
+      <div className="exec-table-wrap">
+        <table className="exec-table">
+          <thead>
+            <tr>
+              <th>แบบกระเบื้อง</th>
+              <th>ดิน</th>
+              <th>สี</th>
+              <th className="num">รับเข้าชุบ</th>
+              <th className="num">ชุบดี</th>
+              <th className="num">เสียปั๊ม</th>
+              <th className="num">เสียชุบ</th>
+              <th className="num">ส่งเข้าเตา</th>
+              <th className="num">คงเหลือปลายช่วง</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <td>{r.label}</td>
+                <td>{r.clay}</td>
+                <td>{r.colorName}</td>
+                <td className="num">{formatNumber(r.receivedPieces)}</td>
+                <td className="num positive">{formatNumber(r.glazedGood)}</td>
+                <td className="num negative">{formatNumber(r.pressingWaste)}</td>
+                <td className="num negative">{formatNumber(r.glazingWaste)}</td>
+                <td className="num">{formatNumber(r.toKiln)}</td>
+                <td className="num strong">{formatNumber(r.closingPieces)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  if (stageKey === "kiln") {
+    const rows = data.drilldowns.kiln.filter(
+      (r) => !q || r.kilnLabel.toLowerCase().includes(q) || String(r.roundId).includes(q),
+    );
+    if (!rows.length) return <p className="exec-empty">ไม่มีรอบเผาในช่วงเวลาที่เลือก</p>;
+    return (
+      <div className="exec-table-wrap">
+        <table className="exec-table">
+          <thead>
+            <tr>
+              <th>รอบเผา</th>
+              <th>เตา / ราง</th>
+              <th>เข้าเตา (24 ชม.)</th>
+              <th>เอาออก (24 ชม.)</th>
+              <th className="num">จำนวน (แผ่น)</th>
+              <th className="num">ตร.ม.</th>
+              <th>สถานะ</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <td>#{r.roundId}</td>
+                <td>{r.kilnLabel}</td>
+                <td>{formatExecutiveDateTime24h(r.startedAt)}</td>
+                <td>{r.unloadedAt ? formatExecutiveDateTime24h(r.unloadedAt) : "กำลังเผา"}</td>
+                <td className="num strong">{formatNumber(r.pieces)}</td>
+                <td className="num">{r.sqm > 0 ? formatNumber(r.sqm) : "-"}</td>
+                <td>
+                  <span className={`exec-pill ${r.status === "firing" ? "warn" : "ok"}`}>
+                    {r.status === "firing" ? "กำลังเผา" : "เอาออกแล้ว"}
+                  </span>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  if (stageKey === "qc") {
+    const rows = data.drilldowns.qc.filter(
+      (r) => !q || r.label.toLowerCase().includes(q) || r.colorName.toLowerCase().includes(q) || r.clay.toLowerCase().includes(q),
+    );
+    if (!rows.length) return <p className="exec-empty">ไม่มีรายการตรวจ QC ในช่วงเวลาที่เลือก</p>;
+    return (
+      <div className="exec-table-wrap">
+        <table className="exec-table">
+          <thead>
+            <tr>
+              <th>แบบกระเบื้อง</th>
+              <th>ดิน</th>
+              <th>สี</th>
+              <th className="num">ออกเตา</th>
+              <th className="num">คัดดี (A+/อื่น)</th>
+              <th className="num">เสียเตา</th>
+              <th className="num">ไม่สุก+แต้ม</th>
+              <th className="num">ออเดอร์</th>
+              <th className="num">เข้าสต็อก</th>
+              <th className="num">% ผ่าน</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((r) => (
+              <tr key={r.key}>
+                <td>{r.label}</td>
+                <td>{r.clay}</td>
+                <td>{r.colorName}</td>
+                <td className="num">{formatNumber(r.unloadedPieces)}</td>
+                <td className="num positive">{formatNumber(r.passedGood)}</td>
+                <td className="num negative">{formatNumber(r.waste)}</td>
+                <td className="num">{formatNumber(r.underfired + r.touchup)}</td>
+                <td className="num">{formatNumber(r.toOrder)}</td>
+                <td className="num">{formatNumber(r.toStock)}</td>
+                <td className="num strong">{r.passRatePct !== null ? `${r.passRatePct}%` : "-"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  const rows = data.drilldowns.finishedStock.filter(
+    (r) => !q || r.label.toLowerCase().includes(q) || r.colorName.toLowerCase().includes(q) || r.clay.toLowerCase().includes(q),
+  );
+  if (!rows.length) return <p className="exec-empty">ไม่มีรายการสต็อกสินค้าสำเร็จที่ตรงเงื่อนไข</p>;
+  return (
+    <div className="exec-table-wrap">
+      <table className="exec-table">
+        <thead>
+          <tr>
+            <th>แบบกระเบื้อง</th>
+            <th>ดิน</th>
+            <th>สี</th>
+            <th>เกรด</th>
+            <th className="num">ยกมา</th>
+            <th className="num">รับเข้า</th>
+            <th className="num">ปรับยอด</th>
+            <th className="num">เบิกออก</th>
+            <th className="num">คงเหลือปลายช่วง</th>
+          </tr>
+        </thead>
+        <tbody>
+          {rows.map((r) => (
+            <tr key={r.key}>
+              <td>{r.label}</td>
+              <td>{r.clay}</td>
+              <td>{r.colorName}</td>
+              <td>{r.grade}</td>
+              <td className="num">{formatNumber(r.opening)}</td>
+              <td className="num positive">+{formatNumber(r.received)}</td>
+              <td className="num">{r.adjustNet >= 0 ? `+${formatNumber(r.adjustNet)}` : formatNumber(r.adjustNet)}</td>
+              <td className="num">{formatNumber(r.dispatched)}</td>
+              <td className="num strong">{formatNumber(r.closing)}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+export const PipelineSection = memo(function PipelineSection({
+  data,
+}: {
+  data: ExecutiveOverviewResponse;
+}) {
+  const [expanded, setExpanded] = useState<StageKey | null>(null);
+  const [search, setSearch] = useState("");
+  const deferredSearch = useDeferredValue(search);
+
+  const stageSummaryHints = useMemo(() => {
+    const p = data.stages.pressing.breakdown;
+    const g = data.stages.glazing.breakdown;
+    const k = data.stages.kiln.breakdown;
+    const q = data.stages.qc.breakdown;
+    const f = data.stages.finishedStock.breakdown;
+    return {
+      rawClay: `ใบรับ ${formatNumber(data.stages.rawClay.breakdown.receiptDocs)} · ใบเบิกโม่ ${formatNumber(data.stages.rawClay.breakdown.issueDocs)}`,
+      pressing: `ส่งชุบ ${formatNumber(p.toGlazing)} · บรีสเข้าเตา ${formatNumber(p.toKilnBreeze)} · ปัจจุบันพัก ${formatNumber(p.liveResting)} / พร้อมเบิก ${formatNumber(p.liveReady)}`,
+      glazing: `ชุบดี ${formatNumber(g.glazedGood)} · เสียปั๊ม ${formatNumber(g.pressingWaste)} · เสียชุบ ${formatNumber(g.glazingWaste)}${g.waitingConfirmPieces > 0 ? ` · รอยืนยันรับ ${formatNumber(g.waitingConfirmPieces)}` : ""}`,
+      kiln: `จากชุบ ${formatNumber(k.fromGlazing)} · บรีส ${formatNumber(k.fromBreeze)} · ซ่อมเผาซ้ำ ${formatNumber(k.fromRepair)} · เตาว่าง ${k.kilnStatus.idle} / เผา ${k.kilnStatus.firing} / พัก ${k.kilnStatus.paused} / ปิด ${k.kilnStatus.disabled}`,
+      qc: `ผ่านดี ${formatNumber(q.passedGood)} (A+ ${formatNumber(q.aPlus)}${q.otherGrades > 0 ? `, อื่น ${formatNumber(q.otherGrades)}` : ""}) · ออเดอร์ ${formatNumber(q.toOrder)} · สต็อก ${formatNumber(q.toStock)}${q.draftPieces > 0 ? ` · ร่าง ${formatNumber(q.draftPieces)}` : ""}${q.meshWaiting > 0 ? ` · รอติดตาข่าย ${formatNumber(q.meshWaiting)}` : ""}`,
+      finishedStock: `จาก QC ${formatNumber(f.fromQc)}${f.opening > 0 ? ` · ยกยอด ${formatNumber(f.opening)}` : ""} · เบิกออก ${formatNumber(f.dispatched)}`,
+    } satisfies Record<StageKey, string>;
+  }, [data]);
+
+  const toggleStage = (key: StageKey) => {
+    setExpanded((prev) => (prev === key ? null : key));
+    setSearch("");
+  };
+
+  return (
+    <section className="exec-pipeline-section" aria-label="สายพานบัญชีปริมาณ 6 ขั้นตอน">
+      <div className="exec-section-head">
+        <div>
+          <h2>สายพานบัญชีปริมาณ 6 ขั้นตอน</h2>
+          <p className="exec-section-sub">
+            สมการเดียวกันทุกขั้น: <strong>ยกมาต้นช่วง + ได้มา − เสีย/ปรับ − ส่งต่อ = คงเหลือปลายช่วง</strong> (คลิกแต่ละขั้นเพื่อเจาะดูรายละเอียด)
+          </p>
+        </div>
+        {data.meta.missingSqmItems > 0 ? (
+          <span className="exec-pill neutral">
+            มี {data.meta.missingSqmItems} แบบกระเบื้องที่ยังไม่มีค่าแปลง ตร.ม.
+          </span>
+        ) : null}
+      </div>
+
+      <div className="exec-pipeline-list">
+        {STAGE_META.map((meta) => {
+          const stage = data.stages[meta.key];
+          const isOpen = expanded === meta.key;
+          const opening = formatStageValue(stage, "opening");
+          const received = formatStageValue(stage, "received");
+          const deducted = formatStageValue(stage, "deducted");
+          const transferred = formatStageValue(stage, "transferred");
+          const closing = formatStageValue(stage, "closing");
+          const live = formatStageValue(stage, "liveBalance");
+          const showLiveDiff = Math.abs(stage.liveBalance - stage.closing) > 0.0005;
+
+          return (
+            <div key={meta.key} className="exec-stage-wrap">
+              {meta.key === "kiln" ? (
+                <div className="exec-prekiln-strip" role="status">
+                  <span className="exec-prekiln-title">คิวรอเข้าเตาปัจจุบัน:</span>
+                  <span>
+                    จากชุบเคลือบ <strong>{formatNumber(data.stages.glazing.breakdown.waitingKiln)} แผ่น</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    บรีสรอเข้าเตา <strong>{formatNumber(data.stages.kiln.breakdown.breezeWaiting)} แผ่น</strong>
+                  </span>
+                  <span aria-hidden="true">·</span>
+                  <span>
+                    งานซ่อมรอเผาซ้ำ <strong>{formatNumber(data.stages.kiln.breakdown.repairWaiting)} แผ่น</strong>
+                  </span>
+                </div>
+              ) : null}
+
+              <article className={isOpen ? "exec-stage-card open" : "exec-stage-card"}>
+                <div className="exec-stage-top">
+                  <div className="exec-stage-title-wrap">
+                    <span className="exec-stage-num">{meta.step}</span>
+                    <div>
+                      <h3>{meta.title}</h3>
+                      <p className="exec-stage-sub">{meta.subtitle}</p>
+                    </div>
+                  </div>
+                  <div className="exec-stage-actions">
+                    <DeltaPill deltaPct={stage.comparison.receivedDeltaPct} />
+                    <button
+                      type="button"
+                      className="button secondary exec-drill-btn"
+                      aria-expanded={isOpen}
+                      onClick={() => toggleStage(meta.key)}
+                    >
+                      <span>{isOpen ? "ซ่อนรายละเอียด" : "ดูรายละเอียด"}</span>
+                      <svg
+                        width="16"
+                        height="16"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        aria-hidden="true"
+                        style={{ transform: isOpen ? "rotate(180deg)" : undefined }}
+                      >
+                        <polyline points="6 9 12 15 18 9" />
+                      </svg>
+                    </button>
+                  </div>
+                </div>
+
+                <div className="exec-equation-grid">
+                  <div className="exec-eq-cell">
+                    <span className="exec-eq-label">ยกมาต้นช่วง</span>
+                    <strong className="exec-eq-val">{opening.primary}</strong>
+                    {opening.secondary ? <span className="exec-eq-sub">{opening.secondary}</span> : null}
+                  </div>
+                  <div className="exec-eq-cell positive">
+                    <span className="exec-eq-label">{meta.receivedLabel}</span>
+                    <strong className="exec-eq-val">+{received.primary}</strong>
+                    {received.secondary ? <span className="exec-eq-sub">{received.secondary}</span> : null}
+                  </div>
+                  <div className="exec-eq-cell negative">
+                    <span className="exec-eq-label">{meta.deductedLabel}</span>
+                    <strong className="exec-eq-val">
+                      {stage.deducted === 0 ? "0" : stage.deducted > 0 ? `−${deducted.primary}` : `+${formatStageValue({ ...stage, deducted: Math.abs(stage.deducted) }, "deducted").primary}`}
+                    </strong>
+                    {deducted.secondary && stage.deducted !== 0 ? <span className="exec-eq-sub">{deducted.secondary}</span> : null}
+                  </div>
+                  <div className="exec-eq-cell transfer">
+                    <span className="exec-eq-label">{meta.transferredLabel}</span>
+                    <strong className="exec-eq-val">−{transferred.primary}</strong>
+                    {transferred.secondary ? <span className="exec-eq-sub">{transferred.secondary}</span> : null}
+                  </div>
+                  <div className="exec-eq-cell closing">
+                    <span className="exec-eq-label">{meta.closingLabel}</span>
+                    <strong className="exec-eq-val">{closing.primary}</strong>
+                    {closing.secondary ? <span className="exec-eq-sub">{closing.secondary}</span> : null}
+                    {showLiveDiff ? (
+                      <span className="exec-eq-live">ค้างปัจจุบัน: {live.primary}</span>
+                    ) : null}
+                  </div>
+                </div>
+
+                <div className="exec-stage-hint">{stageSummaryHints[meta.key]}</div>
+
+                {isOpen ? (
+                  <div className="exec-drilldown">
+                    <div className="exec-drilldown-head">
+                      <label className="exec-search-field">
+                        <span className="sr-only">ค้นหาในรายละเอียดขั้น {meta.title}</span>
+                        <input
+                          type="search"
+                          value={search}
+                          onChange={(e) => setSearch(e.target.value)}
+                          placeholder={`ค้นหาใน${meta.title}...`}
+                        />
+                      </label>
+                    </div>
+                    <StageDrilldownContent stageKey={meta.key} data={data} query={deferredSearch} />
+                  </div>
+                ) : null}
+              </article>
+
+              {meta.key === "rawClay" ? (
+                <div className="exec-gap-divider" role="note">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10" />
+                    <line x1="12" y1="8" x2="12" y2="12" />
+                    <line x1="12" y1="16" x2="12.01" y2="16" />
+                  </svg>
+                  <span>
+                    <strong>รอยต่อโม่ดิน → ปั๊ม:</strong> เบิกวัตถุดิบดินเข้าโม่{" "}
+                    <strong>{formatKgWithTon(data.stages.rawClay.transferred).primary}</strong> ⇢{" "}
+                    {data.stages.rawClay.gapNote ?? "ยังไม่มีการบันทึกสต็อกดินโม่แล้ว (กก.) — เริ่มนับเป็นแผ่นที่งานปั๊ม"}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+});
