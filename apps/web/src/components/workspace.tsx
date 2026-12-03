@@ -15,6 +15,7 @@ import PressingPanel from "./pressing/panel";
 import RecordTable from "./record-table";
 import StockPanel from "./stock/panel";
 import RawClayPanel from "./raw-clay/panel";
+import ExecutivePanel from "./executive/panel";
 import { visibleCategoryTabs } from "../lib/category";
 import {
   defaultCollapsedNavGroups,
@@ -38,10 +39,11 @@ import {
   type View,
 } from "../lib/types";
 
-type WorkspaceView = View | "pressing" | "category" | "glazing" | "firing" | "qc" | "stock" | "raw-clay";
-const workspaceViews: WorkspaceView[] = [...views, "category", "raw-clay", "stock", "pressing", "glazing", "firing", "qc"];
+type WorkspaceView = View | "executive" | "pressing" | "category" | "glazing" | "firing" | "qc" | "stock" | "raw-clay";
+const workspaceViews: WorkspaceView[] = ["executive", ...views, "category", "raw-clay", "stock", "pressing", "glazing", "firing", "qc"];
 
 const navGroups: { id: NavGroupId; title: string; views: WorkspaceView[] }[] = [
+  { id: "executive", title: "สำหรับผู้บริหาร", views: ["executive"] },
   { id: "production", title: "สายการผลิต", views: ["raw-clay", "pressing", "glazing", "firing", "qc", "stock"] },
   { id: "master", title: "ข้อมูลหลัก", views: ["category"] },
   { id: "people", title: "บุคลากรและระบบ", views: ["employees", "positions", "roles", "users", "audit"] },
@@ -57,6 +59,8 @@ function groupForView(target: WorkspaceView | null): NavGroupId | null {
 function NavIcon({ name, size = 18 }: { name: WorkspaceView | "factory" | "logout" | "search" | "active"; size?: number }) {
   const props = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
   switch (name) {
+    case "executive":
+      return <svg {...props}><path d="M3 3v18h18" /><path d="M7 15l4-4 3 3 5-6" /><circle cx="19" cy="8" r="1.5" /></svg>;
     case "raw-clay":
       return <svg {...props}><path d="M3 17h18l-2-9H5l-2 9Z" /><path d="M8 8V6a4 4 0 0 1 8 0v2" /><path d="M2 20h20" /></svg>;
     case "pressing":
@@ -93,6 +97,7 @@ function NavIcon({ name, size = 18 }: { name: WorkspaceView | "factory" | "logou
 }
 
 function canOpenView(user: SessionUser, view: WorkspaceView) {
+  if (view === "executive") return user.permissions.includes("executive.read");
   if (view === "raw-clay") return user.permissions.includes("raw_clay.read");
   if (view === "pressing") return canOpenPressing(user.permissions);
   if (view === "category") return visibleCategoryTabs(user.permissions).length > 0;
@@ -102,6 +107,7 @@ function canOpenView(user: SessionUser, view: WorkspaceView) {
 }
 
 function workspaceLabel(view: WorkspaceView | null) {
+  if (view === "executive") return "ภาพรวมผู้บริหาร";
   if (view === "raw-clay") return "รับดินและวัตถุดิบ";
   if (view === "pressing") return "งานปั๊ม";
   if (view === "category") return "หมวดหมู่";
@@ -139,6 +145,7 @@ export default function Workspace() {
   const [dialog, setDialog] = useState<DialogState | null>(null);
   const [error, setError] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<CollapsedNavGroups>({
+    executive: false,
     production: false,
     master: false,
     people: false,
@@ -238,7 +245,8 @@ export default function Workspace() {
   }, [boot]);
   useEffect(() => {
     if (mode !== "workspace" || !user || sidebarReady) return;
-    const hasProduction = navGroups[0].views.some((candidate) => canOpenView(user, candidate));
+    const prodGroup = navGroups.find((g) => g.id === "production");
+    const hasProduction = prodGroup ? prodGroup.views.some((candidate) => canOpenView(user, candidate)) : false;
     const fallback = defaultCollapsedNavGroups(groupForView(view), hasProduction);
     let stored: string | null = null;
     try {
@@ -357,12 +365,13 @@ export default function Workspace() {
       />
     );
   const can = (permission: string) => user.permissions.includes(permission);
+  const showExecutive = canOpenView(user, "executive");
   const showPressing = canOpenPressing(user.permissions);
   const showCategory = canOpenView(user, "category");
   const showFinishing = canOpenView(user, "glazing");
   const showStock = canOpenView(user, "stock");
-  const showFactoryNav = showPressing || showCategory || showFinishing || showStock || canOpenView(user, "raw-clay");
-  const recordView = view === "pressing" || view === "category" || view === "glazing" ||
+  const showFactoryNav = showExecutive || showPressing || showCategory || showFinishing || showStock || canOpenView(user, "raw-clay");
+  const recordView = view === "executive" || view === "pressing" || view === "category" || view === "glazing" ||
     view === "firing" || view === "qc" || view === "stock" || view === "raw-clay" ? null : view;
   const current = records.employees.filter((employee) => !employee.archived);
   const active = current.filter((employee) => employee.active);
@@ -444,6 +453,7 @@ export default function Workspace() {
                           <NavIcon name={candidate} />
                         </span>
                         {workspaceLabel(candidate)}
+                        {candidate === "executive" && <small className="nav-beta-pill">ทดลอง</small>}
                         {candidate === "employees" && <small>{current.length}</small>}
                       </button>
                     ))}
@@ -512,6 +522,7 @@ export default function Workspace() {
             </div>
           </header>
           <main className="main">
+            {view !== "executive" && (
             <div className="page-head">
               <div>
                 {(recordView || !view) && <p className="eyebrow">PEOPLE &amp; ACCESS</p>}
@@ -537,6 +548,7 @@ export default function Workspace() {
                   </button>
                 )}
             </div>
+            )}
             {error && (
               <InlineAlert
                 tone="error"
@@ -618,6 +630,7 @@ export default function Workspace() {
                 detail="ตำแหน่งงานบอกว่าทำหน้าที่อะไร ส่วนบทบาทกำหนดสิทธิ์ที่ใช้ในโปรแกรม การเปลี่ยนสิทธิ์มีผลทันที"
               />
             )}
+            {view === "executive" && showExecutive && <ExecutivePanel api={api} />}
             {view === "pressing" && showPressing && (
               <PressingPanel api={api} user={user} />
             )}

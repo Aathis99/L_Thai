@@ -122,11 +122,7 @@ export default function ExecutivePanel({ api }: { api: Api }) {
   const handleApplyCustom = useCallback(() => {
     const next = buildCustomRange(customFrom, customTo);
     if (Date.parse(next.from) > Date.parse(next.to)) {
-      toast({
-        tone: "warning",
-        title: "ช่วงเวลาไม่ถูกต้อง",
-        detail: "วันเวลาเริ่มต้นต้องไม่ช้ากว่าวันเวลาสิ้นสุด",
-      });
+      toast.warning("ช่วงเวลาไม่ถูกต้อง", "วันเวลาเริ่มต้นต้องไม่ช้ากว่าวันเวลาสิ้นสุด");
       return;
     }
     setAppliedRange({ preset: "custom", ...next });
@@ -146,11 +142,7 @@ export default function ExecutivePanel({ api }: { api: Api }) {
     link.click();
     link.remove();
     URL.revokeObjectURL(url);
-    toast({
-      tone: "success",
-      title: "ส่งออกไฟล์ CSV เรียบร้อยแล้ว",
-      detail: `บันทึกไฟล์ ${filename} (เปิดด้วย Excel รองรับภาษาไทยทันที)`,
-    });
+    toast.success("ส่งออกไฟล์ CSV เรียบร้อยแล้ว", `บันทึกไฟล์ ${filename} (เปิดด้วย Excel รองรับภาษาไทยทันที)`);
   }, [data, toast]);
 
   const rawClayKpi = data ? formatKgWithTon(data.kpis.rawClayReceivedKg.value) : null;
