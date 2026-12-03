@@ -1,5 +1,9 @@
 import { fail } from '../auth.js';
 
+export const executivePermissions = {
+  'executive.read': 'ดูภาพรวมผู้บริหาร (รุ่นทดลอง)',
+} as const;
+
 export type ExecutivePreset = 'today' | 'week' | 'month' | 'quarter' | 'year' | 'custom';
 export type TimeMode = 'full-day' | 'intraday';
 export type IntradayFallbackStage = 'pressing' | 'glazing';

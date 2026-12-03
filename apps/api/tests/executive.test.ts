@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
-import { test } from 'node:test';
+import { randomUUID } from 'node:crypto';
+import { test, type TestContext } from 'node:test';
+import pg from 'pg';
+import { createApplication } from '../src/app.js';
+import { migrate } from '../src/database.js';
 import { resolveExecutiveRange } from '../src/executive/time.js';
 import { executivePermissions } from '../src/executive/routes.js';
 import {
@@ -426,4 +430,185 @@ test('computeExecutiveOverview applies hybrid full-day vs intraday timestamps fo
   const intradayRes = computeExecutiveOverview(input, intraday, 'all', now);
   assert.equal(intradayRes.kpis.pressedPieces.value, 80); // matched by recordedAt 10:00!
   assert.equal(intradayRes.stages.pressing.opening, 0);
+});
+
+const databaseUrl = process.env.DATABASE_URL;
+
+async function apiFixture(t: TestContext) {
+  assert.ok(databaseUrl, 'DATABASE_URL is required for executive integration tests');
+  const schema = `exec_test_${randomUUID().replaceAll('-', '')}`;
+  const control = new pg.Pool({ connectionString: databaseUrl });
+  await control.query(`CREATE SCHEMA ${schema}`);
+  const pool = new pg.Pool({ connectionString: databaseUrl, options: `-c search_path=${schema}` });
+  const { server } = createApplication(pool);
+  t.after(async () => {
+    if (server.listening) await new Promise<void>((resolve) => server.close(() => resolve()));
+    await pool.end();
+    await control.query(`DROP SCHEMA ${schema} CASCADE`);
+    await control.end();
+  });
+  await migrate(pool);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert.ok(address && typeof address !== 'string');
+  const base = `http://127.0.0.1:${address.port}/api`;
+
+  async function call(path: string, method = 'GET', data?: unknown, cookie = '') {
+    const response = await fetch(base + path, {
+      method,
+      headers: { 'Content-Type': 'application/json', cookie },
+      body: data === undefined ? undefined : JSON.stringify(data),
+    });
+    return {
+      status: response.status,
+      body: (await response.json()) as any,
+      cookie: response.headers.get('set-cookie')?.split(';')[0] || '',
+    };
+  }
+
+  const password = 'test-password-long-enough';
+  assert.equal((await call('/setup', 'POST', { username: 'admin', name: 'ผู้ดูแล', password })).status, 201);
+  async function login(username: string) {
+    const response = await call('/login', 'POST', { username, password });
+    assert.equal(response.status, 200);
+    return response.cookie;
+  }
+  return { pool, call, password, login, admin: await login('admin') };
+}
+
+test('GET /api/executive/overview enforces 401/403, allows executive.read-only without PII leakage, and reconciles live DB data', async (t) => {
+  if (!databaseUrl) {
+    t.skip('DATABASE_URL not set');
+    return;
+  }
+  const { pool, call, password, login, admin } = await apiFixture(t);
+
+  // Create an employee with PII that must NEVER appear in executive response
+  const empRes = await call('/employees', 'POST', {
+    code: 'EMP-EXEC-1',
+    prefix: 'นาย',
+    first_name: 'สมชาย',
+    last_name: 'ทดลอง',
+    department: 'ผลิต',
+    phone: '0891234567',
+    social_security_number: '1100100100101',
+    taxpayer_id: '1100100100102',
+    active: true,
+  }, admin);
+  assert.equal(empRes.status, 201);
+
+  // Create viewer role without executive.read and exec-only role with ONLY executive.read
+  const plainRole = await call('/roles', 'POST', { name: 'ดูพนักงาน', permissions: ['employees.read'] }, admin);
+  assert.equal(plainRole.status, 201);
+  assert.equal((await call('/users', 'POST', { username: 'plain', name: 'ทั่วไป', role_id: plainRole.body.id, password }, admin)).status, 201);
+  const plainCookie = await login('plain');
+
+  const execRole = await call('/roles', 'POST', { name: 'ผู้บริหาร', permissions: ['executive.read'] }, admin);
+  assert.equal(execRole.status, 201);
+  assert.equal((await call('/users', 'POST', { username: 'boss', name: 'ผู้บริหาร', role_id: execRole.body.id, password }, admin)).status, 201);
+  const bossCookie = await login('boss');
+
+  assert.equal((await call('/executive/overview')).status, 401);
+  assert.equal((await call('/executive/overview', 'GET', undefined, plainCookie)).status, 403);
+
+  // Seed real DB records across raw clay, pressing, glazing, kiln, QC, finished stock, and general stock
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Bangkok' });
+  const nowIso = `${today}T10:00:00+07:00`;
+
+  // 1. Raw clay supplier + receipt (1200 kg RED) + issue (400 kg RED)
+  const supRow = await pool.query(`INSERT INTO raw_clay_suppliers(name) VALUES('บ่อดินทดสอบ') RETURNING id`);
+  const supplierId = supRow.rows[0].id;
+  const clayTypes = (await pool.query("SELECT id, code FROM clay_types")).rows;
+  const redClayTypeId = clayTypes.find((r) => r.code === 'RED')!.id;
+  const doc1 = {
+    id: 1, number: 'RC-TEST-1', kind: 'receipt', status: 'confirmed', version: 1, sequence: 1, imageIds: [],
+    createdAt: nowIso, updatedAt: nowIso, actor: 'admin',
+    data: {
+      clayTypeId: redClayTypeId, clayColorId: null, supplierId, employeeId: empRes.body.id,
+      occurredAt: nowIso, billNumber: 'B-001', documentDate: today, tradeName: 'ดินแดง A', netKg: '1200.000', missingNote: 'ทดสอบ',
+    },
+  };
+  const doc2 = {
+    id: 2, number: 'RI-TEST-1', kind: 'issue', status: 'confirmed', version: 1, sequence: 2, imageIds: [],
+    createdAt: `${today}T10:30:00+07:00`, updatedAt: `${today}T10:30:00+07:00`, actor: 'admin',
+    data: {
+      clayTypeId: redClayTypeId, clayColorId: null, supplierId, employeeId: empRes.body.id,
+      occurredAt: `${today}T10:30:00+07:00`, quantityKg: '400.000',
+    },
+  };
+  await pool.query('INSERT INTO raw_clay_documents(id, document) VALUES(1, $1::jsonb), (2, $2::jsonb)', [JSON.stringify(doc1), JSON.stringify(doc2)]);
+  await pool.query('UPDATE raw_clay_state SET revision = 2 WHERE id = 1');
+
+  // 2. General stock item (low stock + movement in/out)
+  const cats = (await pool.query("SELECT id FROM stock_categories WHERE code='FUEL'")).rows;
+  const fuelCatId = cats[0].id;
+  const itemRes = await call('/stock/items', 'POST', {
+    category_id: fuelCatId,
+    name: 'น้ำมันดีเซลทดสอบ',
+    unit: 'ลิตร',
+    opening_quantity: 50,
+    min_quantity: 60,
+  }, admin);
+  assert.equal(itemRes.status, 201);
+
+  // 3. Pressing type + order + entry (200 pcs RED, 25 pcs/sqm)
+  const ptRes = await pool.query(
+    `INSERT INTO pressing_types(width, length, clay, name, pieces_per_rack, rest_days, destination, pieces_per_sqm, clay_type_id)
+     VALUES (10, 10, 'แดง', 'สี่เหลี่ยมทดสอบ', 20, 0, 'color', 25, $1) RETURNING id`,
+    [redClayTypeId],
+  );
+  const typeId = ptRes.rows[0].id;
+  const ordRes = await pool.query(
+    `INSERT INTO pressing_orders(type_id, target_pieces, purpose, customer_reference, customer_pieces, production_clay, clay_type_id, pieces_per_sqm)
+     VALUES ($1, 200, 'customer', 'OD-EXEC-1', 150, 'แดง', $2, 25) RETURNING id`,
+    [typeId, redClayTypeId],
+  );
+  const orderId = ordRes.rows[0].id;
+  const entryRes = await pool.query(
+    `INSERT INTO pressing_entries(request_id, order_id, pressed_on, employee_id, full_racks, loose_pieces, pieces, pieces_per_rack, rest_days, pieces_per_sqm, square_meters, recorded_by, recorded_at)
+     VALUES ($1, $2, $3, $4, 10, 0, 200, 20, 0, 25, 8, 1, $5) RETURNING id`,
+    [randomUUID(), orderId, today, empRes.body.id, `${today}T11:00:00+07:00`],
+  );
+  await pool.query(
+    `INSERT INTO pressing_stock_sources(type_id, entry_id, ready_on, destination, source_clay)
+     VALUES ($1, $2, $3, 'color', 'แดง')`,
+    [typeId, entryRes.rows[0].id, today],
+  );
+
+  // Query as executive.read-only user
+  const res = await call('/executive/overview?preset=today&clay=all', 'GET', undefined, bossCookie);
+  assert.equal(res.status, 200);
+  const serialized = JSON.stringify(res.body);
+  assert.equal(serialized.includes('1100100100101'), false);
+  assert.equal(serialized.includes('1100100100102'), false);
+  assert.equal(serialized.includes('0891234567'), false);
+
+  assert.equal(res.body.meta.experimental, true);
+  assert.equal(res.body.stages.rawClay.received, 1200);
+  assert.equal(res.body.stages.rawClay.transferred, 400);
+  assert.equal(res.body.stages.rawClay.closing, 800);
+  assert.equal(res.body.kpis.pressedPieces.value, 200);
+  assert.equal(res.body.stages.pressing.closing, 200);
+  assert.equal(res.body.alerts.openOrders.length, 1);
+  assert.equal(res.body.alerts.openOrders[0].reference, 'OD-EXEC-1');
+  assert.equal(res.body.generalStock.lowStockItems.length, 1);
+  assert.equal(res.body.generalStock.lowStockItems[0].name, 'น้ำมันดีเซลทดสอบ');
+
+  // Filter by clay=ขาว -> zero for RED data
+  const whiteRes = await call('/executive/overview?preset=today&clay=' + encodeURIComponent('ขาว'), 'GET', undefined, bossCookie);
+  assert.equal(whiteRes.status, 200);
+  assert.equal(whiteRes.body.stages.rawClay.received, 0);
+  assert.equal(whiteRes.body.kpis.pressedPieces.value, 0);
+
+  // Intraday custom query -> timeMode intraday + fallback notice
+  const intraRes = await call(
+    `/executive/overview?preset=custom&from=${encodeURIComponent(`${today}T08:00:00+07:00`)}&to=${encodeURIComponent(`${today}T12:00:59.999+07:00`)}`,
+    'GET',
+    undefined,
+    bossCookie,
+  );
+  assert.equal(intraRes.status, 200);
+  assert.equal(intraRes.body.meta.range.timeMode, 'intraday');
+  assert.deepEqual(intraRes.body.meta.range.intradayFallbackStages, ['pressing', 'glazing']);
+  assert.equal(intraRes.body.kpis.pressedPieces.value, 200);
 });

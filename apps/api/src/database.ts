@@ -1,6 +1,6 @@
 import {migrateRawClay,rawClayPermissions} from './raw-clay/schema.js';
 import {migrateStock,stockPermissions} from './stock/schema.js';
-import {executivePermissions} from './executive/routes.js';
+import {executivePermissions} from './executive/time.js';
 import pg from 'pg';
 import { migrateColorChart } from './color-chart/schema.js';
 import { migratePressing } from './pressing/schema.js';
