@@ -2,6 +2,16 @@
 
 อัปเดต: 3 ธันวาคม 2026
 
+## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ส่วนงานผู้บริหาร / ภาพรวมผู้บริหาร (รุ่นทดลอง 1.1)
+
+- ผู้ใช้ตรวจรับ **ภาพรวมผู้บริหาร (รุ่นทดลอง 1.1)** บนชุด Docker QA (`lthai-exec-qa`, พอร์ต `3196`) และสั่งนำขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) เมื่อ 3 ธันวาคม 2026: รวม `new_feature` (`e446fc4`) เข้า `main` แบบ `--no-ff` (`a9513d1`), ซิงก์ `main` กับ `new_feature` และ push ขึ้น GitHub (`origin/main` และ `origin/new_feature`) เรียบร้อยแล้ว
+- สำรองฐานหลักสดก่อน deploy ที่ `data/backups/executive-release-20261203-101331-810/lthai.dump` (SHA-256 `03243C024F0C8DB347E8ECFFA004563C81744195ACCFBC52810ED61673E7BE45`, `2,605,583` bytes, `520` entries) และเก็บสำรองก่อน QA ที่ `data/backups/executive-qa-20261203-082431-630/lthai.dump` ไว้นอก Git ไม่มีการ restore ฐาน QA ทับ `lthai` และไม่นำข้อมูลทดลองหรือบัญชี QA เข้าฐานหลัก
+- Build และ deploy `lthai-docker` (`api`, `web`) จาก `main` (`a9513d1`) บน `D:/LThai` ผ่านและ healthy ครบทั้ง 3 บริการ (`pg`, `api`, `web`):
+  - `GET http://127.0.0.1:3001/` ตอบ `200`, `/api/health` ตอบ `{"ok":true,"database":"postgresql"}`, `/api/executive/overview` ปฏิเสธผู้ไม่เข้าสู่ระบบ `401`
+  - ยืนยันฐาน `lthai` หลังเริ่มระบบ: ไม่มีตารางใหม่ (Read-Model ล้วน), มอบสิทธิ์ `executive.read` ให้ผู้ดูแลระบบ (`role_id=1`) อัตโนมัติ, ไม่มีบัญชีหรือรายการทดลอง (`qa_users=0`), และข้อมูลเดิมครบ 100% (`employees=37`, `colors=90`, `color_images=88`, `users=2`, เหลือเฉพาะฐาน `lthai`/`postgres`)
+- เก็บกวาดชุด QA เรียบร้อยแล้ว: ลบ container `lthai-exec-qa-qa-{web,api,pg}-1`, volume `lthai-exec-qa_exec_qa_pgdata`, network `lthai-exec-qa_default`, image `lthai-exec-qa-qa-{api,web}` และโฟลเดอร์ชั่วคราว `.qa/executive-overview` เหลือเฉพาะ `lthai-docker` เป็น stack เดียวของ LThai
+- ขั้นถัดไป: ใช้งาน **ภาพรวมผู้บริหาร (รุ่นทดลอง 1.1)** ได้ที่ `http://127.0.0.1:3001` → เมนู **`สำหรับผู้บริหาร` → `ภาพรวมผู้บริหาร`**; งานพัฒนาต่อยอดรอบถัดไปทั้งหมด (รวมโมดูลการเงิน/ต้นทุนระยะถัดไป) ทำบน branch `new_feature` (ซิงก์ตรงกับ `main` แล้ว) ใน worktree `d:\LThai-ag-fortest`
+
 ## พัฒนาและทดสอบบน Docker QA แล้วบน branch `new_feature` — ส่วนงานผู้บริหาร / ภาพรวมผู้บริหาร (รุ่นทดลอง 1.1)
 
 - ออกแบบและพัฒนาโมดูล **ภาพรวมผู้บริหาร (รุ่นทดลอง 1.1 / Experimental v1.1)** ครบทั้งฝั่งหลังบ้านและหน้าเว็บบน branch `new_feature` ตาม [เอกสารออกแบบ (อัปเดตรุ่นทดลอง 1.1 ส่วนที่ 8)](superpowers/specs/2026-12-02-executive-overview-design.md), [แผนพัฒนา](superpowers/plans/2026-12-02-executive-overview.md), [ADR 0014](adr/0014-executive-overview-read-model-and-time-semantics.md), [GLOSSARY.md](../GLOSSARY.md) และ [MASTER.md](../design-system/lthai/MASTER.md) โดยยังไม่แตะ `main` หรือฐานหลัก `lthai` และ **ระบุชัดเจนว่าเป็นตัวทดลองพร้อมปรับปรุงต่อยอดในอนาคต (รวมจุดเชื่อมระบบการเงิน/ต้นทุนระยะถัดไป)**:
