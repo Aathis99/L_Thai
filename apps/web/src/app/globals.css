@@ -4183,14 +4183,18 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    gap: 9px;
+    gap: 8px;
     min-height: 46px;
-    padding: 10px 22px;
-    font-size: 15.5px;
+    padding: 10px 18px;
+    font-size: 15px;
     font-weight: 700;
     border-radius: 10px;
     box-shadow: 0 3px 10px rgba(31, 94, 75, 0.22);
     letter-spacing: 0.01em;
+    white-space: nowrap;
+  }
+  .exec-export-icon {
+    flex-shrink: 0;
   }
   [data-theme="dark"] .exec-export-btn {
     box-shadow: 0 3px 12px rgba(0, 0, 0, 0.35);
@@ -4889,7 +4893,7 @@
       width: 100%;
     }
     .exec-export-btn {
-      flex: 1 1 auto;
+      flex: 0 0 auto;
     }
     .exec-kpi-grid,
     .exec-donuts-stack,

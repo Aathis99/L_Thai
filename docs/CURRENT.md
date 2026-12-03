@@ -2,6 +2,14 @@
 
 อัปเดต: 3 ธันวาคม 2026
 
+## ปรับปรุงบน branch `new_feature` (รอตรวจรับก่อนนำขึ้นระบบหลัก) — ปุ่มส่งออก Excel (CSV) หน้าภาพรวมผู้บริหาร
+
+- ปรับปุ่มส่งออกใน [panel.tsx](../apps/web/src/components/executive/panel.tsx) และสไตล์ [globals.css](../apps/web/src/app/globals.css) ตามข้อยุติ Q1–Q6 (แบบที่ 3 + ไอคอน Inline SVG สีเดียวตามธีมปุ่ม + คงการส่งออก `.csv` UTF-8 BOM เดิม + คงขนาดกะทัดรัดบนมือถือ):
+  - เปลี่ยนไอคอนลูกศรดาวน์โหลดเดิมเป็น **Inline Vector SVG ไอคอนไฟล์สเปรดชีต `X` + ลูกศรดาวน์โหลด** (`20×20px`, `aria-hidden="true"`, `.exec-export-icon`) และปรับข้อความปุ่มจาก `"ส่งออก CSV สรุปช่วงนี้"` เป็น **`"ส่งออก Excel (CSV)"`** พร้อม `title` อธิบายว่ารองรับภาษาไทยใน Excel ทันที
+  - ปรับ `.exec-export-btn` บนมือถือ (`≤ 720px`) เป็น `flex: 0 0 auto` + `white-space: nowrap` (คง `min-height: 46px`) ให้วางกะทัดรัดข้างปุ่ม `โหลดล่าสุด` โดยไม่ยืดเต็มแถว
+  - เพิ่มการทดสอบ SSR ใน [executive.test.ts](../apps/web/tests/executive.test.ts) และตรวจสดผ่านครบ: `npm run check` (`0 errors`), `npm run test --workspace=@lthai/web` (**160/160**), `npm run build --workspace=@lthai/web` (ผ่าน) โดยยังไม่แตะ `main`, ฐานหลัก `lthai`, หรือ `lthai-docker` (`3001`)
+- ขั้นถัดไป: รอผู้ใช้ตรวจรับความเรียบร้อยบน branch `new_feature` แล้วจึง commit / merge เข้า `main` และ rebuild `lthai-docker` (`3001`) เมื่อได้รับคำสั่งยืนยัน
+
 ## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ส่วนงานผู้บริหาร / ภาพรวมผู้บริหาร (รุ่นทดลอง 1.1)
 
 - ผู้ใช้ตรวจรับ **ภาพรวมผู้บริหาร (รุ่นทดลอง 1.1)** บนชุด Docker QA (`lthai-exec-qa`, พอร์ต `3196`) และสั่งนำขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) เมื่อ 3 ธันวาคม 2026: รวม `new_feature` (`e446fc4`) เข้า `main` แบบ `--no-ff` (`a9513d1`), ซิงก์ `main` กับ `new_feature` และ push ขึ้น GitHub (`origin/main` และ `origin/new_feature`) เรียบร้อยแล้ว
