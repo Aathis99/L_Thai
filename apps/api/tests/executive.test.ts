@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { resolveExecutiveRange } from '../src/executive/time.js';
 import { executivePermissions } from '../src/executive/routes.js';
+import {
+  computeDeltaPct,
+  computeExecutiveOverview,
+  normalizeExecutiveClay,
+  type ExecutiveOverviewInput,
+} from '../src/executive/metrics.js';
 
 test('executivePermissions defines read-only executive overview permission', () => {
   assert.deepEqual(Object.keys(executivePermissions), ['executive.read']);
@@ -83,4 +89,341 @@ test('resolveExecutiveRange rejects invalid presets, missing custom bounds, inve
     from: '2026-12-02T08:00:00Z',
     to: '2026-12-02T12:00:00Z',
   }), { status: 400 });
+});
+
+function emptyOverviewInput(): ExecutiveOverviewInput {
+  return {
+    clayTypes: [
+      { id: 1, code: 'WHITE', name: 'ดินขาว' },
+      { id: 2, code: 'COLORED', name: 'ดินสี' },
+      { id: 3, code: 'RED', name: 'ดินแดง' },
+      { id: 4, code: 'LATERITE', name: 'ศิลาแลง' },
+    ],
+    suppliers: [],
+    rawClayDocuments: [],
+    rawClayMerges: [],
+    pressingTypes: [],
+    pressingOrders: [],
+    pressingOpeningSources: [],
+    pressingEntries: [],
+    pressingAdjustments: [],
+    pressingIssueLines: [],
+    pressingReversalLines: [],
+    pressingIssuesMeta: [],
+    glazingBatches: [],
+    kilnState: {
+      version: 1,
+      nextId: 1,
+      items: [],
+      kilns: [
+        { id: 1, name: 'เตา 1', capacitySqm: 30, rails: 2, active: true },
+        { id: 2, name: 'เตา 2', capacitySqm: 30, rails: 2, active: true },
+        { id: 5, name: 'เตา 5', capacitySqm: 30, rails: 2, active: false },
+      ],
+      plans: [],
+      reservations: [],
+      rounds: [],
+      qcs: [],
+      repairReady: [],
+      allocations: [],
+      stockGrades: ['A+'],
+      railsReady: [],
+      qcDocuments: [],
+    },
+    kilnDebits: [],
+    legacyFiringRounds: [],
+    legacyFiringLoads: [],
+    legacyFiringQcs: [],
+    legacyFiringQcAllocations: [],
+    legacyFinishedStockReceipts: [],
+    meshEntries: [],
+    finishedStockMovements: [],
+    stockCategories: [],
+    stockItems: [],
+    stockMovements: [],
+  };
+}
+
+test('normalizeExecutiveClay maps legacy laterite and registry codes cleanly', () => {
+  assert.equal(normalizeExecutiveClay('จ้อ'), 'ศิลาแลง');
+  assert.equal(normalizeExecutiveClay('LATERITE'), 'ศิลาแลง');
+  assert.equal(normalizeExecutiveClay('RED'), 'แดง');
+  assert.equal(normalizeExecutiveClay('ดินแดง'), 'แดง');
+  assert.equal(normalizeExecutiveClay('WHITE'), 'ขาว');
+  assert.equal(normalizeExecutiveClay('COLORED'), 'สี');
+  assert.equal(normalizeExecutiveClay(null), null);
+});
+
+test('computeDeltaPct handles zero baselines cleanly without NaN or Infinity', () => {
+  assert.equal(computeDeltaPct(0, 0), 0);
+  assert.equal(computeDeltaPct(100, 0), null);
+  assert.equal(computeDeltaPct(112.5, 100), 12.5);
+  assert.equal(computeDeltaPct(96, 100), -4);
+});
+
+test('computeExecutiveOverview returns finite zeros on empty input with experimental meta', () => {
+  const now = new Date('2026-12-02T15:00:00+07:00');
+  const range = resolveExecutiveRange({ preset: 'today' }, now);
+  const result = computeExecutiveOverview(emptyOverviewInput(), range, 'all', now);
+
+  assert.equal(result.meta.experimental, true);
+  assert.match(result.meta.notice, /รุ่นทดลอง/);
+  assert.equal(result.kpis.rawClayReceivedKg.value, 0);
+  assert.equal(result.kpis.rawClayReceivedKg.deltaPct, 0);
+  assert.equal(result.kpis.qcPassedGood.passRatePct, null);
+  for (const stage of Object.values(result.stages)) {
+    assert.equal(stage.opening + stage.received - stage.deducted - stage.transferred, stage.closing);
+    assert.equal(Number.isFinite(stage.closing), true);
+  }
+});
+
+test('computeExecutiveOverview reconciles all 6 stages, cross-period reversals/adjustments, legacy grades, and clay filters', () => {
+  const now = new Date('2026-12-02T18:00:00+07:00');
+  const range = resolveExecutiveRange({ preset: 'today' }, now);
+  const input = emptyOverviewInput();
+
+  input.suppliers = [{ id: 10, name: 'บ่อดินลำปาง' }];
+  // Raw clay: Day 1 receive 1000kg RED, issue 200kg; Day 2 receive 500kg RED, issue 300kg, adjust counted 950kg (-50kg deducted)
+  input.rawClayDocuments = [
+    {
+      id: 1, number: 'RC-1', kind: 'receipt', status: 'confirmed', version: 1, sequence: 1, imageIds: [],
+      createdAt: '2026-12-01T09:00:00+07:00', updatedAt: '2026-12-01T09:00:00+07:00', actor: 'admin',
+      data: { clayTypeId: 3, clayColorId: null, supplierId: 10, occurredAt: '2026-12-01T09:00:00+07:00', netKg: '1000.000' },
+    },
+    {
+      id: 2, number: 'RI-1', kind: 'issue', status: 'confirmed', version: 1, sequence: 2, imageIds: [],
+      createdAt: '2026-12-01T11:00:00+07:00', updatedAt: '2026-12-01T11:00:00+07:00', actor: 'admin',
+      data: { clayTypeId: 3, clayColorId: null, supplierId: 10, occurredAt: '2026-12-01T11:00:00+07:00', quantityKg: '200.000' },
+    },
+    {
+      id: 3, number: 'RC-2', kind: 'receipt', status: 'confirmed', version: 1, sequence: 3, imageIds: [],
+      createdAt: '2026-12-02T09:00:00+07:00', updatedAt: '2026-12-02T09:00:00+07:00', actor: 'admin',
+      data: { clayTypeId: 3, clayColorId: null, supplierId: 10, occurredAt: '2026-12-02T09:00:00+07:00', netKg: '500.000' },
+    },
+    {
+      id: 4, number: 'RI-2', kind: 'issue', status: 'confirmed', version: 1, sequence: 4, imageIds: [],
+      createdAt: '2026-12-02T10:00:00+07:00', updatedAt: '2026-12-02T10:00:00+07:00', actor: 'admin',
+      data: { clayTypeId: 3, clayColorId: null, supplierId: 10, occurredAt: '2026-12-02T10:00:00+07:00', quantityKg: '300.000' },
+    },
+    {
+      id: 5, number: 'RA-1', kind: 'adjustment', status: 'confirmed', version: 1, sequence: 5, imageIds: [],
+      createdAt: '2026-12-02T12:00:00+07:00', updatedAt: '2026-12-02T12:00:00+07:00', actor: 'admin',
+      data: { clayTypeId: 3, clayColorId: null, supplierId: 10, occurredAt: '2026-12-02T12:00:00+07:00', countedKg: '950.000' },
+    },
+  ];
+
+  // Pressing types: type 1 = RED (25 pcs/sqm), type 2 = legacy 'จ้อ' (no pieces_per_sqm)
+  input.pressingTypes = [
+    { id: 1, name: 'สี่เหลี่ยม 4x4', clay: 'แดง', piecesPerSqm: 25, destination: 'color' },
+    { id: 2, name: 'บรีสศิลาแลง', clay: 'จ้อ', piecesPerSqm: null, destination: 'kiln' },
+  ];
+  input.pressingOrders = [
+    {
+      id: 101, typeId: 1, clay: 'แดง', purpose: 'customer', customerReference: 'OD-101',
+      customerPieces: 150, targetPieces: 200, colorId: 1, colorName: 'เขียวไข่กา',
+      piecesPerSqm: 25, productName: 'กระเบื้อง 4x4', productCode: 'T-44', requiresMesh: true,
+    },
+    {
+      id: 102, typeId: 2, clay: 'จ้อ', purpose: 'stock', customerReference: null,
+      customerPieces: null, targetPieces: 100, colorId: null, colorName: null,
+      piecesPerSqm: null, productName: 'บรีส 2x2', productCode: 'B-22', requiresMesh: false,
+    },
+  ];
+  // Opening stock added ON Day 2 (should NOT inflate kpis.pressedPieces!)
+  input.pressingOpeningSources = [
+    { id: 1, typeId: 1, clay: 'แดง', asOf: '2026-12-02', openingPieces: 100, readyOn: '2026-12-01', readyConfirmed: true, readyConfirmedLater: false, piecesPerSqm: 25 },
+  ];
+  // Pressing entries: Day 1 = 300 pcs RED, Day 2 = 200 pcs RED + 50 pcs legacy 'จ้อ'
+  input.pressingEntries = [
+    { id: 1, sourceId: 2, orderId: 101, typeId: 1, clay: 'แดง', pressedOn: '2026-12-01', recordedAt: '2026-12-01T14:00:00+07:00', readyOn: '2026-12-02', pieces: 300, piecesPerSqm: 25 },
+    { id: 2, sourceId: 3, orderId: 101, typeId: 1, clay: 'แดง', pressedOn: '2026-12-02', recordedAt: '2026-12-02T09:30:00+07:00', readyOn: '2026-12-05', pieces: 200, piecesPerSqm: 25 },
+    { id: 3, sourceId: 4, orderId: 102, typeId: 2, clay: 'จ้อ', pressedOn: '2026-12-02', recordedAt: '2026-12-02T10:30:00+07:00', readyOn: '2026-12-02', pieces: 50, piecesPerSqm: null },
+  ];
+  // Post-movement adjustment on entry 1 (300 -> 280, delta = -20) on Day 2 (NO double-counting!)
+  input.pressingAdjustments = [
+    { id: 1, entryId: 1, typeId: 1, clay: 'แดง', previousPieces: 300, correctedPieces: 280, correctedAt: '2026-12-02T11:00:00+07:00', piecesPerSqm: 25 },
+  ];
+  // Issues: Day 1 issued 200 to glazing; Day 2 issued 150 to glazing + 40 breeze to kiln; Day 2 reversed 30 from Day 1's glazing issue!
+  input.pressingIssuesMeta = [
+    { id: 10, typeId: 1, orderId: 101, clay: 'แดง', destination: 'color', issuedAt: '2026-12-01T16:00:00+07:00', finishingReady: true, finishingConfirmedPieces: 200, piecesPerSqm: 25 },
+    { id: 11, typeId: 1, orderId: 101, clay: 'แดง', destination: 'color', issuedAt: '2026-12-02T10:00:00+07:00', finishingReady: false, finishingConfirmedPieces: null, piecesPerSqm: 25 },
+    { id: 12, typeId: 2, orderId: 102, clay: 'จ้อ', destination: 'kiln', issuedAt: '2026-12-02T11:00:00+07:00', finishingReady: true, finishingConfirmedPieces: 40, piecesPerSqm: null },
+  ];
+  input.pressingIssueLines = [
+    { id: 100, issueId: 10, sourceId: 2, pieces: 200 },
+    { id: 101, issueId: 11, sourceId: 1, pieces: 100 },
+    { id: 103, issueId: 11, sourceId: 2, pieces: 50 },
+    { id: 102, issueId: 12, sourceId: 4, pieces: 40 },
+  ];
+  input.pressingReversalLines = [
+    { issueId: 10, issueLineId: 100, sourceId: 2, pieces: 30, reversedAt: '2026-12-02T10:15:00+07:00' },
+  ];
+
+  // Glazing batch on Day 2: worked 170 pcs (10 pressing waste, 5 glazing waste, 155 good)
+  input.glazingBatches = [
+    {
+      id: 20, issueId: 10, orderId: 101, typeId: 1, clay: 'แดง', colorName: 'เขียวไข่กา',
+      workedOn: '2026-12-02', recordedAt: '2026-12-02T11:30:00+07:00',
+      pieces: 170, pressingWaste: 10, glazingWaste: 5, goodPieces: 155, piecesPerSqm: 25,
+    },
+  ];
+
+  // Kiln workflow: load 140 from glazing + 20 from breeze on Day 2, unload 140 on Day 2; 20 breeze still waiting!
+  input.kilnState.items = [
+    {
+      id: 'order:101', orderKey: 'order:101', reference: 'OD-101', name: 'T-44 · กระเบื้อง 4x4', clay: 'แดง', color: 'เขียวไข่กา',
+      purpose: 'customer', target: 150, rate: 25, ready: 155, readyOn: '2026-12-02', accepted: ['A+'], synthetic: false,
+      typeId: 1, colorId: 1, requiresMesh: true,
+    },
+    {
+      id: 'order:102', orderKey: 'order:102', reference: 'สั่งเก็บสต็อก #102', name: 'B-22 · บรีส 2x2', clay: 'ศิลาแลง', color: '',
+      purpose: 'stock', target: 100, rate: 0, ready: 40, readyOn: '2026-12-02', accepted: [], synthetic: false,
+      typeId: 2, colorId: null, requiresMesh: false,
+    },
+  ];
+  input.kilnState.reservations = [
+    { id: 1, planId: 1, sourceId: 'order:101', kilnId: 1, rail: 1, pieces: 140, status: 'loaded' },
+    { id: 2, planId: 2, sourceId: 'order:102', kilnId: 2, rail: 1, pieces: 20, status: 'loaded' },
+  ];
+  input.kilnDebits = [
+    { reservationId: 1, sourceId: 'order:101', issueId: 10, batchId: 20, pieces: 140, status: 'loaded' },
+    { reservationId: 2, sourceId: 'order:102', issueId: 12, batchId: null, pieces: 20, status: 'loaded' },
+  ];
+  input.kilnState.rounds = [
+    {
+      id: 50, kilnId: 1, rail: 1, startedAt: '2026-12-02T12:00:00+07:00', unloadedAt: '2026-12-02T15:00:00+07:00',
+      logs: [], loads: [{ id: 501, reservationId: 1, sourceId: 'order:101', pieces: 140, criteria: {} }],
+    },
+    {
+      id: 51, kilnId: 2, rail: 1, startedAt: '2026-12-02T13:00:00+07:00',
+      logs: [], loads: [{ id: 502, reservationId: 2, sourceId: 'order:102', pieces: 20, criteria: {} }],
+    },
+  ];
+  // QC confirmed at 15:30 on Day 2 (with A+: 110, A-: 10, waste: 10, underfired: 6, touchup: 4 => total 140)
+  input.kilnState.qcs = [
+    {
+      id: 601, loadId: 501, at: '2026-12-02T15:30:00+07:00',
+      counts: { 'A+': 110, 'A-': 10, B: 0, waste: 10, underfired: 6, touchup: 4 },
+      defects: [{ name: 'ร้าวหลัง', pieces: 7 }, { name: 'หัก', pieces: 3 }], note: '',
+    },
+  ];
+  // Allocations on Day 2: 90 to order, 20 to stock (leaves 10 good unallocated)
+  input.kilnState.allocations = [
+    { id: 701, qcId: 601, grade: 'A+', pieces: 90, destination: 'order', at: '2026-12-02T16:00:00+07:00' },
+    { id: 702, qcId: 601, grade: 'A+', pieces: 20, destination: 'stock', at: '2026-12-02T16:05:00+07:00' },
+  ];
+  // Mesh completed: 50 pcs out of 90 allocated -> 40 waiting mesh
+  input.meshEntries = [
+    { id: 1, orderId: 101, clay: 'แดง', pieces: 50, recordedAt: '2026-12-02T16:30:00+07:00' },
+  ];
+  // Finished stock movements: opening 30 on Day 1, out 15 on Day 2
+  input.finishedStockMovements = [
+    { id: 1, typeId: 1, clay: 'แดง', colorName: 'เขียวไข่กา', grade: 'A+', movementType: 'opening', piecesDelta: 30, occurredAt: '2026-12-01T10:00:00+07:00', piecesPerSqm: 25, label: 'T-44 · กระเบื้อง 4x4' },
+    { id: 2, typeId: 1, clay: 'แดง', colorName: 'เขียวไข่กา', grade: 'A+', movementType: 'out', piecesDelta: -15, occurredAt: '2026-12-02T17:00:00+07:00', piecesPerSqm: 25, label: 'T-44 · กระเบื้อง 4x4' },
+  ];
+
+  const allRes = computeExecutiveOverview(input, range, 'all', now);
+
+  // 1. Raw clay: opening 800, received 500, deducted 50, transferred 300, closing 950
+  assert.equal(allRes.stages.rawClay.opening, 800);
+  assert.equal(allRes.stages.rawClay.received, 500);
+  assert.equal(allRes.stages.rawClay.deducted, 50);
+  assert.equal(allRes.stages.rawClay.transferred, 300);
+  assert.equal(allRes.stages.rawClay.closing, 950);
+  assert.equal(allRes.stages.rawClay.liveBalance, 950);
+
+  // 2. Pressing: opening = 300 - 200 = 100; received = 200 + 50 + 100(opening) = 350; deducted = 20; transferred = (150-30) + 40 = 160; closing = 100 + 350 - 20 - 160 = 270
+  assert.equal(allRes.stages.pressing.opening, 100);
+  assert.equal(allRes.stages.pressing.received, 350);
+  assert.equal(allRes.stages.pressing.deducted, 20);
+  assert.equal(allRes.stages.pressing.transferred, 160);
+  assert.equal(allRes.stages.pressing.closing, 270);
+  assert.equal(allRes.stages.pressing.liveBalance, 270);
+  assert.equal(allRes.stages.pressing.breakdown.pressedOnly, 250);
+  assert.equal(allRes.stages.pressing.breakdown.openingAdded, 100);
+  // KPI pressedPieces excludes opening stock!
+  assert.equal(allRes.kpis.pressedPieces.value, 250);
+
+  // 3. Glazing handoff equality: Stage 2 toGlazing (120) === Stage 3 received (120)!
+  assert.equal(allRes.stages.pressing.breakdown.toGlazing, 120);
+  assert.equal(allRes.stages.glazing.received, 120);
+  assert.equal(allRes.stages.glazing.opening, 200);
+  assert.equal(allRes.stages.glazing.deducted, 15); // 10 pressing + 5 glazing
+  assert.equal(allRes.stages.glazing.transferred, 140);
+  assert.equal(allRes.stages.glazing.closing, 165); // 200 + 120 - 15 - 140
+  assert.equal(allRes.stages.glazing.breakdown.waitingConfirmPieces, 150);
+
+  // 4. Kiln: opening 0, received 160 (140 glazing + 20 breeze), transferred 140, closing 20; breezeWaiting = 20, repairWaiting = 10
+  assert.equal(allRes.stages.kiln.opening, 0);
+  assert.equal(allRes.stages.kiln.received, 160);
+  assert.equal(allRes.stages.kiln.transferred, 140);
+  assert.equal(allRes.stages.kiln.closing, 20);
+  assert.equal(allRes.stages.kiln.breakdown.breezeWaiting, 20);
+  assert.equal(allRes.stages.kiln.breakdown.repairWaiting, 10);
+
+  // 5. QC: received 140, deducted 20 (10 waste + 6 underfired + 4 touchup), transferred 110 (90 order + 20 stock), closing 10 (10 A- unallocated)
+  assert.equal(allRes.stages.qc.received, 140);
+  assert.equal(allRes.stages.qc.deducted, 20);
+  assert.equal(allRes.stages.qc.transferred, 110);
+  assert.equal(allRes.stages.qc.closing, 10);
+  assert.equal(allRes.stages.qc.breakdown.passedGood, 120);
+  assert.equal(allRes.stages.qc.breakdown.aPlus, 110);
+  assert.equal(allRes.stages.qc.breakdown.otherGrades, 10);
+  assert.equal(allRes.stages.qc.breakdown.meshCompleted, 50);
+  assert.equal(allRes.stages.qc.breakdown.meshWaiting, 40);
+  assert.equal(allRes.alerts.topDefects[0].name, 'ร้าวหลัง');
+  assert.equal(allRes.alerts.topDefects[0].pieces, 7);
+
+  // 6. Finished stock: opening 30, received 20, deducted 0, transferred 15, closing 35
+  assert.equal(allRes.stages.finishedStock.opening, 30);
+  assert.equal(allRes.stages.finishedStock.received, 20);
+  assert.equal(allRes.stages.finishedStock.transferred, 15);
+  assert.equal(allRes.stages.finishedStock.closing, 35);
+  // KPI #4 combines orderAllocated (90) + stockDispatched (15) = 105
+  assert.equal(allRes.kpis.finishedDelivered.value, 105);
+  assert.equal(allRes.kpis.finishedDelivered.orderAllocated, 90);
+  assert.equal(allRes.kpis.finishedDelivered.stockDispatched, 15);
+
+  // Every stage satisfies exact mass-balance conservation
+  for (const stage of Object.values(allRes.stages)) {
+    assert.equal(stage.opening + stage.received - stage.deducted - stage.transferred, stage.closing);
+  }
+
+  // Clay filter: 'ศิลาแลง' matches legacy 'จ้อ' records!
+  const lateriteRes = computeExecutiveOverview(input, range, 'ศิลาแลง', now);
+  assert.equal(lateriteRes.kpis.pressedPieces.value, 50);
+  assert.equal(lateriteRes.stages.kiln.received, 20);
+  assert.equal(lateriteRes.stages.kiln.breakdown.breezeWaiting, 20);
+  assert.equal(lateriteRes.stages.rawClay.received, 0);
+});
+
+test('computeExecutiveOverview applies hybrid full-day vs intraday timestamps for pressing and glazing', () => {
+  const now = new Date('2026-12-02T18:00:00+07:00');
+  const input = emptyOverviewInput();
+  input.pressingTypes = [{ id: 1, name: '4x4', clay: 'แดง', piecesPerSqm: 25, destination: 'color' }];
+  input.pressingOrders = [{
+    id: 1, typeId: 1, clay: 'แดง', purpose: 'stock', customerReference: null,
+    customerPieces: null, targetPieces: 100, colorId: null, colorName: null,
+    piecesPerSqm: 25, productName: '4x4', productCode: 'T1', requiresMesh: false,
+  }];
+  // Keyed on Dec 2 at 10:00 for work date Dec 1!
+  input.pressingEntries = [{
+    id: 1, sourceId: 1, orderId: 1, typeId: 1, clay: 'แดง',
+    pressedOn: '2026-12-01', recordedAt: '2026-12-02T10:00:00+07:00',
+    readyOn: '2026-12-02', pieces: 80, piecesPerSqm: 25,
+  }];
+
+  const fullDay = resolveExecutiveRange({ preset: 'today' }, now);
+  const fullDayRes = computeExecutiveOverview(input, fullDay, 'all', now);
+  assert.equal(fullDayRes.kpis.pressedPieces.value, 0); // attributed to Dec 1 (opening)
+  assert.equal(fullDayRes.stages.pressing.opening, 80);
+
+  const intraday = resolveExecutiveRange({
+    preset: 'custom',
+    from: '2026-12-02T08:00:00+07:00',
+    to: '2026-12-02T12:00:59.999+07:00',
+  }, now);
+  const intradayRes = computeExecutiveOverview(input, intraday, 'all', now);
+  assert.equal(intradayRes.kpis.pressedPieces.value, 80); // matched by recordedAt 10:00!
+  assert.equal(intradayRes.stages.pressing.opening, 0);
 });
