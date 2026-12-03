@@ -185,9 +185,41 @@ export interface GeneralStockTopMovement {
   currentQuantity: number;
 }
 
+export interface TrendBucket {
+  key: string;
+  label: string;
+  rawClayKg: number;
+  pressedPieces: number;
+  qcPassedPieces: number;
+  deliveredPieces: number;
+}
+
+export interface DonutSlice {
+  key: string;
+  label: string;
+  value: number;
+  pct: number;
+}
+
+export interface ExecutiveChartsPayload {
+  granularity: "hour" | "day" | "month";
+  trend: TrendBucket[];
+  qcQuality: {
+    total: number;
+    passRatePct: number | null;
+    slices: DonutSlice[];
+  };
+  clayMix: {
+    basis: "pressed" | "rawClay";
+    total: number;
+    slices: DonutSlice[];
+  };
+}
+
 export interface ExecutiveOverviewResponse {
   meta: {
     experimental: true;
+    version: "1.1";
     notice: string;
     generatedAt: string;
     clay: ExecutiveClayFilter;
@@ -208,6 +240,7 @@ export interface ExecutiveOverviewResponse {
     qcPassedGood: { value: number; aPlus: number; sqm: number; passRatePct: number | null; prev: number; deltaPct: number | null };
     finishedDelivered: { value: number; orderAllocated: number; stockDispatched: number; sqm: number; prev: number; deltaPct: number | null };
   };
+  charts: ExecutiveChartsPayload;
   stages: {
     rawClay: StageMetric<{ adjustmentNetKg: number; receiptDocs: number; issueDocs: number }>;
     pressing: StageMetric<{ pressedOnly: number; openingAdded: number; toGlazing: number; toKilnBreeze: number; liveResting: number; liveReady: number }>;
@@ -378,10 +411,23 @@ const thKgFormatter = new Intl.NumberFormat("th-TH", {
   maximumFractionDigits: 3,
 });
 
+const thTime24Formatter = new Intl.DateTimeFormat("th-TH", {
+  timeZone: "Asia/Bangkok",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
 export function formatExecutiveDateTime24h(iso: string): string {
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return iso;
   return thDateTime24Formatter.format(new Date(ms));
+}
+
+export function formatExecutiveTime24h(iso: string): string {
+  const ms = Date.parse(iso);
+  if (!Number.isFinite(ms)) return iso;
+  return thTime24Formatter.format(new Date(ms));
 }
 
 export function formatNumber(n: number): string {
@@ -440,7 +486,7 @@ function csvRow(cells: (string | number | null | undefined)[]): string {
 
 export function buildExecutiveCsv(data: ExecutiveOverviewResponse): string {
   const lines: string[] = [];
-  lines.push(csvRow(["รายงานภาพรวมผู้บริหาร LThai (รุ่นทดลอง)"]));
+  lines.push(csvRow(["รายงานภาพรวมผู้บริหาร LThai (รุ่นทดลอง 1.1)"]));
   lines.push(csvRow(["หมายเหตุ", data.meta.notice]));
   lines.push(csvRow(["ช่วงเวลาที่เลือก (24 ชม.)", `${formatExecutiveDateTime24h(data.meta.range.from)} - ${formatExecutiveDateTime24h(data.meta.range.to)}`]));
   lines.push(csvRow(["ช่วงเปรียบเทียบก่อนหน้า", `${formatExecutiveDateTime24h(data.meta.range.previousFrom)} - ${formatExecutiveDateTime24h(data.meta.range.previousTo)}`]));

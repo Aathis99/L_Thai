@@ -11,6 +11,24 @@ import {
 import { resolveExecutiveRange } from './time.js';
 
 const ALLOWED_CLAY_FILTERS = new Set<ExecutiveClayFilter>(['all', 'แดง', 'ขาว', 'ศิลาแลง', 'สี']);
+const CACHE_TTL_MS = 15_000;
+const CACHE_MAX_ENTRIES = 32;
+
+interface CacheEntry {
+  expiresAt: number;
+  data: ExecutiveOverviewResponse;
+}
+
+const overviewCacheByDb = new WeakMap<Db, Map<string, CacheEntry>>();
+
+function getDbCache(db: Db): Map<string, CacheEntry> {
+  let cache = overviewCacheByDb.get(db);
+  if (!cache) {
+    cache = new Map();
+    overviewCacheByDb.set(db, cache);
+  }
+  return cache;
+}
 
 function parseClayFilter(raw: unknown): ExecutiveClayFilter {
   if (raw === undefined || raw === null || String(raw).trim() === '') return 'all';
@@ -41,6 +59,16 @@ export async function readExecutiveOverview(
     now,
   );
   const clayFilter = parseClayFilter(query.clay);
+  const bypassCache = String(query.refresh ?? '') === '1' || String(query.refresh ?? '') === 'true';
+  const cacheKey = `${range.preset}|${range.from}|${range.to}|${clayFilter}`;
+  const cache = getDbCache(db);
+  const nowMs = now.getTime();
+  if (!bypassCache) {
+    const cached = cache.get(cacheKey);
+    if (cached && cached.expiresAt > nowMs) {
+      return cached.data;
+    }
+  }
 
   // Execute all read queries in parallel (zero client/server waterfalls, zero PII columns).
   const [
@@ -532,5 +560,11 @@ export async function readExecutiveOverview(
     })),
   };
 
-  return computeExecutiveOverview(input, range, clayFilter, now);
+  const computed = computeExecutiveOverview(input, range, clayFilter, now);
+  if (cache.size >= CACHE_MAX_ENTRIES) {
+    const oldestKey = cache.keys().next().value;
+    if (oldestKey !== undefined) cache.delete(oldestKey);
+  }
+  cache.set(cacheKey, { expiresAt: nowMs + CACHE_TTL_MS, data: computed });
+  return computed;
 }

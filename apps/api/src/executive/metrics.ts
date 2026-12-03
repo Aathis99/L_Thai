@@ -6,7 +6,38 @@ export type CanonicalClay = 'แดง' | 'ขาว' | 'ศิลาแลง' 
 export type ExecutiveClayFilter = 'all' | CanonicalClay;
 
 export const EXPERIMENTAL_NOTICE =
-  'ส่วนงานผู้บริหาร (รุ่นทดลอง) — สรุปปริมาณจากข้อมูลหน้างานจริง ใช้ทดลองใช้งานเพื่อปรับปรุงต่อยอดในอนาคต (ยังไม่รวมสต็อกดินโม่แล้วและข้อมูลการเงิน)';
+  'ส่วนงานผู้บริหาร (รุ่นทดลอง 1.1) — สรุปปริมาณจากข้อมูลหน้างานจริง ใช้ทดลองใช้งานและปรับปรุงต่อยอดในอนาคต (ยังไม่รวมสต็อกดินโม่แล้วและข้อมูลการเงิน)';
+
+export interface TrendBucket {
+  key: string;
+  label: string;
+  rawClayKg: number;
+  pressedPieces: number;
+  qcPassedPieces: number;
+  deliveredPieces: number;
+}
+
+export interface DonutSlice {
+  key: string;
+  label: string;
+  value: number;
+  pct: number;
+}
+
+export interface ExecutiveChartsPayload {
+  granularity: 'hour' | 'day' | 'month';
+  trend: TrendBucket[];
+  qcQuality: {
+    total: number;
+    passRatePct: number | null;
+    slices: DonutSlice[];
+  };
+  clayMix: {
+    basis: 'pressed' | 'rawClay';
+    total: number;
+    slices: DonutSlice[];
+  };
+}
 
 export interface StageSqm {
   opening: number;
@@ -187,6 +218,7 @@ export interface GeneralStockTopMovement {
 export interface ExecutiveOverviewResponse {
   meta: {
     experimental: true;
+    version: '1.1';
     notice: string;
     generatedAt: string;
     clay: ExecutiveClayFilter;
@@ -207,6 +239,7 @@ export interface ExecutiveOverviewResponse {
     qcPassedGood: { value: number; aPlus: number; sqm: number; passRatePct: number | null; prev: number; deltaPct: number | null };
     finishedDelivered: { value: number; orderAllocated: number; stockDispatched: number; sqm: number; prev: number; deltaPct: number | null };
   };
+  charts: ExecutiveChartsPayload;
   stages: {
     rawClay: StageMetric<{ adjustmentNetKg: number; receiptDocs: number; issueDocs: number }>;
     pressing: StageMetric<{ pressedOnly: number; openingAdded: number; toGlazing: number; toKilnBreeze: number; liveResting: number; liveReady: number }>;
@@ -1932,6 +1965,249 @@ function computeGeneralStockSummary(input: ExecutiveOverviewInput, win: PeriodWi
   };
 }
 
+const THAI_SHORT_MONTHS = ['ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.', 'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'] as const;
+const CANONICAL_CLAYS: CanonicalClay[] = ['แดง', 'ขาว', 'ศิลาแลง', 'สี'];
+const CLAY_LABELS: Record<CanonicalClay, string> = {
+  แดง: 'ดินแดง',
+  ขาว: 'ดินขาว',
+  ศิลาแลง: 'ศิลาแลง',
+  สี: 'ดินสี',
+};
+
+function computeChartsPayload(
+  input: ExecutiveOverviewInput,
+  win: PeriodWindow,
+  clayFilter: ExecutiveClayFilter,
+  qcBreakdown: { passedGood: number; waste: number; underfired: number; touchup: number; passRatePct: number | null },
+): ExecutiveChartsPayload {
+  const fromStart = bangkokDayStart(win.fromDay);
+  const toStart = bangkokDayStart(win.toDay);
+  const daySpan = Math.max(1, Math.round((toStart - fromStart) / (24 * 60 * 60 * 1000)) + 1);
+  const granularity: 'hour' | 'day' | 'month' =
+    win.fromDay === win.toDay ? 'hour' : daySpan <= 45 ? 'day' : 'month';
+
+  const trend: TrendBucket[] = [];
+  const bucketMap = new Map<string, TrendBucket>();
+
+  if (granularity === 'hour') {
+    for (let h = 0; h < 24; h++) {
+      const key = String(h).padStart(2, '0');
+      const bucket: TrendBucket = {
+        key,
+        label: `${key}:00`,
+        rawClayKg: 0,
+        pressedPieces: 0,
+        qcPassedPieces: 0,
+        deliveredPieces: 0,
+      };
+      trend.push(bucket);
+      bucketMap.set(key, bucket);
+    }
+  } else if (granularity === 'day') {
+    const [y0, m0, d0] = win.fromDay.split('-').map(Number);
+    for (let i = 0; i < daySpan; i++) {
+      const dt = new Date(Date.UTC(y0, m0 - 1, d0 + i));
+      const y = dt.getUTCFullYear();
+      const m = dt.getUTCMonth() + 1;
+      const d = dt.getUTCDate();
+      const key = `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+      const bucket: TrendBucket = {
+        key,
+        label: `${d} ${THAI_SHORT_MONTHS[m - 1]}`,
+        rawClayKg: 0,
+        pressedPieces: 0,
+        qcPassedPieces: 0,
+        deliveredPieces: 0,
+      };
+      trend.push(bucket);
+      bucketMap.set(key, bucket);
+    }
+  } else {
+    const [y0, m0] = win.fromDay.split('-').map(Number);
+    const [y1, m1] = win.toDay.split('-').map(Number);
+    const startIdx = y0 * 12 + (m0 - 1);
+    const endIdx = y1 * 12 + (m1 - 1);
+    for (let idx = startIdx; idx <= endIdx; idx++) {
+      const y = Math.floor(idx / 12);
+      const m = (idx % 12) + 1;
+      const key = `${y}-${String(m).padStart(2, '0')}`;
+      const bucket: TrendBucket = {
+        key,
+        label: `${THAI_SHORT_MONTHS[m - 1]}${y0 !== y1 ? ` ${String(y).slice(-2)}` : ''}`,
+        rawClayKg: 0,
+        pressedPieces: 0,
+        qcPassedPieces: 0,
+        deliveredPieces: 0,
+      };
+      trend.push(bucket);
+      bucketMap.set(key, bucket);
+    }
+  }
+
+  const bucketForTimestamp = (iso: string): TrendBucket | undefined => {
+    const ms = parseMs(iso);
+    if (!Number.isFinite(ms)) return undefined;
+    const parts = bangkokDateParts(ms);
+    if (granularity === 'hour') return bucketMap.get(String(parts.hour).padStart(2, '0'));
+    if (granularity === 'day') return bucketMap.get(parts.dayStr);
+    return bucketMap.get(parts.dayStr.slice(0, 7));
+  };
+
+  const bucketForWorkDay = (workDay: string, recordedAt: string): TrendBucket | undefined => {
+    if (granularity === 'hour') {
+      const rec = bucketForTimestamp(recordedAt);
+      return rec ?? bucketMap.get('08');
+    }
+    if (granularity === 'day') return bucketMap.get(workDay);
+    return bucketMap.get(workDay.slice(0, 7));
+  };
+
+  // Maps for clay & kiln lookup
+  const clayByTypeId = new Map<number, CanonicalClay>();
+  for (const ct of input.clayTypes) {
+    const mapped = normalizeExecutiveClay(ct.code) ?? normalizeExecutiveClay(ct.name);
+    if (mapped) clayByTypeId.set(ct.id, mapped);
+  }
+  const orderById = new Map(input.pressingOrders.map((o) => [o.id, o]));
+  const itemById = new Map(input.kilnState.items.map((it) => [it.id, it]));
+
+  const clayPressedTotals = new Map<CanonicalClay, number>(CANONICAL_CLAYS.map((c) => [c, 0]));
+  const clayRawTotalsG = new Map<CanonicalClay, number>(CANONICAL_CLAYS.map((c) => [c, 0]));
+
+  // 1. Raw clay receipts
+  for (const doc of input.rawClayDocuments) {
+    if (doc.status !== 'confirmed' || doc.kind !== 'receipt') continue;
+    const clay = clayByTypeId.get(Number(doc.data.clayTypeId)) ?? null;
+    if (!clay) continue;
+    const occurredAt = String(doc.data.occurredAt || '');
+    if (classifyTimestamp(occurredAt, win) !== 'in') continue;
+    const grams = kg(doc.data.netKg);
+    clayRawTotalsG.set(clay, (clayRawTotalsG.get(clay) ?? 0) + grams);
+    if (!matchesClay(clay, clayFilter)) continue;
+    const b = bucketForTimestamp(occurredAt);
+    if (b) b.rawClayKg = round3(b.rawClayKg + grams / 1000);
+  }
+
+  // 2. Pressing entries
+  for (const e of input.pressingEntries) {
+    const clay = normalizeExecutiveClay(e.clay);
+    if (!clay) continue;
+    if (classifyWorkDateOrTimestamp(e.pressedOn, e.recordedAt, win) !== 'in') continue;
+    clayPressedTotals.set(clay, (clayPressedTotals.get(clay) ?? 0) + e.pieces);
+    if (!matchesClay(clay, clayFilter)) continue;
+    const b = bucketForWorkDay(e.pressedOn, e.recordedAt);
+    if (b) b.pressedPieces += e.pieces;
+  }
+
+  // 3. Workflow QCs & allocations
+  const loadClayById = new Map<number, CanonicalClay>();
+  const resolveLoadClay = (sourceId: string): CanonicalClay | null => {
+    const it = itemById.get(sourceId);
+    if (it) return normalizeExecutiveClay(it.clay);
+    if (sourceId.startsWith('order:')) {
+      const ord = orderById.get(Number(sourceId.slice(6)));
+      if (ord) return normalizeExecutiveClay(ord.clay);
+    }
+    if (sourceId.startsWith('repair:')) {
+      const qcId = Number(sourceId.split(':')[1]);
+      const qc = input.kilnState.qcs.find((q) => q.id === qcId);
+      if (qc) return loadClayById.get(qc.loadId) ?? null;
+    }
+    return null;
+  };
+  for (const round of [...input.kilnState.rounds].sort((a, b) => parseMs(a.startedAt) - parseMs(b.startedAt))) {
+    for (const load of round.loads) {
+      const c = resolveLoadClay(load.sourceId);
+      if (c) loadClayById.set(load.id, c);
+    }
+  }
+
+  const qcClayById = new Map<number, CanonicalClay>();
+  for (const q of input.kilnState.qcs) {
+    const clay = loadClayById.get(q.loadId) ?? null;
+    if (!clay) continue;
+    qcClayById.set(q.id, clay);
+    if (!matchesClay(clay, clayFilter)) continue;
+    if (classifyTimestamp(q.at, win) !== 'in') continue;
+    const passed = (q.counts['A+'] ?? 0) + (q.counts['A-'] ?? 0) + (q.counts.B ?? 0);
+    const b = bucketForTimestamp(q.at);
+    if (b) b.qcPassedPieces += passed;
+  }
+  for (const lq of input.legacyFiringQcs) {
+    const clay = normalizeExecutiveClay(lq.clay);
+    if (!clay || !matchesClay(clay, clayFilter)) continue;
+    if (classifyWorkDateOrTimestamp(lq.sortedOn, lq.recordedAt, win) !== 'in') continue;
+    const b = bucketForWorkDay(lq.sortedOn, lq.recordedAt);
+    if (b) b.qcPassedPieces += lq.goodPieces;
+  }
+
+  // 4. Deliveries (order allocations + finished stock out movements)
+  for (const alloc of input.kilnState.allocations) {
+    if (alloc.destination !== 'order') continue;
+    const clay = qcClayById.get(alloc.qcId) ?? null;
+    if (!clay || !matchesClay(clay, clayFilter)) continue;
+    if (classifyTimestamp(alloc.at, win) !== 'in') continue;
+    const b = bucketForTimestamp(alloc.at);
+    if (b) b.deliveredPieces += alloc.pieces;
+  }
+  for (const la of input.legacyFiringQcAllocations) {
+    const clay = normalizeExecutiveClay(la.clay);
+    if (!clay || !matchesClay(clay, clayFilter)) continue;
+    if (classifyTimestamp(la.recordedAt, win) !== 'in') continue;
+    const b = bucketForTimestamp(la.recordedAt);
+    if (b) b.deliveredPieces += la.pieces;
+  }
+  for (const fm of input.finishedStockMovements) {
+    if (fm.movementType !== 'out') continue;
+    const clay = normalizeExecutiveClay(fm.clay);
+    if (!clay || !matchesClay(clay, clayFilter)) continue;
+    if (classifyTimestamp(fm.occurredAt, win) !== 'in') continue;
+    const b = bucketForTimestamp(fm.occurredAt);
+    if (b) b.deliveredPieces += Math.abs(fm.piecesDelta);
+  }
+
+  // QC Quality Donut
+  const qcTotal = qcBreakdown.passedGood + qcBreakdown.waste + qcBreakdown.underfired + qcBreakdown.touchup;
+  const pct = (part: number, whole: number) => (whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0);
+  const qcSlices: DonutSlice[] = [
+    { key: 'passedGood', label: 'ผ่านคัดดี (A+/อื่น)', value: qcBreakdown.passedGood, pct: pct(qcBreakdown.passedGood, qcTotal) },
+    { key: 'waste', label: 'เสียเตา', value: qcBreakdown.waste, pct: pct(qcBreakdown.waste, qcTotal) },
+    { key: 'underfired', label: 'ไม่สุก (เผาซ้ำ)', value: qcBreakdown.underfired, pct: pct(qcBreakdown.underfired, qcTotal) },
+    { key: 'touchup', label: 'แต้มซ่อม', value: qcBreakdown.touchup, pct: pct(qcBreakdown.touchup, qcTotal) },
+  ];
+
+  // Clay Mix Donut (always across ALL clays so users can click any slice to filter!)
+  const totalPressedAll = [...clayPressedTotals.values()].reduce((a, b) => a + b, 0);
+  const usePressed = totalPressedAll > 0;
+  const basis: 'pressed' | 'rawClay' = usePressed ? 'pressed' : 'rawClay';
+  const rawTotalKg = round3([...clayRawTotalsG.values()].reduce((a, b) => a + b, 0) / 1000);
+  const clayTotal = usePressed ? totalPressedAll : rawTotalKg;
+  const claySlices: DonutSlice[] = CANONICAL_CLAYS.map((c) => {
+    const val = usePressed ? (clayPressedTotals.get(c) ?? 0) : round3((clayRawTotalsG.get(c) ?? 0) / 1000);
+    return {
+      key: c,
+      label: CLAY_LABELS[c],
+      value: val,
+      pct: pct(val, clayTotal),
+    };
+  });
+
+  return {
+    granularity,
+    trend,
+    qcQuality: {
+      total: qcTotal,
+      passRatePct: qcBreakdown.passRatePct,
+      slices: qcSlices,
+    },
+    clayMix: {
+      basis,
+      total: clayTotal,
+      slices: claySlices,
+    },
+  };
+}
+
 export function computeExecutiveOverview(
   input: ExecutiveOverviewInput,
   range: ResolvedTimeRange,
@@ -1963,6 +2239,7 @@ export function computeExecutiveOverview(
   const prevTiles = computeTileStagesWindow(input, prevWin, clayFilter, nowDay);
 
   const generalStock = computeGeneralStockSummary(input, currWin);
+  const charts = computeChartsPayload(input, currWin, clayFilter, currTiles.qc.breakdown);
 
   const deliveredCurr = currTiles.qc.breakdown.toOrder + currTiles.finishedStock.transferred;
   const deliveredPrev = prevTiles.qc.breakdown.toOrder + prevTiles.finishedStock.transferred;
@@ -1971,6 +2248,7 @@ export function computeExecutiveOverview(
   return {
     meta: {
       experimental: true,
+      version: '1.1',
       notice: EXPERIMENTAL_NOTICE,
       generatedAt: formatBangkokIso(nowMs),
       clay: clayFilter,
@@ -2014,6 +2292,7 @@ export function computeExecutiveOverview(
         deltaPct: computeDeltaPct(deliveredCurr, deliveredPrev),
       },
     },
+    charts,
     stages: {
       rawClay: {
         unit: 'kg',

@@ -148,7 +148,11 @@ function StageDrilldownContent({
 
   if (stageKey === "rawClay") {
     const rows = data.drilldowns.rawClay.filter(
-      (r) => !q || r.supplierName.toLowerCase().includes(q) || r.clay.toLowerCase().includes(q),
+      (r) =>
+        !q ||
+        r.supplierName.toLowerCase().includes(q) ||
+        r.clay.toLowerCase().includes(q) ||
+        `ดิน${r.clay}`.toLowerCase().includes(q),
     );
     if (!rows.length) return <p className="exec-empty">ไม่มีรายการวัตถุดิบดินที่ตรงเงื่อนไข</p>;
     return (
@@ -433,141 +437,156 @@ export const PipelineSection = memo(function PipelineSection({
         ) : null}
       </div>
 
-      <div className="exec-pipeline-list">
-        {STAGE_META.map((meta) => {
-          const stage = data.stages[meta.key];
-          const isOpen = expanded === meta.key;
-          const opening = formatStageValue(stage, "opening");
-          const received = formatSignedFlow(stage, "received");
-          const deducted = formatSignedFlow(stage, "deducted");
-          const transferred = formatSignedFlow(stage, "transferred");
-          const closing = formatStageValue(stage, "closing");
-          const live = formatStageValue(stage, "liveBalance");
-          const showLiveDiff = Math.abs(stage.liveBalance - stage.closing) > 0.0005;
+      <div className="exec-pipeline-glass-shell exec-glass-card">
+        <div className="exec-pipeline-table-head" aria-hidden="true">
+          <span>ขั้นตอนการผลิต</span>
+          <span className="num">ยกมาต้นช่วง</span>
+          <span className="num">+ ได้มา / รับเข้า</span>
+          <span className="num">− หักเสีย / ปรับ</span>
+          <span className="num">− ส่งต่อขั้นถัดไป</span>
+          <span className="num">= คงเหลือปลายช่วง</span>
+          <span className="num">เทียบช่วงก่อน</span>
+          <span className="num">เจาะข้อมูล</span>
+        </div>
 
-          return (
-            <div key={meta.key} className="exec-stage-wrap">
-              {meta.key === "kiln" ? (
-                <div className="exec-prekiln-strip" role="status">
-                  <span className="exec-prekiln-title">คิวรอเข้าเตาปัจจุบัน:</span>
-                  <span>
-                    จากชุบเคลือบ <strong>{formatNumber(data.stages.glazing.breakdown.waitingKiln)} แผ่น</strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    บรีสรอเข้าเตา <strong>{formatNumber(data.stages.kiln.breakdown.breezeWaiting)} แผ่น</strong>
-                  </span>
-                  <span aria-hidden="true">·</span>
-                  <span>
-                    งานซ่อมรอเผาซ้ำ <strong>{formatNumber(data.stages.kiln.breakdown.repairWaiting)} แผ่น</strong>
-                  </span>
-                </div>
-              ) : null}
+        <div className="exec-pipeline-list">
+          {STAGE_META.map((meta) => {
+            const stage = data.stages[meta.key];
+            const isOpen = expanded === meta.key;
+            const opening = formatStageValue(stage, "opening");
+            const received = formatSignedFlow(stage, "received");
+            const deducted = formatSignedFlow(stage, "deducted");
+            const transferred = formatSignedFlow(stage, "transferred");
+            const closing = formatStageValue(stage, "closing");
+            const live = formatStageValue(stage, "liveBalance");
+            const showLiveDiff = Math.abs(stage.liveBalance - stage.closing) > 0.0005;
 
-              <article className={isOpen ? "exec-stage-card open" : "exec-stage-card"}>
-                <div className="exec-stage-top">
-                  <div className="exec-stage-title-wrap">
-                    <span className="exec-stage-num">{meta.step}</span>
-                    <div>
-                      <h3>{meta.title}</h3>
-                      <p className="exec-stage-sub">{meta.subtitle}</p>
-                    </div>
-                  </div>
-                  <div className="exec-stage-actions">
-                    <DeltaPill deltaPct={stage.comparison.receivedDeltaPct} />
-                    <button
-                      type="button"
-                      className="button secondary exec-drill-btn"
-                      aria-expanded={isOpen}
-                      onClick={() => toggleStage(meta.key)}
-                    >
-                      <span>{isOpen ? "ซ่อนรายละเอียด" : "ดูรายละเอียด"}</span>
-                      <svg
-                        width="16"
-                        height="16"
-                        viewBox="0 0 24 24"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                        style={{ transform: isOpen ? "rotate(180deg)" : undefined }}
-                      >
-                        <polyline points="6 9 12 15 18 9" />
-                      </svg>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="exec-equation-grid">
-                  <div className="exec-eq-cell">
-                    <span className="exec-eq-label">ยกมาต้นช่วง</span>
-                    <strong className="exec-eq-val">{opening.primary}</strong>
-                    {opening.secondary ? <span className="exec-eq-sub">{opening.secondary}</span> : null}
-                  </div>
-                  <div className="exec-eq-cell positive">
-                    <span className="exec-eq-label">{meta.receivedLabel}</span>
-                    <strong className="exec-eq-val">{received.primary}</strong>
-                    {received.secondary ? <span className="exec-eq-sub">{received.secondary}</span> : null}
-                  </div>
-                  <div className="exec-eq-cell negative">
-                    <span className="exec-eq-label">{meta.deductedLabel}</span>
-                    <strong className="exec-eq-val">{deducted.primary}</strong>
-                    {deducted.secondary ? <span className="exec-eq-sub">{deducted.secondary}</span> : null}
-                  </div>
-                  <div className="exec-eq-cell transfer">
-                    <span className="exec-eq-label">{meta.transferredLabel}</span>
-                    <strong className="exec-eq-val">{transferred.primary}</strong>
-                    {transferred.secondary ? <span className="exec-eq-sub">{transferred.secondary}</span> : null}
-                  </div>
-                  <div className="exec-eq-cell closing">
-                    <span className="exec-eq-label">{meta.closingLabel}</span>
-                    <strong className="exec-eq-val">{closing.primary}</strong>
-                    {closing.secondary ? <span className="exec-eq-sub">{closing.secondary}</span> : null}
-                    {showLiveDiff ? (
-                      <span className="exec-eq-live">ค้างปัจจุบัน: {live.primary}</span>
-                    ) : null}
-                  </div>
-                </div>
-
-                <div className="exec-stage-hint">{stageSummaryHints[meta.key]}</div>
-
-                {isOpen ? (
-                  <div className="exec-drilldown">
-                    <div className="exec-drilldown-head">
-                      <label className="exec-search-field">
-                        <span className="sr-only">ค้นหาในรายละเอียดขั้น {meta.title}</span>
-                        <input
-                          type="search"
-                          value={search}
-                          onChange={(e) => setSearch(e.target.value)}
-                          placeholder={`ค้นหาใน${meta.title}...`}
-                        />
-                      </label>
-                    </div>
-                    <StageDrilldownContent stageKey={meta.key} data={data} query={deferredSearch} />
+            return (
+              <div key={meta.key} className="exec-stage-wrap">
+                {meta.key === "kiln" ? (
+                  <div className="exec-prekiln-strip" role="status">
+                    <span className="exec-prekiln-title">คิวรอเข้าเตาปัจจุบัน:</span>
+                    <span>
+                      จากชุบเคลือบ <strong>{formatNumber(data.stages.glazing.breakdown.waitingKiln)} แผ่น</strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      บรีสรอเข้าเตา <strong>{formatNumber(data.stages.kiln.breakdown.breezeWaiting)} แผ่น</strong>
+                    </span>
+                    <span aria-hidden="true">·</span>
+                    <span>
+                      งานซ่อมรอเผาซ้ำ <strong>{formatNumber(data.stages.kiln.breakdown.repairWaiting)} แผ่น</strong>
+                    </span>
                   </div>
                 ) : null}
-              </article>
 
-              {meta.key === "rawClay" ? (
-                <div className="exec-gap-divider" role="note">
-                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="10" />
-                    <line x1="12" y1="8" x2="12" y2="12" />
-                    <line x1="12" y1="16" x2="12.01" y2="16" />
-                  </svg>
-                  <span>
-                    <strong>รอยต่อโม่ดิน → ปั๊ม:</strong> เบิกวัตถุดิบดินเข้าโม่{" "}
-                    <strong>{formatKgWithTon(data.stages.rawClay.transferred).primary}</strong> ⇢{" "}
-                    {data.stages.rawClay.gapNote ?? "ยังไม่มีการบันทึกสต็อกดินโม่แล้ว (กก.) — เริ่มนับเป็นแผ่นที่งานปั๊ม"}
-                  </span>
-                </div>
-              ) : null}
-            </div>
-          );
-        })}
+                <article className={isOpen ? "exec-stage-row open" : "exec-stage-row"}>
+                  <div className="exec-stage-grid-row">
+                    <div className="exec-stage-title-wrap">
+                      <span className="exec-stage-num">{meta.step}</span>
+                      <div>
+                        <h3>{meta.title}</h3>
+                        <p className="exec-stage-sub">{meta.subtitle}</p>
+                      </div>
+                    </div>
+
+                    <div className="exec-eq-cell">
+                      <span className="exec-eq-label">ยกมาต้นช่วง</span>
+                      <strong className="exec-eq-val">{opening.primary}</strong>
+                      {opening.secondary ? <span className="exec-eq-sub">{opening.secondary}</span> : null}
+                    </div>
+                    <div className="exec-eq-cell positive">
+                      <span className="exec-eq-label">{meta.receivedLabel}</span>
+                      <strong className="exec-eq-val">{received.primary}</strong>
+                      {received.secondary ? <span className="exec-eq-sub">{received.secondary}</span> : null}
+                    </div>
+                    <div className="exec-eq-cell negative">
+                      <span className="exec-eq-label">{meta.deductedLabel}</span>
+                      <strong className="exec-eq-val">{deducted.primary}</strong>
+                      {deducted.secondary ? <span className="exec-eq-sub">{deducted.secondary}</span> : null}
+                    </div>
+                    <div className="exec-eq-cell transfer">
+                      <span className="exec-eq-label">{meta.transferredLabel}</span>
+                      <strong className="exec-eq-val">{transferred.primary}</strong>
+                      {transferred.secondary ? <span className="exec-eq-sub">{transferred.secondary}</span> : null}
+                    </div>
+                    <div className="exec-eq-cell closing">
+                      <span className="exec-eq-label">{meta.closingLabel}</span>
+                      <strong className="exec-eq-val">{closing.primary}</strong>
+                      {closing.secondary ? <span className="exec-eq-sub">{closing.secondary}</span> : null}
+                      {showLiveDiff ? (
+                        <span className="exec-eq-live">ค้างปัจจุบัน: {live.primary}</span>
+                      ) : null}
+                    </div>
+
+                    <div className="exec-stage-delta-col">
+                      <DeltaPill deltaPct={stage.comparison.receivedDeltaPct} />
+                    </div>
+
+                    <div className="exec-stage-action-col">
+                      <button
+                        type="button"
+                        className="button secondary exec-drill-btn"
+                        aria-expanded={isOpen}
+                        onClick={() => toggleStage(meta.key)}
+                      >
+                        <span>{isOpen ? "ซ่อน" : "ดูรายละเอียด"}</span>
+                        <svg
+                          width="16"
+                          height="16"
+                          viewBox="0 0 24 24"
+                          fill="none"
+                          stroke="currentColor"
+                          strokeWidth="2"
+                          strokeLinecap="round"
+                          strokeLinejoin="round"
+                          aria-hidden="true"
+                          style={{ transform: isOpen ? "rotate(180deg)" : undefined }}
+                        >
+                          <polyline points="6 9 12 15 18 9" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="exec-stage-hint">{stageSummaryHints[meta.key]}</div>
+
+                  {isOpen ? (
+                    <div className="exec-drilldown">
+                      <div className="exec-drilldown-head">
+                        <label className="exec-search-field">
+                          <span className="sr-only">ค้นหาในรายละเอียดขั้น {meta.title}</span>
+                          <input
+                            type="search"
+                            value={search}
+                            onChange={(e) => setSearch(e.target.value)}
+                            placeholder={`ค้นหาใน${meta.title}...`}
+                          />
+                        </label>
+                      </div>
+                      <StageDrilldownContent stageKey={meta.key} data={data} query={deferredSearch} />
+                    </div>
+                  ) : null}
+                </article>
+
+                {meta.key === "rawClay" ? (
+                  <div className="exec-gap-divider" role="note">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <circle cx="12" cy="12" r="10" />
+                      <line x1="12" y1="8" x2="12" y2="12" />
+                      <line x1="12" y1="16" x2="12.01" y2="16" />
+                    </svg>
+                    <span>
+                      <strong>รอยต่อโม่ดิน → ปั๊ม:</strong> เบิกวัตถุดิบดินเข้าโม่{" "}
+                      <strong>{formatKgWithTon(data.stages.rawClay.transferred).primary}</strong> ⇢{" "}
+                      {data.stages.rawClay.gapNote ?? "ยังไม่มีการบันทึกสต็อกดินโม่แล้ว (กก.) — เริ่มนับเป็นแผ่นที่งานปั๊ม"}
+                    </span>
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </div>
       </div>
     </section>
   );

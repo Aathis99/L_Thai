@@ -76,7 +76,8 @@ test("buildExecutiveCsv outputs UTF-8 BOM, experimental notice, 6 stages, and ne
   const sample: ExecutiveOverviewResponse = {
     meta: {
       experimental: true,
-      notice: "ส่วนงานผู้บริหาร (รุ่นทดลอง)",
+      version: "1.1",
+      notice: "ส่วนงานผู้บริหาร (รุ่นทดลอง 1.1)",
       generatedAt: "2026-12-02T15:00:00+07:00",
       clay: "all",
       missingSqmItems: 0,
@@ -95,6 +96,30 @@ test("buildExecutiveCsv outputs UTF-8 BOM, experimental notice, 6 stages, and ne
       pressedPieces: { value: 500, sqm: 20, prev: 400, deltaPct: 25 },
       qcPassedGood: { value: 450, aPlus: 450, sqm: 18, passRatePct: 95, prev: 400, deltaPct: 12.5 },
       finishedDelivered: { value: 300, orderAllocated: 250, stockDispatched: 50, sqm: 12, prev: 200, deltaPct: 50 },
+    },
+    charts: {
+      granularity: "hour",
+      trend: [{ key: "09", label: "09:00", rawClayKg: 1200, pressedPieces: 500, qcPassedPieces: 450, deliveredPieces: 300 }],
+      qcQuality: {
+        total: 470,
+        passRatePct: 95.7,
+        slices: [
+          { key: "passedGood", label: "ผ่านคัดดี (A+/อื่น)", value: 450, pct: 95.7 },
+          { key: "waste", label: "เสียเตา", value: 10, pct: 2.1 },
+          { key: "underfired", label: "ไม่สุก (เผาซ้ำ)", value: 6, pct: 1.3 },
+          { key: "touchup", label: "แต้มซ่อม", value: 4, pct: 0.9 },
+        ],
+      },
+      clayMix: {
+        basis: "pressed",
+        total: 500,
+        slices: [
+          { key: "แดง", label: "ดินแดง", value: 400, pct: 80 },
+          { key: "ขาว", label: "ดินขาว", value: 100, pct: 20 },
+          { key: "ศิลาแลง", label: "ศิลาแลง", value: 0, pct: 0 },
+          { key: "สี", label: "ดินสี", value: 0, pct: 0 },
+        ],
+      },
     },
     stages: {
       rawClay: { unit: "kg", opening: 800, received: 1200, deducted: 0, transferred: 400, closing: 1600, liveBalance: 1600, sqm: null, comparison: { receivedPrev: 1000, receivedDeltaPct: 20, transferredPrev: 300, transferredDeltaPct: 33.3 }, breakdown: { adjustmentNetKg: 0, receiptDocs: 1, issueDocs: 1 }, gapNote: "ยังไม่มีสต็อกดินโม่แล้ว" },
@@ -180,6 +205,7 @@ test("Executive React components render 6-stage equation, milled-clay gap, intra
   });
 
   const { TimeBar } = await import("../src/components/executive/time-bar.tsx");
+  const { ChartsSection, MiniSparkline } = await import("../src/components/executive/charts-section.tsx");
   const { PipelineSection } = await import("../src/components/executive/pipeline-section.tsx");
   const { InsightsSection, FinanceRoadmapCard } = await import("../src/components/executive/insights-section.tsx");
 
@@ -213,7 +239,8 @@ test("Executive React components render 6-stage equation, milled-clay gap, intra
   const overview: ExecutiveOverviewResponse = {
     meta: {
       experimental: true,
-      notice: "ส่วนงานผู้บริหาร (รุ่นทดลอง)",
+      version: "1.1",
+      notice: "ส่วนงานผู้บริหาร (รุ่นทดลอง 1.1)",
       generatedAt: "2026-12-02T15:00:00+07:00",
       clay: "all",
       missingSqmItems: 0,
@@ -233,6 +260,30 @@ test("Executive React components render 6-stage equation, milled-clay gap, intra
       qcPassedGood: { value: 450, aPlus: 450, sqm: 18, passRatePct: 95, prev: 400, deltaPct: 12.5 },
       finishedDelivered: { value: 300, orderAllocated: 250, stockDispatched: 50, sqm: 12, prev: 200, deltaPct: 50 },
     },
+    charts: {
+      granularity: "hour",
+      trend: [{ key: "09", label: "09:00", rawClayKg: 1200, pressedPieces: 500, qcPassedPieces: 450, deliveredPieces: 300 }],
+      qcQuality: {
+        total: 470,
+        passRatePct: 95.7,
+        slices: [
+          { key: "passedGood", label: "ผ่านคัดดี (A+/อื่น)", value: 450, pct: 95.7 },
+          { key: "waste", label: "เสียเตา", value: 10, pct: 2.1 },
+          { key: "underfired", label: "ไม่สุก (เผาซ้ำ)", value: 6, pct: 1.3 },
+          { key: "touchup", label: "แต้มซ่อม", value: 4, pct: 0.9 },
+        ],
+      },
+      clayMix: {
+        basis: "pressed",
+        total: 500,
+        slices: [
+          { key: "แดง", label: "ดินแดง", value: 400, pct: 80 },
+          { key: "ขาว", label: "ดินขาว", value: 100, pct: 20 },
+          { key: "ศิลาแลง", label: "ศิลาแลง", value: 0, pct: 0 },
+          { key: "สี", label: "ดินสี", value: 0, pct: 0 },
+        ],
+      },
+    },
     stages: {
       rawClay: { unit: "kg", opening: 800, received: 1200, deducted: 0, transferred: 400, closing: 1600, liveBalance: 1600, sqm: null, comparison: { receivedPrev: 1000, receivedDeltaPct: 20, transferredPrev: 300, transferredDeltaPct: 33.3 }, breakdown: { adjustmentNetKg: 0, receiptDocs: 1, issueDocs: 1 }, gapNote: "ยังไม่มีการบันทึกสต็อกดินโม่แล้ว (กก.) — เริ่มนับเป็นแผ่นที่งานปั๊ม" },
       pressing: { unit: "pieces", opening: 100, received: 500, deducted: 0, transferred: 300, closing: 300, liveBalance: 300, sqm: { opening: 4, received: 20, deducted: 0, transferred: 12, closing: 12, liveBalance: 12 }, comparison: { receivedPrev: 400, receivedDeltaPct: 25, transferredPrev: 250, transferredDeltaPct: 20 }, breakdown: { pressedOnly: 500, openingAdded: 0, toGlazing: 250, toKilnBreeze: 50, liveResting: 100, liveReady: 200 } },
@@ -245,6 +296,19 @@ test("Executive React components render 6-stage equation, milled-clay gap, intra
     alerts: { wasteSummary: [], topDefects: [], openOrders: [] },
     generalStock: { categories: [], lowStockItems: [], topMovements: [] },
   };
+
+  const chartsHtml = renderToStaticMarkup(
+    createElement(ChartsSection, {
+      charts: overview.charts,
+      activeClay: "all",
+      onSelectClay() {},
+    }),
+  );
+  assert.match(chartsHtml, /กราฟเส้นแนวโน้มการผลิต/);
+  assert.match(chartsHtml, /สัดส่วนผลคัดคุณภาพ \(QC\)/);
+  assert.match(chartsHtml, /สัดส่วนตามประเภทดิน/);
+  const sparkHtml = renderToStaticMarkup(createElement(MiniSparkline, { values: [0, 100, 250], tone: "green" }));
+  assert.match(sparkHtml, /exec-spark-line/);
 
   const pipeHtml = renderToStaticMarkup(createElement(PipelineSection, { data: overview }));
   assert.match(pipeHtml, /ยกมาต้นช่วง/);
@@ -269,7 +333,8 @@ test("Final Review Important #2 & #3: PipelineSection formats negative reversals
   const reversalOverview: ExecutiveOverviewResponse = {
     meta: {
       experimental: true,
-      notice: "รุ่นทดลอง",
+      version: "1.1",
+      notice: "รุ่นทดลอง 1.1",
       generatedAt: "2026-12-02T15:00:00+07:00",
       clay: "all",
       missingSqmItems: 0,
@@ -288,6 +353,12 @@ test("Final Review Important #2 & #3: PipelineSection formats negative reversals
       pressedPieces: { value: 0, sqm: 0, prev: 0, deltaPct: 0 },
       qcPassedGood: { value: 0, aPlus: 0, sqm: 0, passRatePct: null, prev: 0, deltaPct: 0 },
       finishedDelivered: { value: 0, orderAllocated: 0, stockDispatched: 0, sqm: 0, prev: 0, deltaPct: 0 },
+    },
+    charts: {
+      granularity: "hour",
+      trend: [],
+      qcQuality: { total: 0, passRatePct: null, slices: [] },
+      clayMix: { basis: "pressed", total: 0, slices: [] },
     },
     stages: {
       rawClay: { unit: "kg", opening: 100, received: 0, deducted: -50, transferred: 0, closing: 150, liveBalance: 150, sqm: null, comparison: { receivedPrev: 0, receivedDeltaPct: 0, transferredPrev: 0, transferredDeltaPct: 0 }, breakdown: { adjustmentNetKg: 50, receiptDocs: 0, issueDocs: 0 } },

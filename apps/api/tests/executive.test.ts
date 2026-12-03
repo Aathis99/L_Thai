@@ -686,3 +686,70 @@ test('Final Review Important #1: mesh orders do not split glazing/finished drill
   assert.ok(legacyQcRow);
   assert.equal(legacyQcRow.toOrder, 30);
 });
+
+test('v1.1 charts payload auto-buckets hourly/daily/monthly trends, QC donut, and all-clay mix donut', () => {
+  const now = new Date('2026-12-02T18:00:00+07:00');
+  const input = emptyOverviewInput();
+  input.suppliers = [{ id: 1, name: 'บ่อดิน' }];
+  input.rawClayDocuments = [
+    {
+      id: 1, number: 'RC-1', kind: 'receipt', status: 'confirmed', version: 1, sequence: 1, imageIds: [],
+      createdAt: '2026-12-02T09:00:00+07:00', updatedAt: '2026-12-02T09:00:00+07:00', actor: 'admin',
+      data: { clayTypeId: 3, clayColorId: null, supplierId: 1, occurredAt: '2026-12-02T09:00:00+07:00', netKg: '1000.000' },
+    },
+  ];
+  input.pressingTypes = [
+    { id: 1, name: '4x4', clay: 'แดง', piecesPerSqm: 25, destination: 'color' },
+    { id: 2, name: '2x2', clay: 'ขาว', piecesPerSqm: 25, destination: 'color' },
+  ];
+  input.pressingOrders = [
+    { id: 1, typeId: 1, clay: 'แดง', purpose: 'customer', customerReference: 'OD-1', customerPieces: 200, targetPieces: 200, colorId: 1, colorName: 'เขียว', piecesPerSqm: 25, productName: '4x4', productCode: 'T1', requiresMesh: false },
+    { id: 2, typeId: 2, clay: 'ขาว', purpose: 'stock', customerReference: null, customerPieces: null, targetPieces: 100, colorId: null, colorName: null, piecesPerSqm: 25, productName: '2x2', productCode: 'T2', requiresMesh: false },
+  ];
+  input.pressingEntries = [
+    { id: 1, sourceId: 1, orderId: 1, typeId: 1, clay: 'แดง', pressedOn: '2026-12-02', recordedAt: '2026-12-02T09:30:00+07:00', readyOn: '2026-12-02', pieces: 150, piecesPerSqm: 25 },
+    { id: 2, sourceId: 2, orderId: 2, typeId: 2, clay: 'ขาว', pressedOn: '2026-12-02', recordedAt: '2026-12-02T14:15:00+07:00', readyOn: '2026-12-02', pieces: 50, piecesPerSqm: 25 },
+  ];
+  input.kilnState.items = [
+    { id: 'order:1', orderKey: 'order:1', reference: 'OD-1', name: 'T1 · 4x4', clay: 'แดง', color: 'เขียว', purpose: 'customer', target: 200, rate: 25, ready: 150, readyOn: '2026-12-02', accepted: ['A+'], synthetic: false, typeId: 1, colorId: 1 },
+  ];
+  input.kilnState.rounds = [
+    { id: 1, kilnId: 1, rail: 1, startedAt: '2026-12-02T10:00:00+07:00', unloadedAt: '2026-12-02T13:00:00+07:00', logs: [], loads: [{ id: 1, reservationId: 1, sourceId: 'order:1', pieces: 100, criteria: {} }] },
+  ];
+  input.kilnState.qcs = [
+    { id: 1, loadId: 1, at: '2026-12-02T14:00:00+07:00', counts: { 'A+': 80, 'A-': 0, B: 0, waste: 10, underfired: 6, touchup: 4 }, defects: [], note: '' },
+  ];
+  input.kilnState.allocations = [
+    { id: 1, qcId: 1, grade: 'A+', pieces: 70, destination: 'order', at: '2026-12-02T15:00:00+07:00' },
+  ];
+
+  // Hourly for single day
+  const todayRes = computeExecutiveOverview(input, resolveExecutiveRange({ preset: 'today' }, now), 'แดง', now);
+  assert.equal(todayRes.meta.version, '1.1');
+  assert.match(todayRes.meta.notice, /1\.1/);
+  assert.equal(todayRes.charts.granularity, 'hour');
+  assert.equal(todayRes.charts.trend.length, 24);
+  assert.equal(todayRes.charts.trend[9].rawClayKg, 1000);
+  assert.equal(todayRes.charts.trend[9].pressedPieces, 150);
+  assert.equal(todayRes.charts.trend[14].qcPassedPieces, 80);
+  assert.equal(todayRes.charts.trend[15].deliveredPieces, 70);
+  assert.equal(todayRes.charts.qcQuality.total, 100);
+  assert.equal(todayRes.charts.qcQuality.passRatePct, 80);
+  assert.equal(todayRes.charts.qcQuality.slices.find((s) => s.key === 'passedGood')?.value, 80);
+  assert.equal(todayRes.charts.qcQuality.slices.find((s) => s.key === 'waste')?.value, 10);
+  // Clay mix stays across ALL clays (150 RED + 50 WHITE = 200) even when filtered by RED!
+  assert.equal(todayRes.charts.clayMix.basis, 'pressed');
+  assert.equal(todayRes.charts.clayMix.total, 200);
+  assert.equal(todayRes.charts.clayMix.slices.find((s) => s.key === 'แดง')?.value, 150);
+  assert.equal(todayRes.charts.clayMix.slices.find((s) => s.key === 'ขาว')?.value, 50);
+
+  // Daily for week (7 buckets) & Monthly for year (12 buckets)
+  const weekRes = computeExecutiveOverview(input, resolveExecutiveRange({ preset: 'week' }, now), 'all', now);
+  assert.equal(weekRes.charts.granularity, 'day');
+  assert.equal(weekRes.charts.trend.length, 7);
+
+  const yearRes = computeExecutiveOverview(input, resolveExecutiveRange({ preset: 'year' }, now), 'all', now);
+  assert.equal(yearRes.charts.granularity, 'month');
+  assert.equal(yearRes.charts.trend.length, 12);
+  assert.equal(yearRes.charts.trend[11].pressedPieces, 200);
+});

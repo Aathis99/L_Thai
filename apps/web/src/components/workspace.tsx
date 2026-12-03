@@ -244,6 +244,10 @@ export default function Workspace() {
     void boot();
   }, [boot]);
   useEffect(() => {
+    if (typeof document === "undefined") return;
+    document.title = view ? `LThai Factory · ${workspaceLabel(view)}` : "LThai Factory";
+  }, [view]);
+  useEffect(() => {
     if (mode !== "workspace" || !user || sidebarReady) return;
     const prodGroup = navGroups.find((g) => g.id === "production");
     const hasProduction = prodGroup ? prodGroup.views.some((candidate) => canOpenView(user, candidate)) : false;

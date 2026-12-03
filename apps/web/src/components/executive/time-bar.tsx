@@ -42,7 +42,7 @@ export const TimeBar = memo(function TimeBar({
   onApplyCustom,
 }: TimeBarProps) {
   return (
-    <section className="exec-controls card" aria-label="ตัวเลือกช่วงวันเวลาและประเภทดิน">
+    <section className="exec-controls exec-glass-card" aria-label="ตัวเลือกช่วงวันเวลาและประเภทดิน">
       <div className="exec-controls-row">
         <div className="exec-preset-group" role="group" aria-label="ช่วงเวลาสรุป (24 ชม.)">
           {EXECUTIVE_PRESETS.map((item) => {

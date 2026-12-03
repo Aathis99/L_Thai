@@ -11,7 +11,7 @@ export const InsightsSection = memo(function InsightsSection({
   return (
     <div className="exec-insights-wrap">
       <section className="exec-insights-grid" aria-label="จุดต้องติดตามในช่วงเวลาที่เลือก">
-        <article className="card exec-insight-card">
+        <article className="exec-glass-card exec-insight-card">
           <h3>สัดส่วนของเสียแต่ละขั้น</h3>
           {data.alerts.wasteSummary.length === 0 ? (
             <p className="exec-empty">ไม่มีข้อมูลของเสียในช่วงนี้</p>
@@ -39,7 +39,7 @@ export const InsightsSection = memo(function InsightsSection({
           )}
         </article>
 
-        <article className="card exec-insight-card">
+        <article className="exec-glass-card exec-insight-card">
           <h3>5 อาการเสีย QC พบบ่อย</h3>
           {data.alerts.topDefects.length === 0 ? (
             <p className="exec-empty">ไม่มีอาการเสีย QC ในช่วงเวลาที่เลือก</p>
@@ -60,7 +60,7 @@ export const InsightsSection = memo(function InsightsSection({
           )}
         </article>
 
-        <article className="card exec-insight-card">
+        <article className="exec-glass-card exec-insight-card">
           <h3>ออเดอร์ค้างส่ง &amp; รอติดตาข่าย</h3>
           {data.alerts.openOrders.length === 0 ? (
             <p className="exec-empty">ไม่มีออเดอร์ลูกค้าค้างส่งในกลุ่มนี้</p>
@@ -87,7 +87,7 @@ export const InsightsSection = memo(function InsightsSection({
         </article>
       </section>
 
-      <section className="card exec-general-stock" aria-label="สรุปคลังทั่วไปของโรงงาน">
+      <section className="exec-glass-card exec-general-stock" aria-label="สรุปคลังทั่วไปของโรงงาน">
         <div className="exec-section-head">
           <div>
             <h2>สรุปคลังทั่วไปของโรงงาน</h2>
@@ -182,7 +182,7 @@ export const InsightsSection = memo(function InsightsSection({
 
 export function FinanceRoadmapCard() {
   return (
-    <section className="card exec-finance-preview" aria-label="แผนต่อยอดระบบการเงินและต้นทุน">
+    <section className="exec-glass-card exec-finance-preview" aria-label="แผนต่อยอดระบบการเงินและต้นทุน">
       <div className="exec-finance-head">
         <span className="exec-pill warn">เตรียมรองรับระยะถัดไป</span>
         <h2>การเงินและต้นทุนโรงงาน (อยู่ในแผนพัฒนาต่อยอด)</h2>
