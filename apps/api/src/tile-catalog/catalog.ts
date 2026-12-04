@@ -101,10 +101,64 @@ export async function validateProductOrder(db:Db,body:Body,typeId:number){
  if(product.mounting_type==='mesh'&&body.purpose!=='customer')fail('สินค้าติดตาข่ายต้องมีออเดอร์ลูกค้า');
  return product;
 }
+function parseBodyProduction(production:unknown){
+ if(!production||typeof production!=='object'||Array.isArray(production))fail('กรุณากรอกค่าผลิต');
+ const p=production as Body;
+ const destination=p.destination;
+ if(destination!=='color'&&destination!=='kiln')fail('กรุณาเลือกปลายทางเบิก');
+ const restDaysRaw=p.rest_days===undefined||p.rest_days===null||p.rest_days===''?0:p.rest_days;
+ return {
+  pieces_per_rack:integer(p.pieces_per_rack,'จำนวนแผ่นต่อไม้'),
+  rest_days:integer(restDaysRaw,'จำนวนวันพัก',0),
+  pieces_per_sqm:positive(p.pieces_per_sqm,'แผ่นต่อ ตร.ม.') as number,
+  destination:destination as 'color'|'kiln',
+ };
+}
+export async function resolveOrderTypeId(db:Db,body:Body):Promise<number>{
+ if(body.type_id!=null&&body.type_id!=='')return integer(body.type_id,'ประเภทกระเบื้อง');
+ if(body.product_id==null)fail('กรุณาเลือกประเภทกระเบื้อง');
+ const product=await one(db,'SELECT * FROM tile_products WHERE id=$1',[integer(body.product_id,'สินค้า')]);
+ if(!product||!product.active||!product.body_id)fail('สินค้ายังไม่พร้อมผลิต กรุณาตั้งค่าผลิตที่ทะเบียนกระเบื้อง');
+ const tileBody=await one(db,'SELECT * FROM tile_bodies WHERE id=$1 FOR UPDATE',[product.body_id]);
+ if(!tileBody||!tileBody.pieces_per_rack||tileBody.rest_days==null||!tileBody.pieces_per_sqm||(tileBody.destination!=='color'&&tileBody.destination!=='kiln')){
+  fail('สินค้ายังไม่พร้อมผลิต กรุณาตั้งค่าผลิตที่ทะเบียนกระเบื้อง');
+ }
+ const clayTypeId=integer(body.clay_type_id,'ประเภทดิน');
+ const clayColorId=body.clay_color_id==null||body.clay_color_id===''?null:integer(body.clay_color_id,'สีดิน');
+ const identity=await resolveClayIdentity(db,clayTypeId,clayColorId,true);
+ const existing=await one(db,`SELECT id FROM pressing_types WHERE body_id=$1 AND clay_type_id=$2 AND clay_color_id IS NOT DISTINCT FROM $3::integer`,[tileBody.id,identity.clay_type_id,identity.clay_color_id]);
+ if(existing){
+  await db.query(`UPDATE pressing_types SET active=true,width=$1,length=$2,name=$3,pieces_per_rack=$4,rest_days=$5,destination=$6,pieces_per_sqm=$7 WHERE id=$8`,
+   [tileBody.size_1,tileBody.size_2,tileBody.name,tileBody.pieces_per_rack,tileBody.rest_days,tileBody.destination,tileBody.pieces_per_sqm,existing.id]);
+  return existing.id as number;
+ }
+ if(identity.clay_code==='COLORED'&&await one(db,"SELECT id FROM pressing_types WHERE body_id=$1 AND clay='สี' AND clay_color_id IS NULL LIMIT 1",[tileBody.id])){
+  fail('แบบนี้มีค่าผลิตดินสีเดิมที่ยังไม่จับคู่ กรุณาตรวจยืนยันการจับคู่ก่อนสร้างรายการใหม่',409);
+ }
+ const inserted=await one(db,`INSERT INTO pressing_types(width,length,clay,name,clay_color,pieces_per_rack,rest_days,destination,pieces_per_sqm,body_id,clay_type_id,clay_color_id,active)
+  VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,true) RETURNING id`,
+  [tileBody.size_1,tileBody.size_2,identity.legacy_clay,tileBody.name,identity.clay_color_name,tileBody.pieces_per_rack,tileBody.rest_days,tileBody.destination,tileBody.pieces_per_sqm,tileBody.id,identity.clay_type_id,identity.clay_color_id]);
+ return inserted.id as number;
+}
 export async function saveProductProduction(db:Db,id:number,input:Body){
  const product=await one(db,'SELECT * FROM tile_products WHERE id=$1 FOR UPDATE',[id]);if(!product)fail('ไม่พบสินค้า',404);
  if(input.expected_body_id===undefined||input.expected_body_id!==product.body_id)fail('แบบดินปั๊มของสินค้าเปลี่ยนแล้ว กรุณาโหลดใหม่',409);
  let bodyId=input.body_id==null?null:integer(input.body_id,'แบบดินปั๊ม');
+ if(input.clay_type_id==null){
+  const values=parseBodyProduction(input.production);
+  if(!bodyId){
+   bodyId=await saveBody(db,{...product,name:input.new_body_name});
+  }else{
+   const existingBody=await one(db,'SELECT id FROM tile_bodies WHERE id=$1',[bodyId]);
+   if(!existingBody)fail('ไม่พบแบบดินปั๊ม',404);
+  }
+  await db.query('UPDATE tile_bodies SET pieces_per_rack=$1,rest_days=$2,pieces_per_sqm=$3,destination=$4 WHERE id=$5',
+   [values.pieces_per_rack,values.rest_days,values.pieces_per_sqm,values.destination,bodyId]);
+  await db.query('UPDATE pressing_types SET pieces_per_rack=$1,rest_days=$2,pieces_per_sqm=$3,destination=$4 WHERE body_id=$5 AND active=true',
+   [values.pieces_per_rack,values.rest_days,values.pieces_per_sqm,values.destination,bodyId]);
+  await db.query('UPDATE tile_products SET body_id=$2 WHERE id=$1',[id,bodyId]);
+  return bodyId;
+ }
  if(!bodyId)bodyId=await saveBody(db,{...product,name:input.new_body_name});
  const profile=await one(db,'SELECT id FROM pressing_types WHERE body_id=$1 AND clay_type_id=$2 AND clay_color_id IS NOT DISTINCT FROM $3::integer',[bodyId,integer(input.clay_type_id,'ประเภทดิน'),input.clay_color_id??null]);
  if(!profile&&input.clay_color_id!=null&&await one(db,"SELECT id FROM pressing_types WHERE body_id=$1 AND clay='สี' AND clay_color_id IS NULL LIMIT 1",[bodyId]))fail('แบบนี้มีค่าผลิตดินสีเดิมที่ยังไม่จับคู่ กรุณาตรวจยืนยันการจับคู่ก่อนสร้างรายการใหม่',409);
@@ -112,6 +166,9 @@ export async function saveProductProduction(db:Db,id:number,input:Body){
  const production=input.production;
  if(!production||typeof production!=='object'||Array.isArray(production))fail('กรุณากรอกค่าผลิต');
  const profileId=await saveProfile(db,{...production as Body,body_id:bodyId,clay_type_id:input.clay_type_id,clay_color_id:input.clay_color_id??null},profile?.id);
+ const savedValues=parseBodyProduction(production);
+ await db.query('UPDATE tile_bodies SET pieces_per_rack=coalesce(pieces_per_rack,$1),rest_days=coalesce(rest_days,$2),pieces_per_sqm=coalesce(pieces_per_sqm,$3),destination=coalesce(destination,$4) WHERE id=$5',
+  [savedValues.pieces_per_rack,savedValues.rest_days,savedValues.pieces_per_sqm,savedValues.destination,bodyId]);
  await db.query('UPDATE tile_products SET body_id=$2 WHERE id=$1',[id,bodyId]);return profileId;
 }
 export async function snapshotOrder(db:Db,orderId:number,product:any){

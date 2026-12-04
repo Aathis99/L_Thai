@@ -1,4 +1,4 @@
-import { formInteger, formText, type TileType } from "./pressing.ts";
+import { formInteger, formText, type Destination, type TileType } from "./pressing.ts";
 import type {ClayRegistryState} from './clay-registry.ts';
 
 export const clays = ["แดง", "ขาว", "ศิลาแลง", "สี"] as const;
@@ -24,9 +24,45 @@ export interface CatalogProduct extends CatalogGeometry {
   source_row?: number | null;
 }
 
-export interface CatalogBody extends CatalogGeometry { id: number; name: string }
+export interface CatalogBody extends CatalogGeometry {
+  id: number;
+  name: string;
+  pieces_per_rack?: number | null;
+  rest_days?: number | null;
+  pieces_per_sqm?: number | null;
+  destination?: Destination | null;
+}
 export interface CatalogProfile extends TileType { body_id: number | null; clay_type_id?:number|null;clay_color_id?:number|null }
 export interface CatalogState extends Partial<ClayRegistryState> { products: CatalogProduct[]; bodies: CatalogBody[]; profiles: CatalogProfile[] }
+
+export function isBodyProductionReady(
+  body: CatalogBody | null | undefined,
+): body is CatalogBody & {
+  pieces_per_rack: number;
+  rest_days: number;
+  pieces_per_sqm: number;
+  destination: Destination;
+} {
+  return Boolean(
+    body
+      && (body.pieces_per_rack ?? 0) > 0
+      && body.rest_days != null
+      && body.rest_days >= 0
+      && (body.pieces_per_sqm ?? 0) > 0
+      && (body.destination === "color" || body.destination === "kiln"),
+  );
+}
+
+export function isProductReadyForOrder(
+  product: CatalogProduct,
+  bodies: readonly CatalogBody[],
+  profiles: readonly CatalogProfile[],
+): boolean {
+  if (!product.active || product.body_id === null) return false;
+  const body = bodies.find((item) => item.id === product.body_id);
+  if (isBodyProductionReady(body)) return true;
+  return productProfiles(product, profiles).length > 0;
+}
 
 export function geometryLabel(item: CatalogGeometry): string {
   const dimensions = [item.size_1, item.size_2].filter(value => value !== null);

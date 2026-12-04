@@ -16,8 +16,15 @@ async function loadTiles(api: Api) {
 }
 async function loadClays(api:Api){return api<ClayRegistryState>('/catalog/clays');}
 
-function TileCatalog({ data, api, user, onSaved }: CategoryRecordsProps<CatalogState>) {
-  return <Catalog data={data} actions={{ api, onSaved, can: permission => user.permissions.includes(permission) }} />;
+function TileCatalog({ data, api, user, onSaved, refresh, loading }: CategoryRecordsProps<CatalogState>) {
+  return (
+    <Catalog
+      data={data}
+      actions={{ api, onSaved, can: permission => user.permissions.includes(permission) }}
+      refresh={refresh}
+      loading={loading}
+    />
+  );
 }
 
 export default function CategoryPanel({ api, user }: { api: Api; user: SessionUser }) {
@@ -39,7 +46,7 @@ export default function CategoryPanel({ api, user }: { api: Api; user: SessionUs
         </nav>
       </div>
       {current.id === "tiles" &&
-        <CategoryRecords key="tiles" api={api} user={user} load={loadTiles} Component={TileCatalog} />}
+        <CategoryRecords key="tiles" api={api} user={user} load={loadTiles} Component={TileCatalog} hideRefreshBar />}
       {current.id === "color-chart" && <ColorChartPanel api={api} user={user} />}
       {current.id === "clays" && <CategoryRecords key="clays" api={api} user={user} load={loadClays} Component={Clays}/>}
       {current.id === "ranges" &&

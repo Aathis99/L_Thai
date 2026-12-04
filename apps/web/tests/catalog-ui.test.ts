@@ -35,6 +35,8 @@ registerHooks({
 });
 
 const { default: Catalog, ProductForm } = await import("../src/components/pressing/catalog.tsx");
+const { default: ProductDetailModal } = await import("../src/components/pressing/product-detail-modal.tsx");
+const { default: ProductionSettings } = await import("../src/components/pressing/production-settings.tsx");
 const { default: QcPage } = await import("../src/components/finishing/qc.tsx");
 const api: Api = async () => { throw new Error("Rendering must not call the API"); };
 const onSaved = async () => {};
@@ -42,32 +44,81 @@ const product: CatalogProduct = { id: 41, product_code: "T-01", name: "ศิล
   size_1: 2, size_2: null, size_unit: "in", thickness_mm: null, mounting_type: null,
   body_id: 7, active: true, description_raw: "รายละเอียดเดิมจากไฟล์", notes: "หมายเหตุจากต้นทาง", source_row: 18 };
 
-test("register shows source details and product status without production setup controls", () => {
-  const html = renderToStaticMarkup(createElement(Catalog, {
-    data: { products: [product, { ...product, id: 42, active: false }], bodies: [], profiles: [] },
-    actions: { api, onSaved, can: () => true },
+test("register shows compact table, summary strip, filters, info-soft refresh, and 12-row pagination without deprecated wording", () => {
+  const manyProducts: CatalogProduct[] = Array.from({ length: 15 }, (_, index) => ({
+    ...product,
+    id: 41 + index,
+    product_code: `T-${String(index + 1).padStart(2, "0")}`,
+    name: index === 0 ? "ศิลาแลง" : `กระเบื้องแบบ ${index + 1}`,
+    shape: index % 2 === 0 ? "สี่เหลี่ยมจัตุรัส" : null,
+    mounting_type: index === 0 ? "mesh" : null,
+    body_id: index === 0 ? 7 : null,
+    active: index !== 1,
   }));
+  const html = renderToStaticMarkup(createElement(Catalog, {
+    data: {
+      products: manyProducts,
+      bodies: [{
+        id: 7,
+        name: "แบบ 2 นิ้ว",
+        shape: null,
+        size_1: 2,
+        size_2: null,
+        size_unit: "in",
+        thickness_mm: null,
+        pieces_per_rack: 60,
+        rest_days: 0,
+        pieces_per_sqm: 100,
+        destination: "color",
+      }],
+      profiles: [],
+    },
+    actions: { api, onSaved, can: () => true },
+    refresh: async () => {},
+    loading: false,
+  }));
+
+  // Compact table + 12 rows per page pagination
+  assert.match(html, /<table[^>]*catalog-table/);
+  assert.match(html, /แสดง <strong>1–12<\/strong> จากทั้งหมด <strong>15<\/strong> รายการ/);
+  assert.match(html, /#41/);
+  assert.match(html, /#52/);
+  assert.doesNotMatch(html, /#53/);
+
+  // Info-soft distinct refresh button + add button
+  assert.match(html, /button info-soft[^>]*>.*โหลดรายการใหม่/);
+  assert.match(html, /เพิ่มรายการสินค้า/);
+
+  // Summary strip + filter controls
+  assert.match(html, /ทั้งหมด/);
+  assert.match(html, /ติดตาข่าย/);
+  assert.match(html, /ตั้งค่าผลิตแล้ว/);
+  assert.match(html, /ยังไม่ตั้งค่า/);
+  assert.match(html, /ทุกรูปทรง/);
+  assert.match(html, /ยังไม่ระบุรูปทรง/);
+
+  // Badges show standard production rates without clay count, plus secondary line & actions
+  assert.match(html, /ตั้งค่าแล้ว/);
+  assert.match(html, /60\/ไม้ · 100\/ตร\.ม\./);
+  assert.doesNotMatch(html, /ตั้งค่าแล้ว \(\d+ ดิน\)/);
   assert.match(html, /รายละเอียดเดิมจากไฟล์/);
   assert.match(html, /หมายเหตุจากต้นทาง/);
-  assert.match(html, /แถวต้นทาง<\/dt><dd>18/);
   assert.match(html, /ใช้งาน/);
   assert.match(html, /หยุดใช้/);
-  assert.match(html, /#41/);
-  assert.match(html, /#42/);
-  assert.match(html, /เพิ่มรายการสินค้า/);
-  assert.match(html, /แก้ไขสินค้า/);
   assert.match(html, /ตั้งค่าผลิต/);
+  assert.match(html, /แก้ไข/);
   assert.doesNotMatch(html, /พร้อมเปิดผลิต|ประเภทผลิตเดิม/);
   assert.equal((html.match(/<section /g) ?? []).length, 1);
 });
 
-test("read-only register retains source details without write controls", () => {
+test("read-only register retains source details and detail action without write controls", () => {
   const html = renderToStaticMarkup(createElement(Catalog, {
     data: { products: [product], bodies: [], profiles: [] },
     actions: { api, onSaved, can: () => false },
   }));
   assert.match(html, /รายละเอียดเดิมจากไฟล์/);
-  assert.doesNotMatch(html, /เพิ่มรายการสินค้า|แก้ไขสินค้า/);
+  assert.match(html, /ดูรายละเอียด/);
+  assert.doesNotMatch(html, /เพิ่มรายการสินค้า|แก้ไขสินค้า|>ตั้งค่าผลิต<\/button>|>แก้ไข<\/button>/);
 });
 
 test("product editing saves description and notes without resubmitting a stale body assignment", () => {
@@ -98,4 +149,102 @@ test("QC renders its empty production state without mesh completion panels", () 
   assert.match(html, /ยังไม่มีรอบเผาที่รอคัด QC/);
   assert.match(html, /ยังไม่มีผลคัด QC/);
   assert.doesNotMatch(html, /งานติดตาข่าย|ประวัติติดตาข่าย/);
+});
+
+test("ProductDetailModal renders full source details, body-level production standards, and manager actions", () => {
+  const data = {
+    products: [product, { ...product, id: 45, product_code: "T-02", name: "ลายคู่" }],
+    bodies: [{
+      id: 7,
+      name: "แบบ 2 นิ้ว",
+      shape: null,
+      size_1: 2,
+      size_2: null,
+      size_unit: "in",
+      thickness_mm: null,
+      pieces_per_rack: 60,
+      rest_days: 0,
+      pieces_per_sqm: 100,
+      destination: "color" as const,
+    }],
+    profiles: [],
+  };
+
+  const manageHtml = renderToStaticMarkup(createElement(ProductDetailModal, {
+    product,
+    data,
+    manage: true,
+    onClose() {},
+    onEdit() {},
+    onProduction() {},
+  }));
+  assert.match(manageHtml, /T-01 · ศิลาแลง · #41/);
+  assert.match(manageHtml, /รายละเอียดเดิมจากไฟล์/);
+  assert.match(manageHtml, /หมายเหตุจากต้นทาง/);
+  assert.match(manageHtml, /แถวต้นทาง<\/dt><dd>18/);
+  assert.match(manageHtml, /แบบ 2 นิ้ว/);
+  assert.match(manageHtml, /ใช้ร่วมกับ 2 รายการ/);
+  assert.match(manageHtml, /ค่าผลิตมาตรฐานของแบบดินปั๊ม/);
+  assert.match(manageHtml, /60 แผ่น/);
+  assert.match(manageHtml, /100 แผ่น\/ตร\.ม\./);
+  assert.match(manageHtml, /ชุบ\/เคลือบสี/);
+  assert.match(manageHtml, /ตั้งค่าผลิต/);
+  assert.match(manageHtml, /แก้ไขสินค้า/);
+
+  const readOnlyHtml = renderToStaticMarkup(createElement(ProductDetailModal, {
+    product: { ...product, body_id: null },
+    data,
+    manage: false,
+    onClose() {},
+    onEdit() {},
+    onProduction() {},
+  }));
+  assert.match(readOnlyHtml, /ยังไม่ตั้งค่า/);
+  assert.doesNotMatch(readOnlyHtml, /แก้ไขสินค้า|ตั้งค่าผลิต/);
+});
+
+test("ProductionSettings renders clay-free standard production form with rest_days=0 and color destination defaults", () => {
+  const data = {
+    products: [product, { ...product, id: 45, product_code: "T-02", name: "ลายคู่", body_id: 7 }],
+    bodies: [{
+      id: 7,
+      name: "แบบ 2 นิ้ว",
+      shape: null,
+      size_1: 2,
+      size_2: null,
+      size_unit: "in",
+      thickness_mm: null,
+      pieces_per_rack: 60,
+      rest_days: 2,
+      pieces_per_sqm: 100,
+      destination: "kiln" as const,
+    }],
+    profiles: [],
+  };
+
+  // Existing configured body prefills values and shows shared body alert, without any clay selectors
+  const html = renderToStaticMarkup(createElement(ProductionSettings, {
+    product,
+    data,
+    actions: { api, onSaved },
+    onClose() {},
+  }));
+  assert.match(html, /ค่าผลิตมาตรฐาน/);
+  assert.match(html, /name="pieces_per_rack"[^>]*value="60"/);
+  assert.match(html, /name="pieces_per_sqm"[^>]*value="100"/);
+  assert.match(html, /name="rest_days"[^>]*value="2"/);
+  assert.match(html, /ใช้ร่วมกับ 2 รายการ/);
+  assert.match(html, /T-02/);
+  assert.doesNotMatch(html, /name="clay_type_id"|name="clay_color_id"|ตารางสรุปค่าผลิต/);
+
+  // New unconfigured product defaults rest_days=0 and destination=color
+  const freshHtml = renderToStaticMarkup(createElement(ProductionSettings, {
+    product: { ...product, body_id: null },
+    data,
+    actions: { api, onSaved },
+    onClose() {},
+  }));
+  assert.match(freshHtml, /name="rest_days"[^>]*value="0"/);
+  assert.match(freshHtml, /value="color" selected=""/);
+  assert.doesNotMatch(freshHtml, /name="clay_type_id"|name="clay_color_id"/);
 });

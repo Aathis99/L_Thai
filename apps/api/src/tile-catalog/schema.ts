@@ -35,6 +35,15 @@ export async function migrateTileCatalog(db:Db){
   ALTER TABLE pressing_orders ADD COLUMN IF NOT EXISTS production_clay_color text;
   ALTER TABLE pressing_orders ADD COLUMN IF NOT EXISTS production_pieces_per_rack integer;
   ALTER TABLE pressing_orders ADD COLUMN IF NOT EXISTS production_rest_days integer;
+  ALTER TABLE tile_bodies ADD COLUMN IF NOT EXISTS pieces_per_rack integer CHECK(pieces_per_rack>0);
+  ALTER TABLE tile_bodies ADD COLUMN IF NOT EXISTS rest_days integer CHECK(rest_days>=0);
+  ALTER TABLE tile_bodies ADD COLUMN IF NOT EXISTS pieces_per_sqm double precision CHECK(pieces_per_sqm>0 AND pieces_per_sqm<'Infinity');
+  ALTER TABLE tile_bodies ADD COLUMN IF NOT EXISTS destination text CHECK(destination IN ('color','kiln'));
+  UPDATE tile_bodies b SET pieces_per_rack=src.pieces_per_rack,rest_days=src.rest_days,pieces_per_sqm=src.pieces_per_sqm,destination=src.destination
+   FROM (SELECT DISTINCT ON (body_id) body_id,pieces_per_rack,rest_days,pieces_per_sqm,destination FROM pressing_types
+    WHERE body_id IS NOT NULL AND active=true AND pieces_per_rack>0 AND rest_days>=0 AND pieces_per_sqm IS NOT NULL AND pieces_per_sqm>0 AND destination IN ('color','kiln')
+    ORDER BY body_id,id DESC) src
+   WHERE b.id=src.body_id AND b.pieces_per_rack IS NULL;
   CREATE TABLE IF NOT EXISTS tile_mesh_entries(
    id serial PRIMARY KEY,order_id integer NOT NULL REFERENCES pressing_orders(id),pieces integer NOT NULL CHECK(pieces>0),
    lines jsonb NOT NULL,recorded_by integer NOT NULL REFERENCES users(id),recorded_at timestamptz NOT NULL DEFAULT now(),

@@ -1,6 +1,6 @@
 import { fail, text } from '../auth.js';
 import { all, one, type Db } from '../database.js';
-import {snapshotOrder,validateProductOrder} from '../tile-catalog/catalog.js';
+import {resolveOrderTypeId,snapshotOrder,validateProductOrder} from '../tile-catalog/catalog.js';
 import {resolveClayIdentity} from '../clay-registry/identity.js';
 
 type Body = Record<string, unknown>;
@@ -173,7 +173,7 @@ export async function listOrdersPaged(db: Db, query: Record<string, any>) {
 }
 
 export async function createOrder(db: Db, body: Body): Promise<number> {
-  const typeId = integer(body.type_id, 'ประเภทกระเบื้อง');
+  const typeId = await resolveOrderTypeId(db, body);
   const product=await validateProductOrder(db,body,typeId);
   const purpose = body.purpose;
   if (purpose !== 'customer' && purpose !== 'stock') fail('กรุณาเลือกที่มาของใบสั่งผลิต');
