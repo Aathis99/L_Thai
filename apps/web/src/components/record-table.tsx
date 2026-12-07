@@ -2,16 +2,88 @@
 
 import type { ReactNode } from "react";
 import { Badge } from "./fields";
-import { matchesEmployeeFilter } from "../lib/model";
 import { formatEmployeeName, matchesEmployeeSearch } from "../lib/employee-names";
+import { formatEmployeeIdentityLines } from "../lib/employee-view";
+import { matchesEmployeeFilter } from "../lib/model";
 import {
   labels,
-  symbols,
   type EditableRecord,
+  type Employee,
   type Records,
   type SessionUser,
   type View,
 } from "../lib/types";
+
+function EmptyIcon({ view }: { view: View }) {
+  const props = {
+    width: 24,
+    height: 24,
+    viewBox: "0 0 24 24",
+    fill: "none",
+    stroke: "currentColor",
+    strokeWidth: 1.8,
+    strokeLinecap: "round" as const,
+    strokeLinejoin: "round" as const,
+    "aria-hidden": true,
+  };
+  switch (view) {
+    case "employees":
+      return (
+        <svg {...props}>
+          <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+          <circle cx="9" cy="7" r="4" />
+          <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+          <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+        </svg>
+      );
+    case "positions":
+      return (
+        <svg {...props}>
+          <rect x="2" y="7" width="20" height="14" rx="2" />
+          <path d="M16 21V5a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16" />
+        </svg>
+      );
+    case "users":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="8" r="4" />
+          <path d="M20 21a8 8 0 0 0-16 0" />
+        </svg>
+      );
+    case "roles":
+      return (
+        <svg {...props}>
+          <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+        </svg>
+      );
+    case "audit":
+      return (
+        <svg {...props}>
+          <circle cx="12" cy="12" r="10" />
+          <polyline points="12 6 12 12 16 14" />
+        </svg>
+      );
+  }
+}
+
+function PlusIcon() {
+  return (
+    <svg
+      width="16"
+      height="16"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </svg>
+  );
+}
 
 export default function RecordTable({
   view,
@@ -22,6 +94,8 @@ export default function RecordTable({
   filter,
   totalCount,
   serverFiltered = false,
+  hasActiveFilters,
+  onClearFilters,
   onEdit,
   onDelete,
   onCreate,
@@ -34,6 +108,8 @@ export default function RecordTable({
   filter: string;
   totalCount?: number;
   serverFiltered?: boolean;
+  hasActiveFilters?: boolean;
+  onClearFilters?: () => void;
   onEdit: (item: EditableRecord) => void;
   onDelete: (item: EditableRecord) => void;
   onCreate: () => void;
@@ -42,13 +118,14 @@ export default function RecordTable({
     Object.values(item).some((value) =>
       String(value ?? "")
         .toLocaleLowerCase("th")
-        .includes(query.toLocaleLowerCase("th")),
+        .includes(query.trim().toLocaleLowerCase("th")),
     );
   const can = (permission: string) => user.permissions.includes(permission);
   const editable =
     view === "employees" ? can("employees.update") : can(`${view}.manage`);
   const removable =
     view === "employees" ? can("employees.delete") : can(`${view}.manage`);
+
   const actions = (item: EditableRecord) => {
     const name = "first_name" in item ? formatEmployeeName(item) : item.name;
     if (
@@ -57,15 +134,21 @@ export default function RecordTable({
     )
       return <span className="text-factory-muted">—</span>;
     return (
-      <div className="flex gap-[9px] whitespace-nowrap">
+      <div className="people-row-actions">
         {editable && (
-          <button className="table-button warning" aria-label={`แก้ไข ${name}`} onClick={() => onEdit(item)}>
+          <button
+            type="button"
+            className="table-button warning people-action-btn"
+            aria-label={`แก้ไข ${name}`}
+            onClick={() => onEdit(item)}
+          >
             แก้ไข
           </button>
         )}
         {removable && (
           <button
-            className="table-button danger"
+            type="button"
+            className="table-button danger people-action-btn"
             aria-label={`ลบ ${name}`}
             onClick={() => onDelete(item)}
           >
@@ -75,48 +158,134 @@ export default function RecordTable({
       </div>
     );
   };
+
+  const filtered =
+    hasActiveFilters ??
+    Boolean(query.trim() || (view === "employees" && filter !== "current"));
+  const creatable =
+    view !== "audit" &&
+    (view === "employees" ? can("employees.create") : can(`${view}.manage`));
+
+  if (view === "employees") {
+    const employeeRows: Employee[] = serverFiltered
+      ? records.employees
+      : records.employees
+          .filter((item) => matchesEmployeeSearch(item, query))
+          .filter((item) => matchesEmployeeFilter(item, filter));
+    const displayTotal = totalCount ?? employeeRows.length;
+
+    return (
+      <>
+        <p className="people-result-summary" aria-live="polite">
+          แสดง <strong>{employeeRows.length.toLocaleString("th-TH")}</strong> จากทั้งหมด{" "}
+          <strong>{displayTotal.toLocaleString("th-TH")}</strong> คน
+        </p>
+        {employeeRows.length ? (
+          <div className="people-table-wrap people-employees-wrap">
+            <table className="people-table people-employees-table">
+              <thead>
+                <tr>
+                  <th scope="col" className="people-col-code">รหัส</th>
+                  <th scope="col" className="people-col-name">ชื่อพนักงาน</th>
+                  <th scope="col" className="people-col-org">แผนก / ตำแหน่ง</th>
+                  <th scope="col" className="people-col-phone">เบอร์โทร</th>
+                  <th scope="col" className="people-col-id">เลข ปชช. / ปกส.</th>
+                  <th scope="col" className="people-col-status">สถานะ</th>
+                  <th scope="col" className="people-col-actions">จัดการ</th>
+                </tr>
+              </thead>
+              <tbody>
+                {employeeRows.map((item) => {
+                  const fullName = formatEmployeeName(item);
+                  const idLines = formatEmployeeIdentityLines(item);
+                  const avatarChar = (item.first_name || fullName).trim().slice(0, 1) || "พ";
+                  return (
+                    <tr key={item.id} className="people-emp-row">
+                      <td className="people-cell-code">
+                        <span className="code">{item.code}</span>
+                      </td>
+                      <td className="people-cell-name">
+                        <div className="person">
+                          <span className="avatar small" aria-hidden="true">
+                            {avatarChar}
+                          </span>
+                          <strong className="people-emp-name">{fullName}</strong>
+                        </div>
+                      </td>
+                      <td className="people-cell-org">
+                        <div className="people-org-stack">
+                          <span className={item.department ? "people-dept-label" : "people-muted-inline"}>
+                            {item.department || "ยังไม่ระบุแผนก"}
+                          </span>
+                          {item.position_name ? (
+                            <span className="people-pos-chip">{item.position_name}</span>
+                          ) : (
+                            <span className="people-muted-inline">ยังไม่ระบุตำแหน่ง</span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="people-cell-phone">
+                        <span className={item.phone ? "people-num" : "text-factory-muted"}>
+                          {item.phone || "—"}
+                        </span>
+                      </td>
+                      <td className="people-cell-id">
+                        {idLines.length ? (
+                          <div className="people-id-stack">
+                            {idLines.map((line, index) => (
+                              <span key={`${line.label ?? "id"}-${index}`} className="people-id-line">
+                                {line.label && <span className="people-id-tag">{line.label}</span>}
+                                <span className="people-num">{line.value}</span>
+                              </span>
+                            ))}
+                          </div>
+                        ) : (
+                          <span className="text-factory-muted">—</span>
+                        )}
+                      </td>
+                      <td className="people-cell-status">
+                        <Badge active={item.active} archived={item.archived} />
+                      </td>
+                      <td className="people-cell-actions">{actions(item)}</td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="empty">
+            <span className="empty-symbol" aria-hidden="true">
+              <EmptyIcon view="employees" />
+            </span>
+            <h3>{filtered ? "ไม่พบพนักงานตามเงื่อนไขที่ค้นหา" : "ยังไม่มีทะเบียนพนักงาน"}</h3>
+            <p>
+              {filtered
+                ? "ลองเปลี่ยนคำค้นหา หรือล้างตัวกรองแผนก ตำแหน่ง และสถานะ"
+                : "เริ่มเพิ่มทะเบียนพนักงาน เพื่อใช้เชื่อมโยงข้อมูลในทุกส่วนงาน"}
+            </p>
+            {filtered && onClearFilters ? (
+              <button type="button" className="button secondary" onClick={onClearFilters}>
+                ล้างตัวกรองทั้งหมด
+              </button>
+            ) : (
+              !filtered &&
+              creatable && (
+                <button type="button" className="button primary" onClick={onCreate}>
+                  <PlusIcon />
+                  <span>เพิ่มพนักงาน</span>
+                </button>
+              )
+            )}
+          </div>
+        )}
+      </>
+    );
+  }
+
   let headers: string[];
   let rows: { id: number; cells: ReactNode[] }[];
-  if (view === "employees") {
-    headers = [
-      "รหัสพนักงาน",
-      "ชื่อพนักงาน",
-      "แผนก / ตำแหน่ง",
-      "เบอร์โทร",
-      "เลขประกันสังคม",
-      "เลขประจำตัวประชาชนผู้เสียภาษีอากร",
-      "สถานะ",
-      "จัดการ",
-    ];
-    rows = records.employees
-      .filter((item) => matchesEmployeeSearch(item, query))
-      .filter((item) => matchesEmployeeFilter(item, filter))
-      .map((item) => ({
-        id: item.id,
-        cells: [
-          <span className="code" key="code">
-            {item.code}
-          </span>,
-          <div className="person" key="name">
-            <span className="avatar small" aria-hidden="true">
-              {formatEmployeeName(item).slice(0, 1)}
-            </span>
-            <strong>{formatEmployeeName(item)}</strong>
-          </div>,
-          <span key="position">
-            {item.department || "ยังไม่ระบุแผนก"}
-            <small className="subtext">
-              {item.position_name || "ยังไม่ระบุตำแหน่ง"}
-            </small>
-          </span>,
-          item.phone || "—",
-          item.social_security_number || "—",
-          item.taxpayer_id || "—",
-          <Badge active={item.active} archived={item.archived} key="status" />,
-          actions(item),
-        ],
-      }));
-  } else if (view === "positions") {
+  if (view === "positions") {
     headers = ["ชื่อตำแหน่ง", "จัดการ"];
     rows = records.positions
       .filter(match)
@@ -134,7 +303,9 @@ export default function RecordTable({
       "จัดการ",
     ];
     rows = records.users.filter(match).map((item) => {
-      const employee = records.employees.find(employee => employee.id === item.employee_id);
+      const employee = records.employees.find(
+        (candidate) => candidate.id === item.employee_id,
+      );
       return {
         id: item.id,
         cells: [
@@ -145,7 +316,9 @@ export default function RecordTable({
           item.name,
           item.role_name,
           item.employee_id
-            ? employee ? formatEmployeeName(employee) : `พนักงาน #${item.employee_id}`
+            ? employee
+              ? formatEmployeeName(employee)
+              : `พนักงาน #${item.employee_id}`
             : "ไม่เชื่อมโยง",
           <Badge active={item.active} key="status" />,
           actions(item),
@@ -195,23 +368,24 @@ export default function RecordTable({
       ],
     }));
   }
-  const filtered = query || (view === "employees" && filter !== "current");
-  const creatable =
-    view !== "audit" &&
-    (view === "employees" ? can("employees.create") : can(`${view}.manage`));
+
   const displayTotal = totalCount ?? rows.length;
   return (
     <>
-      <p className="result-summary" aria-live="polite">
-        พบ {displayTotal.toLocaleString("th-TH")} รายการ
+      <p className="people-result-summary" aria-live="polite">
+        พบ <strong>{displayTotal.toLocaleString("th-TH")}</strong> รายการ
       </p>
       {rows.length ? (
-        <div className="w-full overflow-auto">
-          <table>
+        <div className="people-table-wrap">
+          <table className="people-table">
             <thead>
               <tr>
                 {headers.map((header) => (
-                  <th scope="col" key={header}>
+                  <th
+                    scope="col"
+                    key={header}
+                    className={header === "จัดการ" ? "people-col-actions" : undefined}
+                  >
                     {header}
                   </th>
                 ))}
@@ -221,7 +395,14 @@ export default function RecordTable({
               {rows.map((row) => (
                 <tr key={row.id}>
                   {row.cells.map((cell, index) => (
-                    <td key={index}>{cell}</td>
+                    <td
+                      key={index}
+                      className={
+                        headers[index] === "จัดการ" ? "people-cell-actions" : undefined
+                      }
+                    >
+                      {cell}
+                    </td>
                   ))}
                 </tr>
               ))}
@@ -231,24 +412,28 @@ export default function RecordTable({
       ) : (
         <div className="empty">
           <span className="empty-symbol" aria-hidden="true">
-            {symbols[view]}
+            <EmptyIcon view={view} />
           </span>
-          <h3>
-            {filtered ? "ไม่พบรายการที่ค้นหา" : `ยังไม่มี${labels[view]}`}
-          </h3>
+          <h3>{filtered ? "ไม่พบรายการที่ค้นหา" : `ยังไม่มี${labels[view]}`}</h3>
           <p>
             {filtered
               ? "ลองเปลี่ยนคำค้นหาหรือเงื่อนไขการกรอง"
-              : view === "employees"
-                ? "เริ่มเพิ่มทะเบียนพนักงาน หรือใช้ข้อมูลที่นำเข้าจากไฟล์ของโรงงาน"
-                : view === "positions"
-                  ? "เพิ่มตำแหน่ง เช่น ธุรการ หรือพนักงานปั๊มขึ้นรูป เพื่อใช้ในทะเบียนพนักงาน"
-                  : "รายการจะปรากฏที่นี่เมื่อเริ่มใช้งาน"}
+              : view === "positions"
+                ? "เพิ่มตำแหน่ง เช่น ธุรการ หรือคนงาน เพื่อใช้ในทะเบียนพนักงาน"
+                : "รายการจะปรากฏที่นี่เมื่อเริ่มใช้งาน"}
           </p>
-          {!filtered && creatable && (
-            <button className="button primary" onClick={onCreate}>
-              ＋ เพิ่ม{view === "roles" ? "บทบาท" : labels[view]}
+          {filtered && onClearFilters ? (
+            <button type="button" className="button secondary" onClick={onClearFilters}>
+              ล้างคำค้นหา
             </button>
+          ) : (
+            !filtered &&
+            creatable && (
+              <button type="button" className="button primary" onClick={onCreate}>
+                <PlusIcon />
+                <span>เพิ่ม{view === "roles" ? "บทบาท" : labels[view]}</span>
+              </button>
+            )
           )}
         </div>
       )}
