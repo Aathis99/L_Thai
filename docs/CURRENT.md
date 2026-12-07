@@ -2,6 +2,11 @@
 
 อัปเดต: 7 ธันวาคม 2026
 
+## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ย้ายแท็บ `ชาร์ตสี` ต่อท้าย `ทะเบียนกระเบื้อง` ใน `ข้อมูลหลัก → หมวดหมู่`
+
+- ปรับลำดับแท็บใน `apps/web/src/lib/category.ts` เป็น `ทะเบียนกระเบื้อง → ชาร์ตสี → ทะเบียนประเภทดิน → ช่วงอุณหภูมิ` พร้อมเพิ่ม `type="button"` ใน `apps/web/src/components/category/panel.tsx` และอัปเดต `apps/web/tests/category.test.ts` (`npm run check` ผ่าน, `@lthai/web` 178/178 PASS, `next build` ผ่าน)
+- รวม `new_feature` เข้า `main`, push `origin/main` และ `origin/new_feature`, ซิงก์ `new_feature` ตรงกับ `main`, และ rebuild `lthai-docker` (`web`) บน `D:\LThai` พอร์ต `3001` เรียบร้อย (ไม่มีการเปลี่ยนแปลงฐานข้อมูลหรือ API)
+
 ## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ปรับตำแหน่งงาน/แผนกพนักงานปี 2569 และปรับปรุง UX/UI หน้าพนักงานกับหมวดบุคลากรและระบบ
 
 - ผู้ใช้ตรวจรับบนชุด Docker QA (`http://127.0.0.1:3193`) และสั่งนำขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) พร้อมเก็บกวาดชุด QA เมื่อ 7 ธันวาคม 2026: commit และ merge `new_feature` เข้า `main` ด้วยข้อความ `"เพิ่มตำแหน่ง และ จัดการหน้า ux-ui ให้ใช้งานสะดวกขึ้น"`, push `origin/main` และ `origin/new_feature`, และซิงก์ `new_feature` ตรงกับ `main` เพื่อพัฒนาต่อตามกติกาใน `AGENTS.md`
