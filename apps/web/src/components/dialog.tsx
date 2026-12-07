@@ -194,7 +194,7 @@ export default function Dialog({
             ยกเลิก
           </button>
           <button
-            className={`button ${state.kind === "delete" ? "destructive" : "success"}`}
+            className={`button ${state.kind === "delete" ? "destructive" : "primary"}`}
             disabled={busy}
           >
             {busy

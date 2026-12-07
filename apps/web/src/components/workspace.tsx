@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
 import { InlineAlert } from "./alert/inline-alert";
 import { useAlert } from "./alert/provider";
 import Auth from "./auth";
@@ -19,10 +19,19 @@ import ExecutivePanel from "./executive/panel";
 import { PaginationBar, QuickRangeBar } from "./ui/pagination";
 import { visibleCategoryTabs } from "../lib/category";
 import {
+  paginateSlice,
   resolveQuickRange,
   useDebouncedValue,
   type QuickRangePreset,
 } from "../lib/pagination";
+import {
+  EMPLOYEE_UNASSIGNED,
+  employeeDepartmentOptions,
+  employeeSummaryStats,
+  filterEmployees,
+  hasActiveEmployeeFilters,
+  type EmployeeStatusFilter,
+} from "../lib/employee-view";
 import {
   defaultCollapsedNavGroups,
   ensureGroupExpanded,
@@ -62,7 +71,7 @@ function groupForView(target: WorkspaceView | null): NavGroupId | null {
   return navGroups.find((group) => group.views.includes(target))?.id ?? null;
 }
 
-function NavIcon({ name, size = 18 }: { name: WorkspaceView | "factory" | "logout" | "search" | "active"; size?: number }) {
+function NavIcon({ name, size = 18 }: { name: WorkspaceView | "factory" | "logout" | "search" | "active" | "plus" | "refresh" | "clear"; size?: number }) {
   const props = { width: size, height: size, viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: 1.8, strokeLinecap: "round" as const, strokeLinejoin: "round" as const, "aria-hidden": true };
   switch (name) {
     case "executive":
@@ -99,6 +108,12 @@ function NavIcon({ name, size = 18 }: { name: WorkspaceView | "factory" | "logou
       return <svg {...props}><circle cx="11" cy="11" r="7" /><path d="m20 20-3.5-3.5" /></svg>;
     case "active":
       return <svg {...props}><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14" /><polyline points="22 4 12 14.01 9 11.01" /></svg>;
+    case "plus":
+      return <svg {...props} strokeWidth={2.2}><path d="M12 5v14" /><path d="M5 12h14" /></svg>;
+    case "refresh":
+      return <svg {...props} strokeWidth={2}><path d="M21 12a9 9 0 1 1-2.64-6.36" /><path d="M21 3v6h-6" /></svg>;
+    case "clear":
+      return <svg {...props} strokeWidth={2.2}><path d="M18 6 6 18" /><path d="m6 6 12 12" /></svg>;
   }
 }
 
@@ -146,8 +161,14 @@ export default function Workspace() {
   const [qcRound, setQcRound] = useState<number>();
   const [kilnTab, setKilnTab] = useState<KilnTab>();
   const [query, setQuery] = useState("");
+  const deferredQuery = useDeferredValue(query);
   const debouncedQuery = useDebouncedValue(query, 250);
-  const [filter, setFilter] = useState("current");
+  const [filter, setFilter] = useState<EmployeeStatusFilter>("current");
+  const [departmentFilter, setDepartmentFilter] = useState("");
+  const [positionFilter, setPositionFilter] = useState("");
+  const [employeePage, setEmployeePage] = useState(1);
+  const [employeePageSize, setEmployeePageSize] = useState(25);
+  const [refreshing, setRefreshing] = useState(false);
   const initialAuditRange = resolveQuickRange("30d");
   const [auditItems, setAuditItems] = useState<Records["audit"]>([]);
   const [auditTotal, setAuditTotal] = useState(0);
@@ -168,6 +189,49 @@ export default function Workspace() {
     people: false,
   });
   const [sidebarReady, setSidebarReady] = useState(false);
+
+  const employeeStats = useMemo(
+    () => employeeSummaryStats(records.employees),
+    [records.employees],
+  );
+  const departmentOptions = useMemo(
+    () => employeeDepartmentOptions(records.employees),
+    [records.employees],
+  );
+  const employeeFilters = useMemo(
+    () => ({
+      query: deferredQuery,
+      status: filter,
+      department: departmentFilter,
+      position: positionFilter,
+    }),
+    [deferredQuery, filter, departmentFilter, positionFilter],
+  );
+  const filteredEmployees = useMemo(
+    () => filterEmployees(records.employees, employeeFilters),
+    [records.employees, employeeFilters],
+  );
+  const pagedEmployees = useMemo(
+    () => paginateSlice(filteredEmployees, employeePage, employeePageSize),
+    [filteredEmployees, employeePage, employeePageSize],
+  );
+  const hasEmployeeFilters = useMemo(
+    () =>
+      hasActiveEmployeeFilters({
+        query,
+        status: filter,
+        department: departmentFilter,
+        position: positionFilter,
+      }),
+    [query, filter, departmentFilter, positionFilter],
+  );
+  const resetEmployeeFilters = useCallback(() => {
+    setQuery("");
+    setFilter("current");
+    setDepartmentFilter("");
+    setPositionFilter("");
+    setEmployeePage(1);
+  }, []);
 
   const clearSession = useCallback(() => {
     clearToasts();
@@ -341,6 +405,9 @@ export default function Workspace() {
     setQuery("");
     setAuditPage(1);
     setFilter("current");
+    setDepartmentFilter("");
+    setPositionFilter("");
+    setEmployeePage(1);
     setDialog(null);
     try {
       await refresh();
@@ -357,6 +424,9 @@ export default function Workspace() {
       clearSession();
       setQuery("");
       setFilter("current");
+      setDepartmentFilter("");
+      setPositionFilter("");
+      setEmployeePage(1);
     } catch (cause) {
       toast.error(
         "ออกจากระบบไม่สำเร็จ",
@@ -429,14 +499,28 @@ export default function Workspace() {
   const recordView = view === "executive" || view === "pressing" || view === "category" || view === "glazing" ||
     view === "firing" || view === "qc" || view === "stock" || view === "raw-clay" ? null : view;
   const current = records.employees.filter((employee) => !employee.archived);
-  const active = current.filter((employee) => employee.active);
   const create = () => {
     if (recordView && recordView !== "audit")
       setDialog({ kind: "editor", view: recordView });
   };
+  const manualRefresh = async () => {
+    setRefreshing(true);
+    try {
+      await refresh();
+      if (recordView === "audit") {
+        setAuditPage(1);
+      }
+    } catch (cause) {
+      if (!(cause instanceof ApiError && cause.status === 401)) {
+        setError(cause instanceof Error ? cause.message : "โหลดข้อมูลไม่สำเร็จ");
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  };
   return (
     <>
-      <div className="min-h-dvh">
+      <div className={recordView ? "min-h-dvh people-viewport-shell" : "min-h-dvh"}>
         <aside className="sidebar">
           <Brand />
           <div className="workspace-label">พื้นที่ทำงานของโรงงาน</div>
@@ -580,7 +664,6 @@ export default function Workspace() {
             {view !== "executive" && (
             <div className="page-head">
               <div>
-                {(recordView || !view) && <p className="eyebrow">PEOPLE &amp; ACCESS</p>}
                 <h1>{workspaceLabel(view)}</h1>
                 {view !== "stock" && view !== "glazing" && view !== "firing" && view !== "qc" && view !== "raw-clay" && <p>
                   {view === "pressing"
@@ -592,16 +675,30 @@ export default function Workspace() {
                         : "บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าถึงเมนู กรุณาติดต่อผู้ดูแลระบบ"}
                 </p>}
               </div>
-              {recordView &&
-                recordView !== "audit" &&
-                (recordView === "employees"
-                  ? can("employees.create")
-                  : can(`${recordView}.manage`)) && (
-                  <button className="button primary" onClick={create}>
-                    <span aria-hidden="true">＋</span> เพิ่ม
-                    {recordView === "roles" ? "บทบาท" : labels[recordView]}
+              {recordView && (
+                <div className="catalog-header-actions">
+                  <button
+                    type="button"
+                    className="button info-soft"
+                    onClick={() => void manualRefresh()}
+                    disabled={refreshing}
+                  >
+                    <span className={refreshing ? "catalog-spin-icon inline-flex" : "inline-flex"} aria-hidden="true">
+                      <NavIcon name="refresh" size={16} />
+                    </span>
+                    <span>{refreshing ? "กำลังโหลด…" : "โหลดรายการใหม่"}</span>
                   </button>
-                )}
+                  {recordView !== "audit" &&
+                    (recordView === "employees"
+                      ? can("employees.create")
+                      : can(`${recordView}.manage`)) && (
+                      <button type="button" className="button primary" onClick={create}>
+                        <NavIcon name="plus" size={16} />
+                        <span>เพิ่ม{recordView === "roles" ? "บทบาท" : labels[recordView]}</span>
+                      </button>
+                    )}
+                </div>
+              )}
             </div>
             )}
             {error && (
@@ -613,76 +710,11 @@ export default function Workspace() {
                   <button
                     type="button"
                     className="button secondary"
-                    onClick={() =>
-                      void refresh().catch((cause) =>
-                        setError(
-                          cause instanceof Error
-                            ? cause.message
-                            : "โหลดข้อมูลไม่สำเร็จ",
-                        ),
-                      )
-                    }
+                    onClick={() => void manualRefresh()}
                   >
                     ลองใหม่
                   </button>
                 }
-              />
-            )}
-            {view === "employees" && (
-              <section className="stats" aria-label="ภาพรวมพนักงาน">
-                <article>
-                  <span className="stat-icon sand" aria-hidden="true">
-                    <NavIcon name="employees" size={20} />
-                  </span>
-                  <div>
-                    <span>พนักงานทั้งหมด</span>
-                    <strong>
-                      {current.length}
-                      <small>คน</small>
-                    </strong>
-                  </div>
-                  <i>ข้อมูลปัจจุบัน</i>
-                </article>
-                <article>
-                  <span className="stat-icon mint" aria-hidden="true">
-                    <NavIcon name="active" size={20} />
-                  </span>
-                  <div>
-                    <span>กำลังปฏิบัติงาน</span>
-                    <strong>
-                      {active.length}
-                      <small>คน</small>
-                    </strong>
-                  </div>
-                  <i>เปิดใช้งาน</i>
-                </article>
-                <article>
-                  <span className="stat-icon clay" aria-hidden="true">
-                    <NavIcon name="positions" size={20} />
-                  </span>
-                  <div>
-                    <span>ตำแหน่งงาน</span>
-                    <strong>
-                      {records.positions.length}
-                      <small>ตำแหน่ง</small>
-                    </strong>
-                  </div>
-                  <i>ตำแหน่งในโรงงาน</i>
-                </article>
-              </section>
-            )}
-            {view === "users" && (
-              <InlineAlert
-                tone="info"
-                title="บัญชีผู้ใช้แยกจากทะเบียนพนักงาน"
-                detail="บัญชีผู้ใช้ใช้สำหรับเข้าสู่ระบบเท่านั้น ไม่จำเป็นต้องสร้างบัญชีให้พนักงานทุกคน"
-              />
-            )}
-            {view === "roles" && (
-              <InlineAlert
-                tone="info"
-                title="บทบาทกำหนดสิทธิ์ใช้งานในระบบ"
-                detail="ตำแหน่งงานบอกว่าทำหน้าที่อะไร ส่วนบทบาทกำหนดสิทธิ์ที่ใช้ในโปรแกรม การเปลี่ยนสิทธิ์มีผลทันที"
               />
             )}
             {view === "executive" && showExecutive && <ExecutivePanel api={api} />}
@@ -700,30 +732,125 @@ export default function Workspace() {
             {view === "stock" && showStock && <StockPanel api={api} user={user} initialTab={stockTab} />}
             {view === "raw-clay" && canOpenView(user, "raw-clay") && <RawClayPanel api={api} user={user} />}
             {recordView && (
-              <section className="panel">
-                <div className="panel-toolbar">
-                  <div>
-                    <h2>รายการ{labels[recordView]}</h2>
+              <section className="panel people-panel">
+                {recordView === "employees" && (
+                  <div className="catalog-summary-strip people-summary-strip" role="group" aria-label="สรุปและกรองด่วนพนักงาน">
+                    <button
+                      type="button"
+                      className={`catalog-kpi-chip${!hasEmployeeFilters ? " is-active" : ""}`}
+                      aria-pressed={!hasEmployeeFilters}
+                      onClick={resetEmployeeFilters}
+                    >
+                      <span className="catalog-kpi-label">ทั้งหมด</span>
+                      <strong className="catalog-kpi-count">{employeeStats.current.toLocaleString("th-TH")}</strong>
+                    </button>
+                    <button
+                      type="button"
+                      className={`catalog-kpi-chip${filter === "active" ? " is-active" : ""}`}
+                      aria-pressed={filter === "active"}
+                      onClick={() => {
+                        setFilter(filter === "active" ? "current" : "active");
+                        setEmployeePage(1);
+                      }}
+                    >
+                      <span className="catalog-kpi-dot is-good" aria-hidden="true" />
+                      <span className="catalog-kpi-label">กำลังปฏิบัติงาน</span>
+                      <strong className="catalog-kpi-count">{employeeStats.active.toLocaleString("th-TH")}</strong>
+                    </button>
+                    <button
+                      type="button"
+                      className={`catalog-kpi-chip${filter === "inactive" ? " is-active" : ""}`}
+                      aria-pressed={filter === "inactive"}
+                      onClick={() => {
+                        setFilter(filter === "inactive" ? "current" : "inactive");
+                        setEmployeePage(1);
+                      }}
+                    >
+                      <span className="catalog-kpi-dot is-neutral" aria-hidden="true" />
+                      <span className="catalog-kpi-label">ปิดใช้งาน</span>
+                      <strong className="catalog-kpi-count">{employeeStats.inactive.toLocaleString("th-TH")}</strong>
+                    </button>
                   </div>
-                  <div className="toolbar-controls">
-                    <label className="search">
-                      <span aria-hidden="true"><NavIcon name="search" size={16} /></span>
-                      <input
-                        aria-label={`ค้นหา${labels[recordView]}`}
-                        placeholder={`ค้นหา${recordView === "employees" ? "ชื่อ รหัส หรือแผนก" : labels[recordView]}…`}
-                        value={query}
-                        onChange={(event) => {
-                          setQuery(event.target.value);
+                )}
+                <div className="catalog-filter-bar people-filter-bar">
+                  <label className="search catalog-search-box people-search-box">
+                    <span aria-hidden="true"><NavIcon name="search" size={16} /></span>
+                    <input
+                      aria-label={`ค้นหา${labels[recordView]}`}
+                      placeholder={
+                        recordView === "employees"
+                          ? "ค้นหาชื่อ รหัส แผนก ตำแหน่ง เบอร์โทร หรือเลขบัตร…"
+                          : `ค้นหา${labels[recordView]}…`
+                      }
+                      value={query}
+                      onChange={(event) => {
+                        setQuery(event.target.value);
+                        if (recordView === "employees") setEmployeePage(1);
+                        if (recordView === "audit") setAuditPage(1);
+                      }}
+                    />
+                    {query && (
+                      <button
+                        type="button"
+                        className="people-search-clear"
+                        aria-label="ล้างคำค้นหา"
+                        onClick={() => {
+                          setQuery("");
+                          if (recordView === "employees") setEmployeePage(1);
                           if (recordView === "audit") setAuditPage(1);
                         }}
-                      />
-                    </label>
-                    {recordView === "employees" && (
+                      >
+                        <NavIcon name="clear" size={14} />
+                      </button>
+                    )}
+                  </label>
+                  {recordView === "employees" && (
+                    <>
+                      <select
+                        className="catalog-filter-select"
+                        aria-label="กรองตามแผนก"
+                        value={departmentFilter}
+                        onChange={(event) => {
+                          setDepartmentFilter(event.target.value);
+                          setEmployeePage(1);
+                        }}
+                      >
+                        <option value="">ทุกแผนก</option>
+                        {departmentOptions.departments.map((dept) => (
+                          <option key={dept} value={dept}>
+                            {dept}
+                          </option>
+                        ))}
+                        {departmentOptions.hasUnassigned && (
+                          <option value={EMPLOYEE_UNASSIGNED}>ยังไม่ระบุแผนก</option>
+                        )}
+                      </select>
+                      <select
+                        className="catalog-filter-select"
+                        aria-label="กรองตามตำแหน่งงาน"
+                        value={positionFilter}
+                        onChange={(event) => {
+                          setPositionFilter(event.target.value);
+                          setEmployeePage(1);
+                        }}
+                      >
+                        <option value="">ทุกตำแหน่ง</option>
+                        {records.positions.map((pos) => (
+                          <option key={pos.id} value={String(pos.id)}>
+                            {pos.name}
+                          </option>
+                        ))}
+                        <option value={EMPLOYEE_UNASSIGNED}>ยังไม่ระบุตำแหน่ง</option>
+                      </select>
                       <select
                         id="filter"
+                        className="catalog-filter-select people-status-select"
                         aria-label="กรองสถานะ"
                         value={filter}
-                        onChange={(event) => setFilter(event.target.value)}
+                        onChange={(event) => {
+                          setFilter(event.target.value as EmployeeStatusFilter);
+                          setEmployeePage(1);
+                        }}
                       >
                         <option value="current">พนักงานปัจจุบัน</option>
                         <option value="active">เปิดใช้งาน</option>
@@ -731,11 +858,20 @@ export default function Workspace() {
                         <option value="archived">รายการที่ลบแล้ว</option>
                         <option value="all">ทั้งหมด</option>
                       </select>
-                    )}
-                  </div>
+                      {hasEmployeeFilters && (
+                        <button
+                          type="button"
+                          className="button secondary catalog-clear-btn"
+                          onClick={resetEmployeeFilters}
+                        >
+                          ล้างตัวกรอง
+                        </button>
+                      )}
+                    </>
+                  )}
                 </div>
                 {recordView === "audit" && (
-                  <div style={{ padding: "0 20px 12px" }}>
+                  <div className="people-audit-range">
                     <QuickRangeBar
                       preset={auditRangePreset}
                       from={auditFrom}
@@ -751,13 +887,34 @@ export default function Workspace() {
                 )}
                 <RecordTable
                   view={recordView}
-                  records={recordView === "audit" ? { ...records, audit: auditItems } : records}
+                  records={
+                    recordView === "audit"
+                      ? { ...records, audit: auditItems }
+                      : recordView === "employees"
+                        ? { ...records, employees: pagedEmployees.items }
+                        : records
+                  }
                   user={user}
                   permissions={permissions}
-                  query={query}
+                  query={recordView === "employees" ? deferredQuery : query}
                   filter={filter}
-                  totalCount={recordView === "audit" ? auditTotal : undefined}
-                  serverFiltered={recordView === "audit"}
+                  totalCount={
+                    recordView === "audit"
+                      ? auditTotal
+                      : recordView === "employees"
+                        ? filteredEmployees.length
+                        : undefined
+                  }
+                  serverFiltered={recordView === "audit" || recordView === "employees"}
+                  hasActiveFilters={recordView === "employees" ? hasEmployeeFilters : Boolean(query.trim())}
+                  onClearFilters={
+                    recordView === "employees"
+                      ? resetEmployeeFilters
+                      : () => {
+                          setQuery("");
+                          if (recordView === "audit") setAuditPage(1);
+                        }
+                  }
                   onCreate={create}
                   onEdit={(item) => {
                     if (recordView !== "audit")
@@ -768,8 +925,23 @@ export default function Workspace() {
                       setDialog({ kind: "delete", view: recordView, item });
                   }}
                 />
+                {recordView === "employees" && filteredEmployees.length > 0 && (
+                  <div className="people-pagination">
+                    <PaginationBar
+                      page={pagedEmployees.page}
+                      pageSize={employeePageSize}
+                      total={filteredEmployees.length}
+                      pageSizeOptions={[12, 25, 50, 100]}
+                      onPageChange={setEmployeePage}
+                      onPageSizeChange={(next) => {
+                        setEmployeePageSize(next);
+                        setEmployeePage(1);
+                      }}
+                    />
+                  </div>
+                )}
                 {recordView === "audit" && (
-                  <div style={{ padding: "0 20px 16px" }}>
+                  <div className="people-pagination">
                     <PaginationBar
                       page={auditPage}
                       pageSize={auditPageSize}
@@ -784,21 +956,7 @@ export default function Workspace() {
                     />
                   </div>
                 )}
-                <div className="panel-foot">
-                  <span>ข้อมูลภายในโรงงาน · แสดงตามสิทธิ์ของคุณ</span>
-                  <span>
-                    {recordView === "audit"
-                      ? `ประวัติกิจกรรมทั้งหมด ${auditTotal.toLocaleString("th-TH")} รายการ`
-                      : "บันทึกการเปลี่ยนแปลงทุกครั้ง"}
-                  </span>
-                </div>
               </section>
-            )}
-            {(recordView || !view) && (
-              <footer className="page-foot">
-                <span>LThai Factory · พื้นฐานที่ดี เริ่มจากข้อมูลที่ชัดเจน</span>
-                <span>PEOPLE &amp; ACCESS · PHASE 01</span>
-              </footer>
             )}
           </main>
         </div>
