@@ -2,6 +2,16 @@
 
 อัปเดต: 7 ธันวาคม 2026
 
+## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — รูปภาพหน้าตากระเบื้อง (WebP ≤ 256 KiB) และนำเข้าชุดภาพจริง 72 สินค้าใน `ข้อมูลหลัก → หมวดหมู่ → ทะเบียนกระเบื้อง`
+
+- ผู้ใช้ตรวจรับฟีเจอร์รูปภาพหน้าตากระเบื้องและชุดภาพจริง 72 สินค้าบนชุด Docker QA (`http://127.0.0.1:3192`) และสั่งนำขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) เมื่อ 7 ธันวาคม 2026:
+  - **สำรองฐานหลักสดก่อนขึ้นระบบ:** `data/backups/tile-image-release-20261207-155039-982/lthai.dump` (`2,610,633` bytes, `533` archive entries, SHA-256 `504DC3C73D2D01839B634C09CB35C7B994DD5AB22D3EBBD362D5C44F3AED038C`, สำเนาไว้ทั้งใน `D:\LThai-ag-fortest\data\backups\` และ `D:\LThai\data\backups\` นอก Git ร่วมกับชุดสำรองก่อน QA `tile-image-qa-20261207-145806-943`)
+  - **โค้ดและ deploy:** commit บน `new_feature` (`9932197`) → merge แบบ `--no-ff` เข้า `main` (`9ebf5fe`) → rebuild และ deploy `lthai-docker` (`api`, `web`) จาก `main` บน `D:\LThai` ผ่านและ healthy ครบทั้ง 3 คอนเทนเนอร์ (`pg`, `api`, `web`)
+  - **นำเข้าชุดภาพที่อนุมัติลงฐานหลัก `lthai` (ไม่ restore ฐาน QA ทับ):** รัน `npm run catalog:import-images -- --apply --confirm-db lthai --dir "D:\ภาพงาน\ภาพชาต์สี\รหัสกระเบื้องและผนัง"` นำเข้าสำเร็จ **72 สินค้า** (`8,200.9 KiB` → **`2,352.0 KiB`** WebP, เฉลี่ย `32.7 KiB/รูป`, สูงสุด `62.4 KiB` / `63,874` bytes, บันทึก `audit #273`)
+  - **ผลตรวจระบบหลักสด:** `GET http://127.0.0.1:3001/` ตอบ `200`, `/api/health` ตอบ `{"ok":true,"database":"postgresql"}`, `/api/catalog/state` และ `/api/catalog/products/72/image` ปฏิเสธผู้ไม่เข้าสู่ระบบ `401`, ฐาน `lthai` คงข้อมูลเดิมครบ 100% (`products=161`, `tile_product_images=72/72 WebP`, `employees=37`, `users=2`, `qa_users=0`, `colors=90`, คงประวัติล่าสุดของ `athis` `#271–#272`, เหลือเฉพาะฐาน `lthai`/`postgres`)
+  - **เก็บกวาดชุด QA เรียบร้อย:** ลบ `lthai-tile-img-qa-qa-{web,api,pg}-1`, volume `lthai-tile-img-qa_tile_img_qa_pgdata`, network `lthai-tile-img-qa_default`, QA images และโฟลเดอร์ `.qa/tile-product-image` เหลือเฉพาะ `lthai-docker` เป็น stack เดียวของ LThai
+- **ขั้นถัดไป:** ใช้งานฟีเจอร์รูปภาพหน้าตากระเบื้องพร้อมภาพจริงทั้ง 72 สินค้าได้ที่ **`http://127.0.0.1:3001`** (`ข้อมูลหลัก → หมวดหมู่ → ทะเบียนกระเบื้อง` กดชิป **`มีรูป 72`** หรืออัปโหลด/เปลี่ยน/ลบรูปเพิ่มเติมได้ทันที และใช้ `npm run catalog:import-images` เพื่อเติมภาพชุดใหม่ในอนาคต); งานพัฒนาหรือแก้ไขรอบถัดไปทั้งหมดทำบน branch `new_feature` (ซิงก์ตรงกับ `main` แล้ว) ใน worktree `d:\LThai-ag-fortest`
+
 ## พัฒนาและทดสอบบน Docker QA แล้วบน branch `new_feature` — รูปภาพหน้าตากระเบื้อง (1 รูปต่อสินค้า, บีบอัด 2 ชั้น WebP ≤ 256 KiB) ใน `ข้อมูลหลัก → หมวดหมู่ → ทะเบียนกระเบื้อง`
 
 - พัฒนาฟีเจอร์แนบ **รูปภาพหน้าตาของกระเบื้อง** (สูงสุด 1 รูปต่อสินค้า, เว้นว่างได้) บน branch `new_feature` ตามข้อยุติ Q1–Q5 และแผนพัฒนาที่อนุมัติแล้ว โดยยังไม่แตะ `main` หรือระบบหลัก `lthai-docker` (`3001`/`5434`):
