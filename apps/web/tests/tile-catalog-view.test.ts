@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
+  formatImageByteSize,
+  tileProductImageUrl,
+  validateTileImageFile,
+} from "../src/lib/image-upload.ts";
+import {
   isBodyProductionReady,
   type CatalogBody,
   type CatalogProduct,
@@ -199,4 +204,42 @@ test("compactSecondaryLine hides redundant dimension-only raw descriptions and s
     compactSecondaryLine(makeProduct({ description_raw: "รายละเอียดเดิมจากไฟล์", notes: "หมายเหตุจากต้นทาง" })),
     "หมายเหตุจากต้นทาง · รายละเอียดเดิมจากไฟล์",
   );
+});
+
+test("catalog image summary, filter, URL cache-busting, and client file validation work cleanly", () => {
+  const withImg = makeProduct({ id: 1, has_image: true, image_updated_at: "2026-12-07T08:00:00.000Z" });
+  const withoutImg = makeProduct({ id: 2, has_image: false, image_updated_at: null });
+  const bodiesById = indexBodiesById([]);
+  const emptyProfiles = new Map<number, CatalogProfile[]>();
+
+  const stats = catalogSummaryStats([withImg, withoutImg], bodiesById, emptyProfiles);
+  assert.equal(stats.withImage, 1);
+
+  assert.deepEqual(
+    filterAndSortCatalogProducts([withImg, withoutImg], bodiesById, emptyProfiles, {
+      ...DEFAULT_CATALOG_FILTERS,
+      image: "with-image",
+    }).map((p) => p.id),
+    [1],
+  );
+  assert.deepEqual(
+    filterAndSortCatalogProducts([withImg, withoutImg], bodiesById, emptyProfiles, {
+      ...DEFAULT_CATALOG_FILTERS,
+      image: "without-image",
+    }).map((p) => p.id),
+    [2],
+  );
+  assert.equal(hasActiveCatalogFilters({ ...DEFAULT_CATALOG_FILTERS, image: "with-image" }), true);
+
+  assert.equal(tileProductImageUrl(42), "/api/catalog/products/42/image");
+  assert.equal(
+    tileProductImageUrl(42, "2026-12-07T08:00:00.000Z"),
+    "/api/catalog/products/42/image?v=2026-12-07T08%3A00%3A00.000Z",
+  );
+  assert.equal(validateTileImageFile({ type: "image/jpeg", size: 1024 }), null);
+  assert.match(validateTileImageFile({ type: "image/gif", size: 1024 }) ?? "", /JPEG, PNG และ WebP/);
+  assert.match(validateTileImageFile({ type: "image/png", size: 0 }) ?? "", /เลือกไฟล์ภาพ/);
+  assert.match(validateTileImageFile({ type: "image/png", size: 26 * 1024 * 1024 }) ?? "", /25 MiB/);
+  assert.equal(formatImageByteSize(150 * 1024), "150 KB");
+  assert.equal(formatImageByteSize(3 * 1024 * 1024), "3.0 MB");
 });

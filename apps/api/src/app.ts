@@ -22,7 +22,7 @@ import { handlePressingRoute } from "./pressing/routes.js";
 import { handleFinishingRoute } from "./finishing/routes.js";
 import { handleKilnPrototype } from "./kiln-prototype/routes.js";
 import { handleKilnWorkflow } from "./kiln-workflow/routes.js";
-import { handleCatalogRoute,handleMeshRoute } from "./tile-catalog/routes.js";
+import { handleCatalogRoute, handleMeshRoute, TILE_PRODUCT_IMAGE_PATH } from "./tile-catalog/routes.js";
 import { handleClayRegistryRoute } from "./clay-registry/routes.js";
 import { normalizeEmployeeNameParts } from "./employee-names.js";
 import {
@@ -93,7 +93,7 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
     try {
       const apiSubpath = req.path.startsWith("/api/") ? req.path.slice("/api".length) : "";
       const imageUpload = req.method === "PUT" && apiSubpath !== "" &&
-        (COLOR_CHART_IMAGE_PATH.test(apiSubpath) || STOCK_ITEM_IMAGE_PATH.test(apiSubpath));
+        (COLOR_CHART_IMAGE_PATH.test(apiSubpath) || STOCK_ITEM_IMAGE_PATH.test(apiSubpath) || TILE_PRODUCT_IMAGE_PATH.test(apiSubpath));
       if (!hosts.has(new URL("http://" + req.get("host")).hostname))
         fail("Host ไม่ได้รับอนุญาต", 403);
       if (!["GET", "HEAD"].includes(req.method)) {

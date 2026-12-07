@@ -49,6 +49,13 @@ export async function migrateTileCatalog(db:Db){
    lines jsonb NOT NULL,recorded_by integer NOT NULL REFERENCES users(id),recorded_at timestamptz NOT NULL DEFAULT now(),
    voided_at timestamptz,voided_by integer REFERENCES users(id),reason text);
   CREATE INDEX IF NOT EXISTS tile_mesh_entries_order_idx ON tile_mesh_entries(order_id);
+  CREATE TABLE IF NOT EXISTS tile_product_images(
+   product_id integer PRIMARY KEY REFERENCES tile_products(id) ON DELETE CASCADE,
+   content_type text NOT NULL DEFAULT 'image/webp',
+   image_data bytea NOT NULL CHECK(octet_length(image_data)>0 AND octet_length(image_data)<=262144),
+   byte_size integer NOT NULL CHECK(byte_size>0 AND byte_size<=262144),
+   updated_at timestamptz NOT NULL DEFAULT now()
+  );
   UPDATE pressing_orders o SET production_pieces_per_rack=coalesce(o.production_pieces_per_rack,t.pieces_per_rack),
     production_rest_days=coalesce(o.production_rest_days,t.rest_days),production_clay_color=coalesce(o.production_clay_color,t.clay_color),
     pieces_per_sqm=coalesce(o.pieces_per_sqm,t.pieces_per_sqm),production_destination=coalesce(o.production_destination,t.destination),

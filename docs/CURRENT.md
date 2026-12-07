@@ -2,6 +2,27 @@
 
 อัปเดต: 7 ธันวาคม 2026
 
+## พัฒนาและทดสอบบน Docker QA แล้วบน branch `new_feature` — รูปภาพหน้าตากระเบื้อง (1 รูปต่อสินค้า, บีบอัด 2 ชั้น WebP ≤ 256 KiB) ใน `ข้อมูลหลัก → หมวดหมู่ → ทะเบียนกระเบื้อง`
+
+- พัฒนาฟีเจอร์แนบ **รูปภาพหน้าตาของกระเบื้อง** (สูงสุด 1 รูปต่อสินค้า, เว้นว่างได้) บน branch `new_feature` ตามข้อยุติ Q1–Q5 และแผนพัฒนาที่อนุมัติแล้ว โดยยังไม่แตะ `main` หรือระบบหลัก `lthai-docker` (`3001`/`5434`):
+  - **หลังบ้าน & ฐานข้อมูล (`apps/api/src/tile-catalog/{schema,images,catalog,routes}.ts`, `apps/api/src/app.ts`, `apps/api/tests/tile-product-images.test.ts`):**
+    - เพิ่มตารางแยก 1:1 `tile_product_images` (`product_id PK REFERENCES tile_products(id) ON DELETE CASCADE`, บังคับขนาด `≤ 256 KiB`)
+    - เพิ่มโมดูลบีบอัดด้วย `sharp` (ตรวจ magic bytes, กัน APNG/animated, auto-orient ตาม EXIF, ย่อด้านยาวสุด `≤ 1200px` ไล่ระดับจนได้ **WebP ≤ 256 KiB**)
+    - เพิ่ม endpoint `/api/catalog/products/:id/image` (`GET` สิทธิ์ `pressing.read` พร้อม `ETag` + `Cache-Control: private, max-age=60` + `304`, `PUT`/`DELETE` สิทธิ์ `pressing.manage` พร้อมบันทึก `audit`) และให้ `GET /api/catalog/state` ส่งเฉพาะ `has_image` + `image_updated_at` (ไม่โหลดไบต์ภาพใน JSON)
+  - **หน้าเว็บ (`apps/web/src/lib/{image-upload,tile-catalog,tile-catalog-view}.ts`, `apps/web/src/components/pressing/{tile-product-image,catalog,product-detail-modal,shared}.tsx`, `apps/web/src/app/globals.css`, `GLOSSARY.md`):**
+    - ย่อภาพความละเอียดสูงฝั่งเบราว์เซอร์ผ่าน Canvas ก่อนส่งเมื่อเกิน `1600px` หรือ `2 MiB`
+    - แสดง Thumbnail `44×44px` (`loading="lazy"`) หน้าชื่อสินค้าในตาราง 7 คอลัมน์เดิม + Lightbox ขยายภาพ + ชิปสรุป **`มีรูป X`** คลิกกรองด่วนได้
+    - รองรับอัปโหลด/เปลี่ยน/ลบรูปทั้งจาก **ปุ่มด่วนใน `รายละเอียดสินค้า`** (พร้อมยืนยันก่อนลบ) และ **ในฟอร์ม `เพิ่ม/แก้ไขสินค้า`**
+- สำรองฐานหลักสดและเปิดชุด Docker QA แยกแล้ว (ไม่แตะระบบหลัก `lthai-docker` หรือฐานหลัก `lthai`):
+  - **ไฟล์สำรองฐานหลัก:** `data/backups/tile-image-qa-20261207-145806-943/lthai.dump` (SHA-256 `0A386D6C6723AF5577888FFFD13B3F54159BAC4B81406C0E8507927901127FAB`)
+  - **ชุด Docker QA แยก (`lthai-tile-img-qa`):** รันจาก `.qa/tile-product-image/compose.qa.yaml` + `.qa/tile-product-image/.env.qa` (พอร์ต `3192`/`5492`, ฐาน `lthai_tile_img_qa`, บัญชี QA ชั่วคราวเก็บนอก Git ที่ `.qa/tile-product-image/qa-account.txt`: `qa_tile_img`) ยืนยันฐานหลัก `lthai` คงเดิม 100% (`qa_users=0`, `prod_img_table=NULL`, `products=161`)
+- **ผลตรวจสด:** `npm run check` (`0 errors`), `apps/api/tests/tile-product-images.test.ts` (**2/2 PASS** บน `lthai_tile_img_qa`), `npm run test --workspace=@lthai/web` (**180/180 PASS**), `next build` (ผ่าน), Docker QA build ผ่านและ healthy, และตรวจเบราว์เซอร์จริง E2E บน `http://127.0.0.1:3192` (**0 console errors, 0 uncaught page errors, 0 failed post-login requests**, ภาพทดสอบ `2,029,585` bytes ถูกย่อฝั่งเว็บเหลือ `453,676` bytes และบีบอัดฝั่ง API เหลือ **`98,922` bytes / 96.6 KiB**, ทดสอบครบอัปโหลด/ดูขยาย/กรอง `มีรูป`/เปลี่ยนรูป/ลบรูป/Dark Mode และ Mobile `375×812` `0px` overflow)
+- **นำเข้าชุดภาพจริงเข้าฐาน QA (`lthai_tile_img_qa`) แล้ว 72 สินค้า (`apps/api/src/tile-catalog/{import-images,import-images-command}.ts`, `apps/api/tests/tile-image-import.test.ts`, คำสั่ง `npm run catalog:import-images`):**
+  - สแกน `D:\ภาพงาน\ภาพชาต์สี\รหัสกระเบื้องและผนัง` (92 ไฟล์ `.jpg`) ตามข้อยุติ Q1–Q5: ยึด `Glazed Wall Tile` สำหรับ 9 รหัส `LT-W` ที่ซ้อนกับ `Unglazed`, เลือก `White Blue Green` ให้ `LT-G400`/`LT-G500`, ข้ามไฟล์ซ้ำ/สำเนา `(2)` รวม 19 ไฟล์, ข้าม `LT-W 31.jpg` ที่ไม่มีในทะเบียน 1 ไฟล์ และเว้น `LT-G511` ว่างไว้
+  - รัน `--apply --confirm-db lthai_tile_img_qa --clear-product-ids 1` นำเข้าสำเร็จ **72 สินค้า** พร้อมล้างภาพทดสอบเก่า `#1 LT-411` ออก (ขนาดรวมต้นฉบับ `8,200.9 KiB` → บีบอัด WebP เหลือ **`2,352.0 KiB`**, เฉลี่ย **`32.7 KiB/รูป`**, สูงสุด **`62.4 KiB`**, บันทึก `audit #284`)
+  - ยืนยันผลตรวจสด: `npm run check` (`0 errors`), `npm run build --workspace=@lthai/api` (ผ่าน), `tile-image-import.test.ts` + `tile-product-images.test.ts` (**5/5 PASS**), ตรวจหน้าเว็บจริงที่ `http://127.0.0.1:3192` พบชิป **`มีรูป 72`**, ภาพย่อ + Lightbox โหลดครบ `0` console/page/network errors และยืนยันฐานหลัก `lthai` (`5434`) คงเดิม 100% (`img_table=NULL`, `products=161`)
+- **ขั้นถัดไป:** รอผู้ใช้ทดลองใช้งานและตรวจรับฟีเจอร์รูปกระเบื้องพร้อมภาพจริงทั้ง 72 สินค้าที่ **`http://127.0.0.1:3192`** แล้วแจ้งจุดปรับเพิ่มเติมหรือยืนยันก่อนสำรองฐานหลักอีกรอบ → commit/merge `new_feature` เข้า `main` → rebuild `lthai-docker` (`3001`) → รัน `catalog:import-images --apply --confirm-db lthai` เพื่อนำเข้าภาพที่ยืนยันแล้วลงฐานหลัก `lthai` → ลบชุด QA `lthai-tile-img-qa`
+
 ## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ย้ายแท็บ `ชาร์ตสี` ต่อท้าย `ทะเบียนกระเบื้อง` ใน `ข้อมูลหลัก → หมวดหมู่`
 
 - ปรับลำดับแท็บใน `apps/web/src/lib/category.ts` เป็น `ทะเบียนกระเบื้อง → ชาร์ตสี → ทะเบียนประเภทดิน → ช่วงอุณหภูมิ` พร้อมเพิ่ม `type="button"` ใน `apps/web/src/components/category/panel.tsx` และอัปเดต `apps/web/tests/category.test.ts` (`npm run check` ผ่าน, `@lthai/web` 178/178 PASS, `next build` ผ่าน)

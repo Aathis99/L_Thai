@@ -139,7 +139,7 @@ export function Modal({
 type RequestBody = Record<string, unknown>;
 
 export function FormDialog({
-  api, title, path, scope = "pressing", method = "POST", intent, size = "md", keyField, submitLabel, submitDisabled, build, onSaved, onClose, onStale, children,
+  api, title, path, scope = "pressing", method = "POST", intent, size = "md", keyField, submitLabel, submitDisabled, build, afterSave, onSaved, onClose, onStale, children,
 }: {
   api: Api;
   title: string;
@@ -152,6 +152,7 @@ export function FormDialog({
   submitLabel: string;
   submitDisabled?: boolean;
   build?: (form: FormData, key: string) => RequestBody;
+  afterSave?: (id: number) => Promise<string | void>;
   onSaved: (message: string) => Promise<void>;
   onClose: () => void;
   onStale?: () => Promise<void>;
@@ -216,9 +217,11 @@ export function FormDialog({
     inFlight.current = true;
     setBusy(true);
     setError("");
+    let savedId: number;
     try {
       const result = await api<{ id: number }>(`/${scope}${path}`, method, body);
       if (!Number.isInteger(result?.id)) throw new Error("รูปแบบคำตอบไม่ถูกต้อง");
+      savedId = result.id;
     } catch (cause) {
       const status = (cause as { status?: number } | null)?.status;
       const unknown = status === undefined || status === 408 || status >= 500;
@@ -239,9 +242,23 @@ export function FormDialog({
       setBusy(false);
       return;
     }
+    let savedMessage = "บันทึกข้อมูลเรียบร้อยแล้ว";
+    if (afterSave) {
+      try {
+        const customMessage = await afterSave(savedId);
+        if (customMessage) savedMessage = customMessage;
+      } catch (cause) {
+        const detail = cause instanceof Error ? cause.message : "กรุณาลองอัปโหลดรูปใหม่อีกครั้ง";
+        clearToasts(formScope);
+        onClose();
+        toast.warning("บันทึกข้อมูลแล้ว แต่อัปเดตรูปภาพไม่สำเร็จ", detail);
+        await onSaved("บันทึกข้อมูลแล้ว");
+        return;
+      }
+    }
     clearToasts(formScope);
     onClose();
-    await onSaved("บันทึกข้อมูลเรียบร้อยแล้ว");
+    await onSaved(savedMessage);
   }
 
   return (

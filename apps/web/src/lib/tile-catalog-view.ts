@@ -13,6 +13,7 @@ export const SHAPE_NONE_FILTER = "__none__";
 export type CatalogMountingFilter = "" | "mesh" | "standard";
 export type CatalogSetupFilter = "" | "configured" | "unconfigured";
 export type CatalogStatusFilter = "" | "active" | "inactive";
+export type CatalogImageFilter = "" | "with-image" | "without-image";
 export type CatalogSortOption = "id-asc" | "code-asc" | "name-asc" | "size-asc";
 
 export interface CatalogFilterState {
@@ -21,6 +22,7 @@ export interface CatalogFilterState {
   mounting: CatalogMountingFilter;
   setup: CatalogSetupFilter;
   status: CatalogStatusFilter;
+  image?: CatalogImageFilter;
   sort: CatalogSortOption;
 }
 
@@ -30,6 +32,7 @@ export const DEFAULT_CATALOG_FILTERS: CatalogFilterState = {
   mounting: "",
   setup: "",
   status: "",
+  image: "",
   sort: "id-asc",
 };
 
@@ -60,6 +63,7 @@ export interface CatalogSummaryStats {
   mesh: number;
   configured: number;
   unconfigured: number;
+  withImage: number;
   shapes: CatalogShapeBucket[];
 }
 
@@ -168,6 +172,7 @@ export function catalogSummaryStats(
   let mesh = 0;
   let configured = 0;
   let unconfigured = 0;
+  let withImage = 0;
   const shapeCounts = new Map<string, number>();
 
   for (const product of products) {
@@ -176,6 +181,7 @@ export function catalogSummaryStats(
     if (product.mounting_type === "mesh") mesh++;
     if (hasConfiguredProduction(product, bodiesById, readyByBody)) configured++;
     else unconfigured++;
+    if (product.has_image) withImage++;
 
     const normalizedShape = product.shape?.trim() || SHAPE_NONE_FILTER;
     shapeCounts.set(normalizedShape, (shapeCounts.get(normalizedShape) ?? 0) + 1);
@@ -201,6 +207,7 @@ export function catalogSummaryStats(
     mesh,
     configured,
     unconfigured,
+    withImage,
     shapes,
   };
 }
@@ -244,6 +251,8 @@ export function filterAndSortCatalogProducts(
     if (filters.mounting === "standard" && product.mounting_type === "mesh") return false;
     if (filters.status === "active" && !product.active) return false;
     if (filters.status === "inactive" && product.active) return false;
+    if (filters.image === "with-image" && !product.has_image) return false;
+    if (filters.image === "without-image" && product.has_image) return false;
     if (filters.setup) {
       const isConfigured = hasConfiguredProduction(product, bodiesById, readyByBody);
       if (filters.setup === "configured" && !isConfigured) return false;
@@ -325,6 +334,7 @@ export function hasActiveCatalogFilters(filters: CatalogFilterState): boolean {
       || filters.mounting
       || filters.setup
       || filters.status
+      || filters.image
       || filters.sort !== DEFAULT_CATALOG_FILTERS.sort,
   );
 }
