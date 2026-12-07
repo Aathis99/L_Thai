@@ -22,6 +22,8 @@ export interface CatalogProduct extends CatalogGeometry {
   description_raw?: string | null;
   notes?: string | null;
   source_row?: number | null;
+  has_image?: boolean;
+  image_updated_at?: string | null;
 }
 
 export interface CatalogBody extends CatalogGeometry {

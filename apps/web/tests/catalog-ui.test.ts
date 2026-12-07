@@ -248,3 +248,67 @@ test("ProductionSettings renders clay-free standard production form with rest_da
   assert.match(freshHtml, /value="color" selected=""/);
   assert.doesNotMatch(freshHtml, /name="clay_type_id"|name="clay_color_id"/);
 });
+
+test("Catalog, ProductDetailModal, and ProductForm render optional tile photo thumbnails, quick actions, and upload field", () => {
+  const withPhoto: CatalogProduct = {
+    ...product,
+    id: 41,
+    has_image: true,
+    image_updated_at: "2026-12-07T08:00:00.000Z",
+  };
+  const withoutPhoto: CatalogProduct = {
+    ...product,
+    id: 42,
+    product_code: "T-02",
+    name: "ไม่มีรูป",
+    has_image: false,
+    image_updated_at: null,
+  };
+  const data = { products: [withPhoto, withoutPhoto], bodies: [], profiles: [] };
+
+  const catalogHtml = renderToStaticMarkup(createElement(Catalog, {
+    data,
+    actions: { api, onSaved, can: () => true },
+  }));
+  assert.match(catalogHtml, /มีรูป/);
+  assert.match(catalogHtml, /catalog-thumb-img[^>]*src="\/api\/catalog\/products\/41\/image\?v=2026-12-07T08%3A00%3A00\.000Z"[^>]*loading="lazy"/);
+  assert.match(catalogHtml, /catalog-thumb-empty/);
+
+  const detailManageHtml = renderToStaticMarkup(createElement(ProductDetailModal, {
+    product: withPhoto,
+    data,
+    manage: true,
+    api,
+    onSaved,
+    onClose() {},
+    onEdit() {},
+    onProduction() {},
+  }));
+  assert.match(detailManageHtml, /รูปภาพหน้าตากระเบื้อง/);
+  assert.match(detailManageHtml, /เปลี่ยนรูป/);
+  assert.match(detailManageHtml, /ลบรูป/);
+
+  const detailEmptyHtml = renderToStaticMarkup(createElement(ProductDetailModal, {
+    product: withoutPhoto,
+    data,
+    manage: true,
+    api,
+    onSaved,
+    onClose() {},
+    onEdit() {},
+    onProduction() {},
+  }));
+  assert.match(detailEmptyHtml, /เพิ่มรูป/);
+  assert.match(detailEmptyHtml, /ยังไม่มีรูปภาพหน้าตากระเบื้อง/);
+  assert.doesNotMatch(detailEmptyHtml, />ลบรูป</);
+
+  const formHtml = renderToStaticMarkup(createElement(ProductForm, {
+    api,
+    onSaved,
+    onClose() {},
+    product: withPhoto,
+  }));
+  assert.match(formHtml, /รูปภาพหน้าตากระเบื้อง \(ไม่บังคับ · 1 รูป\)/);
+  assert.match(formHtml, /เปลี่ยนรูปภาพ/);
+  assert.match(formHtml, /ลบรูปเดิม/);
+});

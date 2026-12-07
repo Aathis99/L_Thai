@@ -18,7 +18,9 @@ function dimensions(body:Body){
 }
 export async function catalogState(db:Db){return {
  ...await clayRegistryState(db),
- products:await all(db,'SELECT * FROM tile_products ORDER BY id'),bodies:await all(db,'SELECT * FROM tile_bodies ORDER BY id'),
+ products:await all(db,`SELECT p.*,(i.product_id IS NOT NULL) AS has_image,i.updated_at AS image_updated_at
+  FROM tile_products p LEFT JOIN tile_product_images i ON i.product_id=p.id ORDER BY p.id`),
+ bodies:await all(db,'SELECT * FROM tile_bodies ORDER BY id'),
  profiles:await all(db,`SELECT t.*,c.name clay_name,c.active clay_active,p.active clay_color_active
   FROM pressing_types t LEFT JOIN clay_types c ON c.id=t.clay_type_id LEFT JOIN clay_colors p ON p.id=t.clay_color_id ORDER BY t.id`),
 };}

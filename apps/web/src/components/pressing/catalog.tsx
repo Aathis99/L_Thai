@@ -1,4 +1,5 @@
 import { useDeferredValue, useMemo, useState, type MouseEvent } from "react";
+import { prepareTileImageForUpload } from "../../lib/image-upload";
 import { paginateSlice } from "../../lib/pagination";
 import { count, formText } from "../../lib/pressing";
 import {
@@ -27,6 +28,12 @@ import { PaginationBar } from "../ui/pagination";
 import ProductDetailModal from "./product-detail-modal";
 import ProductionSettings from "./production-settings";
 import { Choice, FormDialog, Section, type PressingActions } from "./shared";
+import {
+  TileImageField,
+  TileImageLightbox,
+  TileProductThumb,
+  type TileImageSelectionRef,
+} from "./tile-product-image";
 
 type DialogProps = Pick<PressingActions, "api" | "onSaved"> & { onClose: () => void };
 
@@ -143,6 +150,7 @@ export default function Catalog({
 }) {
   const [editor, setEditor] = useState<{ mode: "create" } | { mode: "edit"; productId: number } | null>(null);
   const [detailId, setDetailId] = useState<number | null>(null);
+  const [previewId, setPreviewId] = useState<number | null>(null);
   const [productionId, setProductionId] = useState<number | null>(null);
   const [filters, setFilters] = useState<CatalogFilterState>(DEFAULT_CATALOG_FILTERS);
   const [page, setPage] = useState(1);
@@ -173,9 +181,10 @@ export default function Catalog({
       mounting: filters.mounting,
       setup: filters.setup,
       status: filters.status,
+      image: filters.image ?? "",
       sort: filters.sort,
     }),
-    [deferredSearch, filters.shape, filters.mounting, filters.setup, filters.status, filters.sort],
+    [deferredSearch, filters.shape, filters.mounting, filters.setup, filters.status, filters.image, filters.sort],
   );
 
   const filteredProducts = useMemo(
@@ -194,6 +203,7 @@ export default function Catalog({
   );
 
   const detailProduct = detailId != null ? productsById.get(detailId) ?? null : null;
+  const previewProduct = previewId != null ? productsById.get(previewId) ?? null : null;
   const productionProduct = productionId != null ? productsById.get(productionId) ?? null : null;
   const editingProduct = editor?.mode === "edit" ? productsById.get(editor.productId) : undefined;
 
@@ -201,7 +211,7 @@ export default function Catalog({
   const dialog = { api: actions.api, onSaved: actions.onSaved, onClose: () => setEditor(null) };
 
   const isAllChipActive =
-    !filters.status && !filters.mounting && !filters.setup && !filters.shape && !filters.search.trim();
+    !filters.status && !filters.mounting && !filters.setup && !filters.shape && !filters.image && !filters.search.trim();
 
   function updateFilter<K extends keyof CatalogFilterState>(key: K, value: CatalogFilterState[K]) {
     setFilters((current) => ({ ...current, [key]: value }));
@@ -303,6 +313,16 @@ export default function Catalog({
             <span className="catalog-kpi-dot is-warn" aria-hidden="true" />
             <span className="catalog-kpi-label">ยังไม่ตั้งค่า</span>
             <strong className="catalog-kpi-count">{count(stats.unconfigured)}</strong>
+          </button>
+          <button
+            type="button"
+            className={`catalog-kpi-chip${filters.image === "with-image" ? " is-active" : ""}`}
+            aria-pressed={filters.image === "with-image"}
+            onClick={() => updateFilter("image", filters.image === "with-image" ? "" : "with-image")}
+          >
+            <span className="catalog-kpi-dot is-info" aria-hidden="true" />
+            <span className="catalog-kpi-label">มีรูป</span>
+            <strong className="catalog-kpi-count">{count(stats.withImage)}</strong>
           </button>
         </div>
 
@@ -421,19 +441,27 @@ export default function Catalog({
                           <span className="catalog-id">#{product.id}</span>
                         </td>
                         <td className="catalog-cell-name" data-label="ชื่อสินค้า">
-                          <button
-                            type="button"
-                            className="catalog-name-btn"
-                            onClick={() => setDetailId(product.id)}
-                          >
-                            {product.name}
-                          </button>
-                          {secondaryLine && (
-                            <span className="catalog-subline" title={secondaryLine}>
-                              <NoteIcon />
-                              <span>{secondaryLine}</span>
-                            </span>
-                          )}
+                          <div className="catalog-name-cell-flex">
+                            <TileProductThumb
+                              product={product}
+                              onPreview={() => setPreviewId(product.id)}
+                            />
+                            <div className="catalog-name-cell-copy">
+                              <button
+                                type="button"
+                                className="catalog-name-btn"
+                                onClick={() => setDetailId(product.id)}
+                              >
+                                {product.name}
+                              </button>
+                              {secondaryLine && (
+                                <span className="catalog-subline" title={secondaryLine}>
+                                  <NoteIcon />
+                                  <span>{secondaryLine}</span>
+                                </span>
+                              )}
+                            </div>
+                          </div>
                         </td>
                         <td className="catalog-cell-geom" data-label="รูปทรง / ขนาด">
                           <span className="catalog-shape">{product.shape || "ไม่ระบุรูปทรง"}</span>
@@ -558,6 +586,9 @@ export default function Catalog({
           product={detailProduct}
           data={data}
           manage={manage}
+          api={actions.api}
+          onSaved={actions.onSaved}
+          onPreviewImage={(target) => setPreviewId(target.id)}
           onClose={() => setDetailId(null)}
           onEdit={(target) => {
             setDetailId(null);
@@ -567,6 +598,13 @@ export default function Catalog({
             setDetailId(null);
             setProductionId(target.id);
           }}
+        />
+      )}
+
+      {previewProduct && previewProduct.has_image && (
+        <TileImageLightbox
+          product={previewProduct}
+          onClose={() => setPreviewId(null)}
         />
       )}
 
@@ -624,6 +662,8 @@ function GeometryFields({ item }: { item?: CatalogGeometry }) {
 }
 
 export function ProductForm({ product, ...dialog }: DialogProps & { product?: CatalogProduct }) {
+  const imageSelection: TileImageSelectionRef = { file: null, removeExisting: false };
+
   return (
     <FormDialog
       {...dialog}
@@ -642,6 +682,17 @@ export function ProductForm({ product, ...dialog }: DialogProps & { product?: Ca
         mounting_type: formText(form, "mounting_type") || null,
         active: formText(form, "active") === "true",
       })}
+      afterSave={async (savedId) => {
+        if (imageSelection.file) {
+          const prepared = await prepareTileImageForUpload(imageSelection.file);
+          await dialog.api(`/catalog/products/${savedId}/image`, "PUT", prepared);
+          return "บันทึกรายการสินค้าและรูปภาพเรียบร้อยแล้ว";
+        }
+        if (imageSelection.removeExisting && product?.has_image) {
+          await dialog.api(`/catalog/products/${savedId}/image`, "DELETE");
+          return "บันทึกรายการสินค้าและลบรูปภาพเรียบร้อยแล้ว";
+        }
+      }}
     >
       <div className="form-grid">
         <Field label="รหัสสินค้า" name="product_code" required defaultValue={product?.product_code ?? ""} />
@@ -672,6 +723,7 @@ export function ProductForm({ product, ...dialog }: DialogProps & { product?: Ca
           <textarea name="notes" rows={3} defaultValue={product?.notes ?? ""} />
         </label>
       </div>
+      <TileImageField product={product} selection={imageSelection} />
       <p className="helper">ข้อมูลที่ยังไม่ทราบให้เว้นว่าง รายการที่ใช้รหัสเดียวกันเก็บแยกตามรายละเอียดสินค้า</p>
     </FormDialog>
   );
