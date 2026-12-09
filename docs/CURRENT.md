@@ -2,6 +2,15 @@
 
 อัปเดต: 9 ธันวาคม 2026
 
+## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ระบบเผาบรีส 2 รอบ (`ปั๊ม → เผาบรีส รอบ 1 → ชุบเคลือบ → เผาเคลือบ รอบ 2 → QC`), แยกงานไม่เคลือบเผาตรง, ระบบแนะนำบรีสอัตโนมัติตอนเบิกดินปั๊ม และแก้บั๊ก Dropdown ใบสั่งผลิตหน้าเบิกสต็อก
+
+- ผู้ใช้ตรวจรับฟีเจอร์ **ระบบเผาบรีส 2 รอบ / งานไม่เคลือบเผาตรง / การเบิกดินปั๊มพร้อมระบบแนะนำบรีสอัตโนมัติ** และผลการทดสอบสายการผลิตครบ 9 ขั้นตอนบนชุด Docker QA (`http://127.0.0.1:3192`) แล้วสั่งนำขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) เมื่อ 9 ธันวาคม 2026:
+  - **สำรองฐานหลักสดก่อนขึ้นระบบ:** `data/backups/bisque-two-fire-release-20261209-113411/lthai.dump` (`5,369,074` bytes, `547` archive lines, SHA-256 `c367f2500b08886313202729383b57b6de80df41e84cb4a5305bce74ac2183d3`, สำเนาไว้ทั้งใน `D:\LThai-ag-fortest\data\backups\` และ `D:\LThai\data\backups\` นอก Git ร่วมกับชุดสำรองก่อน QA `bisque-qa-20261209-095141`)
+  - **โค้ดและ deploy:** commit บน `new_feature` (`d6f869a`) → merge แบบ `--no-ff` เข้า `main` (`927fd5b`) → rebuild และ deploy `lthai-docker` (`api`, `web`) จาก `main` บน `D:\LThai` ผ่านและ healthy ครบทั้ง 3 คอนเทนเนอร์ (`pg`, `api`, `web`) พร้อม migration อัตโนมัติสร้างตาราง `kiln_bisque_outputs`, `tile_catalog_migrations`, คอลัมน์ `tile_bodies.recommend_bisque`, `glazing_batches.bisque_output_id`, และ seed `recommend_bisque = true` ครั้งเดียวให้ 11 รุ่นตาม Q9 (ไม่ restore ฐาน QA ทับ `lthai`)
+  - **ผลตรวจระบบหลักสด:** `GET http://127.0.0.1:3001/` ตอบ `200`, `/api/health` ตอบ `{"ok":true,"database":"postgresql"}`, `/api/pressing/orders`, `/api/catalog/state`, `/api/kiln/state`, `/api/finishing/issues` ปฏิเสธผู้ไม่เข้าสู่ระบบ `401`; ฐาน `lthai` คงข้อมูลเดิมครบ 100% (`bisque_table=kiln_bisque_outputs`, `products=161`, `configured_bodies=74`, `recommend_bisque_bodies=11`, `images=72`, `employees=37`, `colors=90`, `users=2`, `qa_users=0`, `orders=0`, `bisque_outputs=0`, `raw_clay_docs=1`, เหลือเฉพาะฐาน `lthai`/`postgres`)
+  - **เก็บกวาดชุด QA เรียบร้อย:** ลบ `lthai-bisque-qa-qa-{web,api,pg}-1`, volume `lthai-bisque-qa_bisque_qa_pgdata`, network `lthai-bisque-qa_default`, QA images และโฟลเดอร์ `.qa/bisque-two-fire` เหลือเฉพาะ `lthai-docker` เป็น stack เดียวของ LThai
+- **ขั้นถัดไป:** ใช้งานระบบเผาบรีส 2 รอบ, งานไม่เคลือบเผาตรง และหน้าเบิกสต็อกพร้อมระบบแนะนำบรีสอัตโนมัติได้ทันทีที่ **`http://127.0.0.1:3001`**; งานพัฒนาหรือแก้ไขรอบถัดไปทั้งหมดทำบน branch `new_feature` (ซิงก์ตรงกับ `main` แล้ว) ใน worktree `d:\LThai-ag-fortest`
+
 ## พัฒนาและทดสอบบน Docker QA แล้วบน branch `new_feature` — ระบบเผาบรีส 2 รอบ (`ปั๊ม → เผาบรีส รอบ 1 → ชุบเคลือบ → เผาเคลือบ รอบ 2 → QC`), แยกงานไม่เคลือบเผาตรง และระบบแนะนำบรีสอัตโนมัติตอนเบิกดินปั๊ม
 
 - ออกแบบและพัฒนาครบตามข้อยุติ Q1–Q9, [GLOSSARY.md](../GLOSSARY.md) และ [ADR 0018](adr/0018-two-fire-bisque-and-issue-time-routing.md) บน branch `new_feature` ใน `d:\LThai-ag-fortest` (ยังไม่แตะ `main` หรือระบบหลัก `lthai-docker` พอร์ต `3001`/`5434`):
