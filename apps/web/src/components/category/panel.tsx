@@ -27,19 +27,35 @@ function TileCatalog({ data, api, user, onSaved, refresh, loading }: CategoryRec
   );
 }
 
-export default function CategoryPanel({ api, user }: { api: Api; user: SessionUser }) {
+export default function CategoryPanel({
+  api,
+  user,
+  activeTab,
+  onTabChange,
+}: {
+  api: Api;
+  user: SessionUser;
+  activeTab?: CategoryTab;
+  onTabChange?: (tab: CategoryTab) => void;
+}) {
   const tabs = visibleCategoryTabs(user.permissions);
   const [selected, setSelected] = useState<CategoryTab>();
-  const current = tabs.find(tab => tab.id === selected) ?? tabs[0];
+  const resolvedTab = activeTab ?? selected;
+  const current = tabs.find(tab => tab.id === resolvedTab) ?? tabs[0];
   if (!current) return null;
 
+  const selectTab = (tab: CategoryTab) => {
+    setSelected(tab);
+    onTabChange?.(tab);
+  };
+
   return (
-    <div className="pressing-panel">
+    <div className={current.id === "tiles" ? "pressing-panel catalog-viewport-panel" : "pressing-panel"}>
       <div className="pressing-navigation">
         <nav aria-label="เมนูหมวดหมู่">
           {tabs.map(tab => (
             <button key={tab.id} type="button" className={`button ${current.id === tab.id ? "tab-selected" : "secondary"}`}
-              aria-pressed={current.id === tab.id} onClick={() => setSelected(tab.id)}>
+              aria-pressed={current.id === tab.id} onClick={() => selectTab(tab.id)}>
               {tab.label}
             </button>
           ))}

@@ -5641,6 +5641,63 @@
       align-items: center;
       justify-content: center;
     }
+    .people-viewport-shell .main > .inline-alert {
+      flex-shrink: 0;
+    }
+    .people-viewport-shell .catalog-viewport-panel {
+      flex: 1 1 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding-bottom: 0;
+      gap: 12px;
+    }
+    .people-viewport-shell .catalog-viewport-panel > .pressing-navigation,
+    .people-viewport-shell .catalog-viewport-panel > .pressing-actions,
+    .people-viewport-shell .catalog-viewport-panel > .pressing-status,
+    .people-viewport-shell .catalog-viewport-panel > .inline-alert {
+      flex-shrink: 0;
+    }
+    .people-viewport-shell .catalog-section {
+      flex: 1 1 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .people-viewport-shell .catalog-section > .pressing-toolbar {
+      flex-shrink: 0;
+      padding: 12px 18px;
+    }
+    .people-viewport-shell .catalog-section > .pressing-section-body {
+      flex: 1 1 0;
+      min-height: 0;
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      padding: 12px 18px 14px;
+    }
+    .people-viewport-shell .catalog-summary-strip,
+    .people-viewport-shell .catalog-filter-bar,
+    .people-viewport-shell .catalog-section .lthai-pagination {
+      flex-shrink: 0;
+    }
+    .people-viewport-shell .catalog-section .lthai-pagination {
+      margin-top: 10px;
+    }
+    .people-viewport-shell .catalog-table-wrap {
+      flex: 1 1 0;
+      min-height: 0;
+      max-height: none;
+      overflow: auto;
+      overscroll-behavior: contain;
+    }
+    .people-viewport-shell .catalog-empty {
+      flex: 1 1 0;
+      min-height: 0;
+      justify-content: center;
+    }
   }
   .people-panel {
     padding: 16px 18px 18px;

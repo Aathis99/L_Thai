@@ -15,11 +15,11 @@ export interface PressingActions {
 }
 
 export function Section({
-  title, action, children,
-}: { title: string; action?: ReactNode; children: ReactNode }) {
+  title, action, className, children,
+}: { title: string; action?: ReactNode; className?: string; children: ReactNode }) {
   const id = useId();
   return (
-    <section className="panel pressing-section" aria-labelledby={id}>
+    <section className={className ? `panel pressing-section ${className}` : "panel pressing-section"} aria-labelledby={id}>
       <div className="panel-toolbar pressing-toolbar">
         <h2 id={id}>{title}</h2>
         {action}
