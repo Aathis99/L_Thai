@@ -47,6 +47,7 @@ export interface ProductSetupSummary {
   restDays: number | null;
   piecesPerSqm: number | null;
   destination: Destination | null;
+  recommendBisque: boolean;
   rateSummary: string;
 }
 
@@ -124,6 +125,7 @@ export function productSetupSummary(
       restDays: null,
       piecesPerSqm: null,
       destination: null,
+      recommendBisque: false,
       rateSummary: "",
     };
   }
@@ -136,6 +138,7 @@ export function productSetupSummary(
       restDays: body.rest_days,
       piecesPerSqm: body.pieces_per_sqm,
       destination: body.destination,
+      recommendBisque: Boolean(body.recommend_bisque),
       rateSummary: formatRateSummary(body.pieces_per_rack, body.pieces_per_sqm, body.rest_days),
     };
   }
@@ -148,6 +151,7 @@ export function productSetupSummary(
       restDays: fallback.rest_days,
       piecesPerSqm: fallback.pieces_per_sqm,
       destination: fallback.destination,
+      recommendBisque: Boolean(body?.recommend_bisque),
       rateSummary: formatRateSummary(fallback.pieces_per_rack, fallback.pieces_per_sqm, fallback.rest_days),
     };
   }
@@ -158,6 +162,7 @@ export function productSetupSummary(
     restDays: null,
     piecesPerSqm: null,
     destination: null,
+    recommendBisque: Boolean(body?.recommend_bisque),
     rateSummary: "",
   };
 }

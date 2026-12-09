@@ -5,9 +5,11 @@ import type { Kiln, Round } from '../../../../api/src/kiln-prototype/model';
 import {
   analyzeRailItems,
   ATMOSPHERE_LABELS,
+  formatSourceStageLabel,
   formatSqm,
   formatThaiDate,
   getKilnStatus,
+  isBisqueSource,
   KILN_STATUS_META,
   partitionKilns,
   selectOverviewRailItems,
@@ -191,7 +193,12 @@ export function KilnOverview({
                           {sel.entries.map((entry, idx) => (
                             <li key={`${entry.sourceId}:${entry.planId ?? entry.reservationId ?? entry.loadId ?? idx}`}>
                               <span className="kiln-rail-item-name">
-                                <strong>{entry.reference}</strong> · {entry.color || 'บรีส'}
+                                <strong>{entry.reference}</strong> ·{' '}
+                                {isBisqueSource(entry) ? (
+                                  <span className="kiln-pill kiln-pill-bisque">เผาบรีส รอบ 1</span>
+                                ) : (
+                                  formatSourceStageLabel(entry)
+                                )}
                               </span>
                               <span className="kiln-num">{qty(entry.pieces)} แผ่น</span>
                             </li>

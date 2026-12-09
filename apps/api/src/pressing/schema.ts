@@ -86,12 +86,37 @@ export async function migratePressing(db: Db): Promise<void> {
       request_payload JSONB NOT NULL,
       type_id INTEGER NOT NULL REFERENCES pressing_types(id),
       order_id INTEGER REFERENCES pressing_orders(id),
-      destination TEXT NOT NULL CHECK (destination IN ('color', 'kiln')),
+      destination TEXT NOT NULL CHECK (destination IN ('color', 'bisque', 'kiln')),
       confirmed_ready BOOLEAN NOT NULL CHECK (confirmed_ready),
       pooled BOOLEAN NOT NULL DEFAULT false,
       issued_by INTEGER NOT NULL REFERENCES users(id),
       issued_at TIMESTAMPTZ NOT NULL DEFAULT now()
     );
+    DO $$
+    DECLARE
+      c RECORD;
+    BEGIN
+      FOR c IN
+        SELECT conname
+        FROM pg_constraint
+        WHERE conrelid = 'pressing_issues'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%destination%'
+          AND pg_get_constraintdef(oid) NOT LIKE '%bisque%'
+      LOOP
+        EXECUTE format('ALTER TABLE pressing_issues DROP CONSTRAINT %I', c.conname);
+      END LOOP;
+      IF NOT EXISTS (
+        SELECT 1
+        FROM pg_constraint
+        WHERE conrelid = 'pressing_issues'::regclass
+          AND contype = 'c'
+          AND pg_get_constraintdef(oid) LIKE '%bisque%'
+      ) THEN
+        ALTER TABLE pressing_issues
+          ADD CONSTRAINT pressing_issues_destination_check CHECK (destination IN ('color', 'bisque', 'kiln'));
+      END IF;
+    END $$;
     CREATE INDEX IF NOT EXISTS pressing_issues_order_id_idx ON pressing_issues(order_id);
     CREATE INDEX IF NOT EXISTS pressing_issues_type_id_idx ON pressing_issues(type_id);
     CREATE INDEX IF NOT EXISTS pressing_issues_issued_at_idx ON pressing_issues(issued_at DESC, id DESC);

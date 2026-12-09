@@ -23,6 +23,7 @@ function grouped(s:Model,idx=buildStateIndex(s)):QcCandidate[]{
  for(const round of s.rounds){
   if(!round.unloadedAt)continue;
   for(const load of round.loads){
+   if(load.sourceId.startsWith('bisque:'))continue;
    const item=rootItem(s,load.sourceId,new Set(),idx);
    const identity=item.productId??(item.typeId?`type:${item.typeId}`:`source:${item.id}`);
    const groupKey=JSON.stringify([round.id,identity,item.typeId??item.id,item.clayTypeId??item.clay,item.clayColorId??item.clayColor??null,item.colorId??(item.color?item.id:null)]);

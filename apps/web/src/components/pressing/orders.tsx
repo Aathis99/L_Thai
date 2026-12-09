@@ -504,13 +504,22 @@ export default function Orders({
                                           <>
                                             <strong>{order.product_code} · {order.product_name}</strong>
                                             <span className="subtext">
-                                              {clayText}{order.color_name ? ` · สีเคลือบ: ${order.color_name}` : ""}
+                                              {clayText}
+                                              {order.production_destination === "kiln"
+                                                ? " · ไม่เคลือบ (เผาตรง)"
+                                                : order.color_name
+                                                  ? ` · สีเคลือบ: ${order.color_name}`
+                                                  : ""}
                                             </span>
                                           </>
                                         ) : (
                                           <>
                                             <strong>{clayText}</strong>
-                                            {order.color_name ? <span className="subtext">สีเคลือบ: {order.color_name}</span> : null}
+                                            {order.production_destination === "kiln" ? (
+                                              <span className="subtext">ไม่เคลือบ (เผาตรง)</span>
+                                            ) : order.color_name ? (
+                                              <span className="subtext">สีเคลือบ: {order.color_name}</span>
+                                            ) : null}
                                           </>
                                         )}
                                       </td>
@@ -619,13 +628,22 @@ export default function Orders({
                             <>
                               <strong>{order.product_code} · {order.product_name}</strong>
                               <span className="subtext">
-                                {clayText}{order.color_name ? ` · สีเคลือบ: ${order.color_name}` : ""}
+                                {clayText}
+                                {order.production_destination === "kiln"
+                                  ? " · ไม่เคลือบ (เผาตรง)"
+                                  : order.color_name
+                                    ? ` · สีเคลือบ: ${order.color_name}`
+                                    : ""}
                               </span>
                             </>
                           ) : (
                             <>
                               <strong>{clayText}</strong>
-                              {order.color_name ? <span className="subtext">สีเคลือบ: {order.color_name}</span> : null}
+                              {order.production_destination === "kiln" ? (
+                                <span className="subtext">ไม่เคลือบ (เผาตรง)</span>
+                              ) : order.color_name ? (
+                                <span className="subtext">สีเคลือบ: {order.color_name}</span>
+                              ) : null}
                             </>
                           )}
                         </td>
@@ -690,7 +708,11 @@ export default function Orders({
                 ...(detailOrder.product_name ? { "รายการสินค้า": `${detailOrder.product_code} · ${detailOrder.product_name}` } : {}),
                 "ประเภทดิน / สีดิน": orderClayText(detailOrder, data.types),
                 ...(orderGeometryText(detailOrder) ? { "รูปทรงและขนาด": orderGeometryText(detailOrder) } : {}),
-                ...(detailOrder.color_name ? { "สีเคลือบ": detailOrder.color_name } : {}),
+                ...(detailOrder.production_destination === "kiln"
+                  ? { "สีเคลือบ / การเผา": "ไม่เคลือบ (เผาตรงรอบเดียวจบ)" }
+                  : detailOrder.color_name
+                    ? { "สีเคลือบ": detailOrder.color_name }
+                    : {}),
                 "ยอดสั่งปั๊ม (แผ่น)": count(detailOrder.target_pieces),
                 "ยอดปั๊มแล้ว (แผ่น)": count(detailOrder.pressed_pieces),
                 "ยอดขาด (แผ่น)": count(detailOrder.short_pieces),

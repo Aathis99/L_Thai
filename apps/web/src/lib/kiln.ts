@@ -1,4 +1,5 @@
 export type KilnStatus = 'available' | 'firing' | 'paused' | 'disabled';
+export type FiringStage = 'bisque' | 'glaze' | 'unglazed';
 
 export interface KilnLike {
   id: number;
@@ -23,6 +24,8 @@ export interface SourceLike {
   reference: string;
   name: string;
   color: string;
+  stage?: FiringStage;
+  intendedColor?: string;
   rate: number;
   colorTempMin?: number | null;
   colorTempMax?: number | null;
@@ -34,6 +37,8 @@ export interface RailDisplayEntry {
   reference: string;
   name: string;
   color: string;
+  stage?: FiringStage;
+  intendedColor?: string;
   pieces: number;
   rate: number;
   colorTempMin?: number | null;
@@ -114,6 +119,20 @@ export function formatSqm(sqm: number): string {
   return sqm.toLocaleString('th-TH', { maximumFractionDigits: 2 });
 }
 
+export function isBisqueSource(entry: { sourceId?: string; stage?: FiringStage }): boolean {
+  return entry.stage === 'bisque' || Boolean(entry.sourceId?.startsWith('bisque:'));
+}
+
+export function formatSourceStageLabel(entry: {
+  sourceId?: string;
+  stage?: FiringStage;
+  color?: string | null;
+}): string {
+  if (isBisqueSource(entry)) return 'เผาบรีส รอบ 1';
+  if (entry.stage === 'unglazed' || !entry.color) return 'ไม่เคลือบ (เผาตรง)';
+  return entry.color;
+}
+
 export function analyzeRailItems(entries: RailDisplayEntry[], capacitySqm: number): RailAnalysis {
   let totalPieces = 0;
   let totalSqm = 0;
@@ -122,7 +141,8 @@ export function analyzeRailItems(entries: RailDisplayEntry[], capacitySqm: numbe
   const tempLabels: string[] = [];
   const atmSet = new Set<'O' | 'R'>();
   let hasColored = false;
-  let hasBreeze = false;
+  let hasBisque = false;
+  let hasUnglazed = false;
 
   for (const entry of entries) {
     if (entry.pieces <= 0) continue;
@@ -132,7 +152,9 @@ export function analyzeRailItems(entries: RailDisplayEntry[], capacitySqm: numbe
     } else {
       missingRate = true;
     }
-    if (entry.color) {
+    if (isBisqueSource(entry)) {
+      hasBisque = true;
+    } else if (entry.stage !== 'unglazed' && entry.color) {
       hasColored = true;
       const key = `${entry.colorTempMin ?? 'none'}:${entry.colorTempMax ?? 'none'}`;
       if (!tempKeys.has(key)) {
@@ -143,13 +165,13 @@ export function analyzeRailItems(entries: RailDisplayEntry[], capacitySqm: numbe
         atmSet.add(entry.atmosphere);
       }
     } else {
-      hasBreeze = true;
+      hasUnglazed = true;
     }
   }
 
   totalSqm = Math.round(totalSqm * 1000) / 1000;
   const overCapacity = capacitySqm > 0 && totalSqm > capacitySqm;
-  const tempMismatch = tempKeys.size > 1 || (hasColored && hasBreeze);
+  const tempMismatch = tempKeys.size > 1 || (hasColored && (hasBisque || hasUnglazed));
   const atmosphereMismatch = atmSet.size > 1;
   const atmospheres = [...atmSet];
   const warnings: string[] = [];
@@ -162,9 +184,11 @@ export function analyzeRailItems(entries: RailDisplayEntry[], capacitySqm: numbe
   }
   if (tempMismatch) {
     warnings.push(
-      hasColored && hasBreeze
-        ? 'มีงานบรีสรวมกับงานชุบสีในรางเดียวกัน กรุณาตรวจความเหมาะสม'
-        : `อุณหภูมิต่างกันในรางเดียวกัน (${tempLabels.join(' / ')})`,
+      hasColored && hasBisque
+        ? 'มีงานเผาบรีส (รอบ 1) รวมกับงานเผาเคลือบสีในรางเดียวกัน กรุณาตรวจความเหมาะสม'
+        : hasColored && hasUnglazed
+          ? 'มีงานไม่เคลือบ (เผาตรง) รวมกับงานเผาเคลือบสีในรางเดียวกัน กรุณาตรวจความเหมาะสม'
+          : `อุณหภูมิต่างกันในรางเดียวกัน (${tempLabels.join(' / ')})`,
     );
   }
   if (atmosphereMismatch) {
@@ -214,6 +238,8 @@ export function selectOverviewRailItems(
       reference: src?.reference ?? sourceId,
       name: src?.name ?? '',
       color: src?.color ?? '',
+      stage: src?.stage,
+      intendedColor: src?.intendedColor,
       pieces,
       rate: src?.rate ?? 0,
       colorTempMin: src?.colorTempMin ?? null,

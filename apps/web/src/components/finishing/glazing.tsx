@@ -43,6 +43,16 @@ const statusMeta: Record<GlazingIssueStatus, { label: string; tone: "confirmed" 
   done: { label: "ชุบครบแล้ว", tone: "confirmed" },
 };
 
+function isBisqueQueueItem(issue: Pick<Issue, "source_kind" | "bisque_output_id">): boolean {
+  return issue.source_kind === "bisque" || (issue.bisque_output_id != null && issue.bisque_output_id > 0);
+}
+
+function queueItemTitle(issue: Pick<Issue, "id" | "source_kind" | "bisque_output_id" | "bisque_round_id">): string {
+  return isBisqueQueueItem(issue)
+    ? `แผ่นบรีสดี · รอบเตา #${issue.bisque_round_id ?? "?"}`
+    : `ใบเบิก #${issue.id}`;
+}
+
 function IssueStatusPill({ status }: { status: GlazingIssueStatus }) {
   const { label, tone } = statusMeta[status];
   return (
@@ -251,11 +261,13 @@ function RecordGlazingDialog({
     });
   }
 
+  const fromBisque = isBisqueQueueItem(issue);
+
   return (
     <FormDialog
       api={api}
       scope="finishing"
-      title={`บันทึกชุดชุบ · ใบเบิก #${issue.id}`}
+      title={`บันทึกชุดชุบ · ${queueItemTitle(issue)}`}
       path="/glazing"
       size="lg"
       intent="success"
@@ -278,7 +290,7 @@ function RecordGlazingDialog({
           throw new Error("ผลชุบรวมต้องเท่ากับจำนวนแผ่นในชุด");
         }
         return {
-          issue_id: issue.id,
+          ...(fromBisque ? { bisque_output_id: issue.bisque_output_id } : { issue_id: issue.id }),
           worked_on: formText(form, "worked_on"),
           pieces,
           pressing_waste: pressingWaste,
@@ -289,7 +301,14 @@ function RecordGlazingDialog({
       }}
     >
       <div className="form-section">
-        <div className="form-section-title">ข้อมูลใบเบิกต้นทาง</div>
+        <div className="form-section-title">
+          {fromBisque ? "ข้อมูลแผ่นบรีสดีต้นทาง (ผ่านเผารอบ 1 แล้ว)" : "ข้อมูลใบเบิกต้นทาง"}
+        </div>
+        {fromBisque ? (
+          <div className="pressing-badge-row" style={{ marginBottom: 8 }}>
+            <span className="badge bisque-badge">ผ่านบรีสแล้ว (รอบเตา #{issue.bisque_round_id ?? "?"})</span>
+          </div>
+        ) : null}
         <Facts
           values={{
             "ใบสั่งผลิต": orderTitle,
@@ -568,19 +587,25 @@ function IssueDetailModal({
   onClose: () => void;
 }) {
   const status = glazingIssueStatus(issue);
-  const relatedBatches = batches.filter((batch) => batch.issue_id === issue.id);
+  const fromBisque = isBisqueQueueItem(issue);
+  const relatedBatches = batches.filter((batch) =>
+    fromBisque ? batch.bisque_output_id === issue.bisque_output_id : batch.issue_id === issue.id,
+  );
   return (
-    <Modal title={`ใบเบิก #${issue.id} · ${issue.customer_reference || orderTitle}`} onClose={onClose} size="md">
+    <Modal title={`${queueItemTitle(issue)} · ${issue.customer_reference || orderTitle}`} onClose={onClose} size="md">
       <div className="raw-clay-detail-body">
         <div className="pressing-badge-row">
           <IssueStatusPill status={status} />
+          {fromBisque ? (
+            <span className="badge bisque-badge">ผ่านบรีสแล้ว (รอบ #{issue.bisque_round_id ?? "?"})</span>
+          ) : null}
         </div>
         <Facts
           values={{
             "ใบสั่งผลิต": orderTitle,
             "สินค้า / ประเภทดิน": finishingTileName(types, issue.type_id, issue.clay, issue),
             "สีเคลือบ": issue.color_name ?? "รอระบุสีเคลือบ",
-            "ยอดเบิกสุทธิ": `${count(issue.net_pieces)} แผ่น`,
+            ...(fromBisque ? { "ยอดแผ่นบรีสดี": `${count(issue.net_pieces)} แผ่น` } : { "ยอดเบิกสุทธิ": `${count(issue.net_pieces)} แผ่น` }),
             "คงเหลือรอชุบ":
               status === "ready" || status === "done"
                 ? `${count(issue.unglazed_pieces)} แผ่น`
@@ -626,10 +651,17 @@ function BatchDetailModal({
   return (
     <Modal title={`ชุดชุบ #${batch.id} · ${batch.customer_reference}`} onClose={onClose} size="md">
       <div className="raw-clay-detail-body">
+        {batch.from_bisque ? (
+          <div className="pressing-badge-row">
+            <span className="badge bisque-badge">ผ่านบรีสแล้ว (รอบเตา #{batch.bisque_round_id ?? "?"})</span>
+          </div>
+        ) : null}
         <Facts
           values={{
             "วันที่ชุบ": batch.worked_on,
-            "ใบเบิกต้นทาง": `ใบเบิก #${batch.issue_id}`,
+            "ต้นทางงานชุบ": batch.from_bisque
+              ? `แผ่นบรีสดี (รอบเตา #${batch.bisque_round_id ?? "?"})`
+              : `ใบเบิก #${batch.issue_id}`,
             "สินค้า": finishingProductName(batch) || "—",
             "สีเคลือบ": batch.color_name,
             "ผู้ทำงาน": batch.workers.length ? batch.workers.join(", ") : "—",
@@ -888,11 +920,17 @@ function GlazingWorkspace({
                   <tbody>
                     {filteredIssues.map((issue) => {
                       const status = glazingIssueStatus(issue);
+                      const fromBisque = isBisqueQueueItem(issue);
                       const productTitle = finishingProductName(issue);
                       return (
-                        <tr key={issue.id}>
+                        <tr key={fromBisque ? `bisque-${issue.bisque_output_id}` : `issue-${issue.id}`}>
                           <td>
-                            <strong>ใบเบิก #{issue.id}</strong>
+                            <div className="pressing-badge-row">
+                              <strong>{queueItemTitle(issue)}</strong>
+                              {fromBisque ? (
+                                <span className="badge bisque-badge">ผ่านบรีสแล้ว</span>
+                              ) : null}
+                            </div>
                             <div className="subtext">{issue.customer_reference || actions.orderName(issue.order_id)}</div>
                           </td>
                           <td>
@@ -1034,7 +1072,15 @@ function GlazingWorkspace({
                       <tr key={batch.id}>
                         <td>
                           <strong>{batch.worked_on}</strong>
-                          <div className="subtext">ชุดชุบ #{batch.id} · ใบเบิก #{batch.issue_id}</div>
+                          <div className="subtext">
+                            ชุดชุบ #{batch.id} ·{" "}
+                            {batch.from_bisque
+                              ? `ผ่านบรีส รอบ #${batch.bisque_round_id ?? "?"}`
+                              : `ใบเบิก #${batch.issue_id}`}
+                          </div>
+                          {batch.from_bisque ? (
+                            <span className="badge bisque-badge" style={{ marginTop: 4 }}>ผ่านบรีสแล้ว</span>
+                          ) : null}
                         </td>
                         <td>
                           <strong>{batch.customer_reference}</strong>

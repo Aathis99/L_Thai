@@ -106,14 +106,16 @@ export async function validateProductOrder(db:Db,body:Body,typeId:number){
 function parseBodyProduction(production:unknown){
  if(!production||typeof production!=='object'||Array.isArray(production))fail('กรุณากรอกค่าผลิต');
  const p=production as Body;
- const destination=p.destination;
+ const destination=p.destination===undefined||p.destination===null||p.destination===''?'color':p.destination;
  if(destination!=='color'&&destination!=='kiln')fail('กรุณาเลือกปลายทางเบิก');
  const restDaysRaw=p.rest_days===undefined||p.rest_days===null||p.rest_days===''?0:p.rest_days;
+ if(p.recommend_bisque!==undefined&&typeof p.recommend_bisque!=='boolean')fail('ค่าแนะนำเผาบรีสไม่ถูกต้อง');
  return {
   pieces_per_rack:integer(p.pieces_per_rack,'จำนวนแผ่นต่อไม้'),
   rest_days:integer(restDaysRaw,'จำนวนวันพัก',0),
   pieces_per_sqm:positive(p.pieces_per_sqm,'แผ่นต่อ ตร.ม.') as number,
   destination:destination as 'color'|'kiln',
+  recommend_bisque:p.recommend_bisque===undefined?undefined:p.recommend_bisque,
  };
 }
 export async function resolveOrderTypeId(db:Db,body:Body):Promise<number>{
@@ -154,8 +156,8 @@ export async function saveProductProduction(db:Db,id:number,input:Body){
    const existingBody=await one(db,'SELECT id FROM tile_bodies WHERE id=$1',[bodyId]);
    if(!existingBody)fail('ไม่พบแบบดินปั๊ม',404);
   }
-  await db.query('UPDATE tile_bodies SET pieces_per_rack=$1,rest_days=$2,pieces_per_sqm=$3,destination=$4 WHERE id=$5',
-   [values.pieces_per_rack,values.rest_days,values.pieces_per_sqm,values.destination,bodyId]);
+  await db.query('UPDATE tile_bodies SET pieces_per_rack=$1,rest_days=$2,pieces_per_sqm=$3,destination=$4,recommend_bisque=coalesce($5,recommend_bisque) WHERE id=$6',
+   [values.pieces_per_rack,values.rest_days,values.pieces_per_sqm,values.destination,values.recommend_bisque??null,bodyId]);
   await db.query('UPDATE pressing_types SET pieces_per_rack=$1,rest_days=$2,pieces_per_sqm=$3,destination=$4 WHERE body_id=$5 AND active=true',
    [values.pieces_per_rack,values.rest_days,values.pieces_per_sqm,values.destination,bodyId]);
   await db.query('UPDATE tile_products SET body_id=$2 WHERE id=$1',[id,bodyId]);
@@ -180,7 +182,7 @@ export async function snapshotOrder(db:Db,orderId:number,product:any){
  await db.query('UPDATE pressing_orders SET clay_type_id=$2,clay_color_id=$3,clay_name_snapshot=$4,clay_color_name_snapshot=$5 WHERE id=$1',[orderId,identity.clay_type_id,identity.clay_color_id,identity.clay_name,identity.clay_color_name]);
  await db.query(`UPDATE pressing_orders o SET product_id=$2,product_snapshot=$3,requires_mesh=$4,
   production_pieces_per_rack=t.pieces_per_rack,production_rest_days=t.rest_days,production_clay_color=coalesce((SELECT name FROM clay_colors WHERE id=t.clay_color_id),t.clay_color),
-  pieces_per_sqm=t.pieces_per_sqm,production_destination=t.destination,production_clay=t.clay
+  pieces_per_sqm=t.pieces_per_sqm,production_destination=coalesce(o.production_destination,t.destination),production_clay=t.clay
   FROM pressing_types t WHERE o.id=$1 AND t.id=o.type_id`,[orderId,product?.id??null,product?JSON.stringify(product):null,product?.mounting_type==='mesh']);
  return orderId;
 }

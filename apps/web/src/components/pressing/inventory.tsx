@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { evaluateBisqueRecommendation } from "../../lib/bisque-recommendation";
 import {
-  allocations, bangkokDate, count, destinations, formInteger, formText, openingStockPayload, orderName, tileName, timestamp,
-  type Allocation, type IssueReversal, type PressingData, type StockIssue, type StockSource,
+  allocations, bangkokDate, count, formInteger, formText, issueDestinations, openingStockPayload, orderName, tileName, timestamp,
+  type Allocation, type IssueDestination, type IssueReversal, type PressingData, type StockIssue, type StockSource,
 } from "../../lib/pressing";
 import { paginateSlice, resolveQuickRange, type QuickRangePreset } from "../../lib/pagination";
 import { Field } from "../fields";
@@ -137,7 +138,7 @@ export default function Inventory({ data, actions, reloadNonce = 0 }: { data: Pr
                     "คงเหลือ (แผ่น)": count(source.remaining_pieces),
                     "ยอดผูกใบสั่ง (แผ่น)": count(source.restricted_pieces),
                     "ยอดทั่วไป (แผ่น)": count(source.general_pieces),
-                    "ปลายทางเบิก": destinations[source.destination],
+                    "ประเภทดิน": source.source_clay ? `ดิน${source.source_clay}` : null,
                     ...(source.pressed_on ? { "วันที่ปั๊ม": source.pressed_on } : { "วันที่ตรวจยอดตั้งต้น": source.as_of }),
                     "วันครบกำหนดพัก": source.ready_on,
                   }} />
@@ -179,7 +180,14 @@ export default function Inventory({ data, actions, reloadNonce = 0 }: { data: Pr
               const order = data.orders.find((item) => item.id === issue.order_id);
               return (
                 <Card key={issue.id} title={`ใบเบิก #${issue.id} · ${tileName(data.types, issue.type_id)}`}
-                  meta={issue.pooled && <span className="badge neutral">เบิกจากกองรวม</span>}
+                  meta={(
+                    <div className="pressing-badge-row">
+                      <span className={`badge ${issue.destination === "bisque" ? "bisque-badge" : issue.destination === "kiln" ? "warning" : "info"}`}>
+                        {issueDestinations[issue.destination]}
+                      </span>
+                      {issue.pooled && <span className="badge neutral">เบิกจากกองรวม</span>}
+                    </div>
+                  )}
                   actions={
                     <>
                       {canCorrect && (
@@ -190,7 +198,7 @@ export default function Inventory({ data, actions, reloadNonce = 0 }: { data: Pr
                   }
                 >
                   <Facts values={{
-                    "ปลายทางเบิก": destinations[issue.destination],
+                    "ปลายทางเบิก": issueDestinations[issue.destination],
                     "ใบสั่งผลิต": order ? orderName(order) : null,
                     "ผู้ยืนยันเบิก": issue.issued_by_username,
                     "เวลายืนยันเบิก": timestamp(issue.issued_at),
@@ -280,60 +288,199 @@ function IssueForm({
   data, readyStock, canTransfer, ...dialog
 }: DialogProps & { data: PressingData; readyStock: StockSource[]; canTransfer: boolean }) {
   const [type, setType] = useState("");
-  const [destination, setDestination] = useState("");
+  const [destination, setDestination] = useState<IssueDestination | "">("");
   const [order, setOrder] = useState("");
   const [lines, setLines] = useState([0]);
   const nextLine = useRef(1);
+
+  const selectedTile = useMemo(
+    () => data.types.find((tile) => tile.id === Number(type)) ?? null,
+    [data.types, type],
+  );
+  const selectedBody = useMemo(
+    () => (selectedTile?.body_id != null ? data.catalog?.bodies.find((b) => b.id === selectedTile.body_id) ?? null : null),
+    [data.catalog?.bodies, selectedTile?.body_id],
+  );
+  const destinationOrder = useMemo(
+    () => data.orders.find((item) => item.id === Number(order)) ?? null,
+    [data.orders, order],
+  );
+  const isUnglazedOrder = destinationOrder?.production_destination === "kiln";
+
+  const bisqueRec = useMemo(() => {
+    if (!type || isUnglazedOrder) return { recommended: false, reasons: [] as string[] };
+    return evaluateBisqueRecommendation({
+      clay: destinationOrder?.production_clay ?? selectedTile?.clay,
+      colorName: destinationOrder?.color_name,
+      recommendBisque: destinationOrder?.recommend_bisque ?? selectedTile?.recommend_bisque ?? selectedBody?.recommend_bisque,
+    });
+  }, [type, isUnglazedOrder, destinationOrder, selectedTile?.clay, selectedTile?.recommend_bisque, selectedBody?.recommend_bisque]);
+
   const matchingType = readyStock.filter((source) => source.type_id === Number(type));
-  const destinationOrder = data.orders.find(item => item.id === Number(order));
   const reference = destinationOrder?.customer_reference;
   const sourcePriority = (source: StockSource) => source.order_id === Number(order) ? 0 :
     reference && data.orders.some(item => item.id === source.order_id && item.customer_reference === reference) ? 1 : 2;
+  // Q3: Raw pressed-clay stock of the same (type_id, clay) is shared freely across color, bisque, and kiln issues.
   const matchingSources = matchingType.filter((source) =>
-    source.destination === destination && (!destinationOrder?.production_clay || source.source_clay === destinationOrder.production_clay) &&
+    (!destinationOrder?.production_clay || source.source_clay === destinationOrder.production_clay) &&
     availability(source, Number(order), canTransfer).length > 0,
   ).sort((a, b) => sourcePriority(a) - sourcePriority(b));
+
   const clearLines = () => setLines([nextLine.current++]);
+
+  function applyDefaultDestination(nextTypeId: string, nextOrderId: string) {
+    if (!nextTypeId) {
+      setDestination("");
+      return;
+    }
+    const nextOrder = data.orders.find((item) => item.id === Number(nextOrderId)) ?? null;
+    if (nextOrder?.production_destination === "kiln") {
+      setDestination("kiln");
+      return;
+    }
+    const nextTile = data.types.find((tile) => tile.id === Number(nextTypeId)) ?? null;
+    const nextBody = nextTile?.body_id != null
+      ? data.catalog?.bodies.find((b) => b.id === nextTile.body_id) ?? null
+      : null;
+    const rec = evaluateBisqueRecommendation({
+      clay: nextOrder?.production_clay ?? nextTile?.clay,
+      colorName: nextOrder?.color_name,
+      recommendBisque: nextOrder?.recommend_bisque ?? nextTile?.recommend_bisque ?? nextBody?.recommend_bisque,
+    });
+    setDestination(rec.recommended ? "bisque" : "color");
+  }
+
+  function resolveAutoOrderId(nextTypeId: string): string {
+    const typeNum = Number(nextTypeId);
+    if (!typeNum) return "";
+    const typeOrders = data.orders.filter((item) => item.type_id === typeNum);
+    if (typeOrders.length === 1) return String(typeOrders[0].id);
+    const boundOrderIds = new Set(
+      readyStock
+        .filter((s) => s.type_id === typeNum && s.order_id != null && s.restricted_pieces > 0)
+        .map((s) => s.order_id!),
+    );
+    if (boundOrderIds.size === 1) {
+      const onlyId = [...boundOrderIds][0];
+      if (typeOrders.some((item) => item.id === onlyId)) return String(onlyId);
+    }
+    return "";
+  }
+
   return (
     <FormDialog {...dialog} title="เบิกสต็อก" path="/issues" keyField="request_id" submitLabel="ยืนยันการเบิก"
-      build={(form) => ({
-        type_id: formInteger(form, "type_id", "ประเภทกระเบื้อง"),
-        destination: formText(form, "destination"),
-        order_id: formText(form, "order_id") ? formInteger(form, "order_id", "ใบสั่งผลิต") : null,
-        confirmed_ready: form.has("confirmed_ready"),
-        pooled: form.has("pooled"),
-        lines: lines.map((_, index) => ({
-          source_id: formInteger(form, `source_id_${index}`, "แหล่งสต็อก"),
-          allocation: formText(form, `allocation_${index}`),
-          pieces: formInteger(form, `pieces_${index}`, "จำนวนแผ่นที่เบิก"),
-        })),
-      })}
+      build={(form) => {
+        const dest = formText(form, "destination");
+        if (dest !== "color" && dest !== "bisque" && dest !== "kiln") {
+          throw new Error("กรุณาเลือกปลายทางเบิก");
+        }
+        return {
+          type_id: formInteger(form, "type_id", "ประเภทกระเบื้อง"),
+          destination: dest,
+          order_id: formText(form, "order_id") ? formInteger(form, "order_id", "ใบสั่งผลิต") : null,
+          confirmed_ready: form.has("confirmed_ready"),
+          pooled: form.has("pooled"),
+          lines: lines.map((_, index) => ({
+            source_id: formInteger(form, `source_id_${index}`, "แหล่งสต็อก"),
+            allocation: formText(form, `allocation_${index}`),
+            pieces: formInteger(form, `pieces_${index}`, "จำนวนแผ่นที่เบิก"),
+          })),
+        };
+      }}
     >
       <div className="form-grid">
         <Choice label="ประเภทกระเบื้อง" name="type_id" value={type} onChange={(value) => {
+          const autoOrder = resolveAutoOrderId(value);
           setType(value);
-          setDestination("");
-          setOrder("");
+          setOrder(autoOrder);
+          applyDefaultDestination(value, autoOrder);
           clearLines();
         }}
           options={data.types.filter((tile) => readyStock.some((source) => source.type_id === tile.id))
             .map((tile) => ({ value: tile.id, label: tileName(data.types, tile.id) }))}
         />
-        <Choice label="ปลายทางเบิก" name="destination" value={destination} onChange={(value) => {
-          setDestination(value);
-          clearLines();
-        }}
-          options={[...new Set(matchingType.map((source) => source.destination))]
-            .map((value) => ({ value, label: destinations[value] }))}
-        />
         <Choice label="ใบสั่งผลิตที่ใช้ยอด" name="order_id" empty="ไม่ระบุใบสั่งผลิต" value={order} onChange={(value) => {
           setOrder(value);
+          applyDefaultDestination(type, value);
           clearLines();
         }}
           options={data.orders.filter((item) => item.type_id === Number(type))
-            .map((item) => ({ value: item.id, label: orderName(item) }))}
+            .map((item) => ({
+              value: item.id,
+              label: `${orderName(item)}${item.production_destination === "kiln" ? " · ไม่เคลือบ" : item.color_name ? ` · ${item.color_name}` : ""}`,
+            }))}
         />
       </div>
+
+      <input type="hidden" name="destination" value={destination} />
+
+      {type ? (
+        <div className="bisque-routing-box">
+          <div className="bisque-routing-head">
+            <span className="bisque-routing-label">ปลายทางเบิกดินปั๊ม</span>
+            {bisqueRec.recommended && !isUnglazedOrder ? (
+              <span className="badge bisque-badge">
+                แนะนำ: เผาบรีสก่อนชุบ (รอบ 1)
+              </span>
+            ) : null}
+          </div>
+
+          {isUnglazedOrder ? (
+            <div className="bisque-rec-banner info" role="status">
+              <strong>ไม่เคลือบ (เผาตรงรอบเดียวจบ)</strong>
+              <span>ใบสั่งนี้กำหนดเป็นงานไม่เคลือบ ระบบส่งเข้าคิวเตาเผาตรงอัตโนมัติ</span>
+            </div>
+          ) : (
+            <>
+              {bisqueRec.recommended ? (
+                <div className="bisque-rec-banner" role="status">
+                  <strong>เข้าเกณฑ์แนะนำให้เผาบรีสก่อนชุบ:</strong>
+                  <div className="bisque-reason-chips">
+                    {bisqueRec.reasons.map((reason) => (
+                      <span key={reason} className="bisque-reason-chip">{reason}</span>
+                    ))}
+                  </div>
+                </div>
+              ) : null}
+              <div className="bisque-route-toggle" role="radiogroup" aria-label="เลือกปลายทางเบิกดินปั๊ม">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={destination === "color"}
+                  className={`bisque-route-btn${destination === "color" ? " is-active" : ""}`}
+                  onClick={() => setDestination("color")}
+                >
+                  <strong>ชุบ/เคลือบสีเลย</strong>
+                  <small>เผารอบเดียว (เข้าคิวงานชุบสี)</small>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={destination === "bisque"}
+                  className={`bisque-route-btn is-bisque${destination === "bisque" ? " is-active" : ""}`}
+                  onClick={() => setDestination("bisque")}
+                >
+                  <strong>เผาบรีสก่อนชุบ (รอบ 1)</strong>
+                  <small>เผาบรีส → ชุบเคลือบ → เผาเคลือบรอบ 2</small>
+                </button>
+                {!destinationOrder ? (
+                  <button
+                    type="button"
+                    role="radio"
+                    aria-checked={destination === "kiln"}
+                    className={`bisque-route-btn${destination === "kiln" ? " is-active" : ""}`}
+                    onClick={() => setDestination("kiln")}
+                  >
+                    <strong>ไม่เคลือบ (เผาตรง)</strong>
+                    <small>เผารอบเดียวจบ ไม่ผ่านชุบสี</small>
+                  </button>
+                ) : null}
+              </div>
+            </>
+          )}
+        </div>
+      ) : null}
+
       {type && destination && !matchingSources.length && (
         <p className="helper">ไม่พบยอดพร้อมเบิกตามที่เลือก หากต้องการใช้ยอดผูกใบสั่ง ให้เลือกใบสั่งผลิตเดิมของยอดนั้น</p>
       )}
@@ -362,8 +509,12 @@ function IssueForm({
 }
 
 function IssueFields({ line, sources, orderId, canTransfer }: { line: number; sources: StockSource[]; orderId: number; canTransfer: boolean }) {
-  const [sourceId, setSourceId] = useState("");
-  const [allocation, setAllocation] = useState("");
+  const [sourceId, setSourceId] = useState(() => (sources.length === 1 ? String(sources[0].id) : ""));
+  const [allocation, setAllocation] = useState(() => {
+    if (sources.length !== 1) return "";
+    const opts = availability(sources[0], orderId, canTransfer);
+    return opts.length === 1 ? opts[0].value : "";
+  });
   const source = sources.find((item) => item.id === Number(sourceId));
   const options = source ? availability(source, orderId, canTransfer) : [];
   const maximum = options.find((option) => option.value === allocation)?.pieces;
@@ -371,10 +522,12 @@ function IssueFields({ line, sources, orderId, canTransfer }: { line: number; so
     <div className="form-grid">
       <Choice label="แหล่งสต็อก" name={`source_id_${line}`} value={sourceId} onChange={(value) => {
         setSourceId(value);
-        setAllocation("");
+        const picked = sources.find((item) => item.id === Number(value));
+        const nextOpts = picked ? availability(picked, orderId, canTransfer) : [];
+        setAllocation(nextOpts.length === 1 ? nextOpts[0].value : "");
       }} options={sources.map((item) => ({
         value: item.id,
-        label: `${sourceName(item)} · ${item.order_id ? `ใบสั่ง #${item.order_id} · ` : ""}${item.pressed_on ?? item.as_of ?? ""}`,
+        label: `${sourceName(item)} · ${item.order_id ? `ใบสั่ง #${item.order_id} · ` : ""}คงเหลือ ${count(item.remaining_pieces)} แผ่น · ${item.pressed_on ?? item.as_of ?? ""}`,
       }))} />
       <Choice label="ส่วนสต็อกที่เบิก" name={`allocation_${line}`} value={allocation} onChange={setAllocation}
         options={options.map((option) => ({ value: option.value, label: `${option.label} · ${count(option.pieces)} แผ่น` }))} />

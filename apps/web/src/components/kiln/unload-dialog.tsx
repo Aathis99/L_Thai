@@ -1,12 +1,14 @@
 "use client";
 
-import { useEffect, useRef, useState } from 'react';
-import type { Kiln, Round, UnloadColorResult, UnloadOverall } from '../../../../api/src/kiln-prototype/model';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type { BisqueUnloadResult, Kiln, Round, UnloadColorResult, UnloadOverall } from '../../../../api/src/kiln-prototype/model';
 import { splitAlertCopy } from '../../lib/alerts';
 import {
   analyzeRailItems,
   fileToBase64,
+  formatSourceStageLabel,
   formatSqm,
+  isBisqueSource,
   MAX_UNLOAD_IMAGES,
   UNLOAD_COLOR_LABELS,
   UNLOAD_OVERALL_LABELS,
@@ -62,13 +64,15 @@ export function UnloadDialog({
     };
   }, [clearToasts]);
 
-  const entries = round.loads.map((l) => {
+  const entries = useMemo(() => round.loads.map((l) => {
     const src = sourceMap.get(l.sourceId);
     return {
       sourceId: l.sourceId,
       reference: src?.reference ?? l.sourceId,
       name: src?.name ?? '',
       color: src?.color ?? '',
+      stage: src?.stage,
+      intendedColor: src?.intendedColor,
       pieces: l.pieces,
       rate: src?.rate ?? 0,
       colorTempMin: src?.colorTempMin ?? null,
@@ -76,8 +80,42 @@ export function UnloadDialog({
       atmosphere: src?.atmosphere ?? null,
       loadId: l.id,
     };
+  }), [round.loads, sourceMap]);
+
+  const bisqueEntries = useMemo(() => entries.filter((e) => isBisqueSource(e)), [entries]);
+  const hasBisque = bisqueEntries.length > 0;
+  const isBisqueOnly = hasBisque && bisqueEntries.length === entries.length;
+
+  const [bisqueCounts, setBisqueCounts] = useState<Record<number, { good: string; waste: string }>>(() => {
+    const initial: Record<number, { good: string; waste: string }> = {};
+    for (const l of round.loads) {
+      if (l.sourceId.startsWith('bisque:')) {
+        initial[l.id] = { good: String(l.pieces), waste: '0' };
+      }
+    }
+    return initial;
   });
+
   const analysis = analyzeRailItems(entries, kiln.capacitySqm);
+
+  const updateBisqueCount = (loadId: number, totalPieces: number, field: 'good' | 'waste', raw: string) => {
+    setBisqueCounts((prev) => {
+      const current = prev[loadId] ?? { good: String(totalPieces), waste: '0' };
+      const trimmed = raw.trim();
+      if (/^\d+$/.test(trimmed)) {
+        const val = Number(trimmed);
+        if (val >= 0 && val <= totalPieces) {
+          return {
+            ...prev,
+            [loadId]: field === 'good'
+              ? { good: trimmed, waste: String(totalPieces - val) }
+              : { good: String(totalPieces - val), waste: trimmed },
+          };
+        }
+      }
+      return { ...prev, [loadId]: { ...current, [field]: raw } };
+    });
+  };
 
   const handleFiles = (fileList: FileList | null) => {
     if (!fileList || fileList.length === 0) return;
@@ -126,7 +164,21 @@ export function UnloadDialog({
           clearToasts(FORM_SCOPE);
           try {
             if (!overall) throw new Error('กรุณาเลือกผลรวมการเผา (ดี / พอใช้ / มีปัญหา)');
-            if (!colorResult) throw new Error('กรุณาเลือกสภาพสีหลังเผา');
+            if (!isBisqueOnly && !colorResult) throw new Error('กรุณาเลือกสภาพสีหลังเผา');
+            const bisqueResults: BisqueUnloadResult[] = [];
+            for (const entry of bisqueEntries) {
+              const loadId = entry.loadId!;
+              const pair = bisqueCounts[loadId] ?? { good: String(entry.pieces), waste: '0' };
+              const good = Number(pair.good.trim());
+              const waste = Number(pair.waste.trim());
+              if (!/^\d+$/.test(pair.good.trim()) || !/^\d+$/.test(pair.waste.trim()) || good < 0 || waste < 0) {
+                throw new Error(`กรุณากรอกยอดแผ่นบรีสดีและเสียของ ${entry.reference} เป็นจำนวนเต็มที่ไม่ติดลบ`);
+              }
+              if (good + waste !== entry.pieces) {
+                throw new Error(`ยอดบรีสดี + เสียของ ${entry.reference} ต้องรวมได้ ${qty(entry.pieces)} แผ่น`);
+              }
+              bisqueResults.push({ loadId, goodPieces: good, wastePieces: waste });
+            }
             const at = fireAtField(new FormData(event.currentTarget));
             const encodedImages = await Promise.all(
               images.map(async (item) => ({
@@ -139,7 +191,8 @@ export function UnloadDialog({
               roundId: round.id,
               at,
               overall,
-              colorResult,
+              ...(isBisqueOnly ? {} : { colorResult }),
+              ...(hasBisque ? { bisqueResults } : {}),
               note: note.trim(),
               images: encodedImages,
             });
@@ -166,7 +219,8 @@ export function UnloadDialog({
             <ul className="kiln-mini-list">
               {entries.map((entry) => (
                 <li key={entry.loadId}>
-                  <strong>{entry.reference}</strong> · {entry.name} {entry.color ? `· ${entry.color}` : '· บรีส'} —{' '}
+                  <strong>{entry.reference}</strong> · {entry.name} · {formatSourceStageLabel(entry)}
+                  {isBisqueSource(entry) && entry.intendedColor ? ` (รอชุบ: ${entry.intendedColor})` : ''} —{' '}
                   <span className="kiln-num">{qty(entry.pieces)} แผ่น</span>
                 </li>
               ))}
@@ -174,6 +228,67 @@ export function UnloadDialog({
           </div>
 
           <FireTimeInput label="วัน–เวลาเอาออกจากเตาจริง (เวลาไทย)" />
+
+          {hasBisque ? (
+            <div className="bisque-unload-section">
+              <div className="bisque-unload-head">
+                <strong>ผลเผาบรีส (รอบ 1) — ส่งต่อไปงานชุบเคลือบ</strong>
+                <span className="badge bisque-badge">ยังไม่เปิดใบ QC</span>
+              </div>
+              <p className="helper">
+                ระบุจำนวนแผ่นบรีสดีและแผ่นแตก/เสีย (ค่าเริ่มต้นถือว่าดีทั้งหมดและปรับยอดให้สมดุลอัตโนมัติ) แผ่นบรีสดีจะเข้าคิวงานชุบเคลือบทันที
+              </p>
+              <div className="bisque-unload-list">
+                {bisqueEntries.map((entry) => {
+                  const loadId = entry.loadId!;
+                  const pair = bisqueCounts[loadId] ?? { good: String(entry.pieces), waste: '0' };
+                  const goodNum = /^\d+$/.test(pair.good.trim()) ? Number(pair.good.trim()) : -1;
+                  const wasteNum = /^\d+$/.test(pair.waste.trim()) ? Number(pair.waste.trim()) : -1;
+                  const valid = goodNum >= 0 && wasteNum >= 0 && goodNum + wasteNum === entry.pieces;
+                  return (
+                    <div key={loadId} className={`bisque-unload-card${valid ? '' : ' is-invalid'}`}>
+                      <div className="bisque-unload-card-head">
+                        <div>
+                          <strong>{entry.reference}</strong> · {entry.name}
+                          {entry.intendedColor ? <span className="subtext">รอชุบสี: {entry.intendedColor}</span> : null}
+                        </div>
+                        <span className="kiln-num">เข้าเตา {qty(entry.pieces)} แผ่น</span>
+                      </div>
+                      <div className="form-grid">
+                        <Field
+                          label="แผ่นบรีสดี (พร้อมชุบ)"
+                          name={`bisque_good_${loadId}`}
+                          type="number"
+                          min={0}
+                          max={entry.pieces}
+                          step={1}
+                          value={pair.good}
+                          onChange={(e) => updateBisqueCount(loadId, entry.pieces, 'good', e.target.value)}
+                          required
+                        />
+                        <Field
+                          label="แผ่นบรีสแตก/เสีย"
+                          name={`bisque_waste_${loadId}`}
+                          type="number"
+                          min={0}
+                          max={entry.pieces}
+                          step={1}
+                          value={pair.waste}
+                          onChange={(e) => updateBisqueCount(loadId, entry.pieces, 'waste', e.target.value)}
+                          required
+                        />
+                      </div>
+                      {!valid ? (
+                        <p className="helper" role="alert">
+                          ยอดบรีสดี + เสียต้องรวมได้ {qty(entry.pieces)} แผ่นพอดี
+                        </p>
+                      ) : null}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
 
           <fieldset className="kiln-radio-group">
             <legend>1. ออกมาดีไหม? (จำเป็น)</legend>
@@ -193,23 +308,25 @@ export function UnloadDialog({
             </div>
           </fieldset>
 
-          <fieldset className="kiln-radio-group">
-            <legend>2. สีเป็นยังไง? (จำเป็น)</legend>
-            <div className="kiln-radio-cards">
-              {COLOR_CHOICES.map((value) => (
-                <label key={value} className={`kiln-radio-card${colorResult === value ? ' is-selected' : ''}`}>
-                  <input
-                    type="radio"
-                    name="colorResult"
-                    value={value}
-                    checked={colorResult === value}
-                    onChange={() => setColorResult(value)}
-                  />
-                  <span>{UNLOAD_COLOR_LABELS[value]}</span>
-                </label>
-              ))}
-            </div>
-          </fieldset>
+          {!isBisqueOnly ? (
+            <fieldset className="kiln-radio-group">
+              <legend>2. สีเป็นยังไง? (จำเป็น)</legend>
+              <div className="kiln-radio-cards">
+                {COLOR_CHOICES.map((value) => (
+                  <label key={value} className={`kiln-radio-card${colorResult === value ? ' is-selected' : ''}`}>
+                    <input
+                      type="radio"
+                      name="colorResult"
+                      value={value}
+                      checked={colorResult === value}
+                      onChange={() => setColorResult(value)}
+                    />
+                    <span>{UNLOAD_COLOR_LABELS[value]}</span>
+                  </label>
+                ))}
+              </div>
+            </fieldset>
+          ) : null}
 
           <Field
             label="หมายเหตุเพิ่มเติม (ไม่บังคับ)"
@@ -263,13 +380,25 @@ export function UnloadDialog({
         </div>
 
         <div className="modal-foot modal-foot-split">
-          <span className="modal-foot-hint">บันทึกแล้วเตาจะกลับเป็นสีเขียว และส่งคิวไปหน้า ตรวจสอบคุณภาพ(QC) ทันที</span>
+          <span className="modal-foot-hint">
+            {isBisqueOnly
+              ? 'บันทึกแล้วเตาจะกลับเป็นสีเขียว และส่งแผ่นบรีสดีเข้าคิว งานชุบเคลือบ ทันที (ยังไม่เปิดใบ QC)'
+              : hasBisque
+                ? 'บันทึกแล้วเตาจะกลับเป็นสีเขียว ส่งแผ่นบรีสดีไปงานชุบเคลือบ และส่งงานเผาเคลือบไปหน้า QC ทันที'
+                : 'บันทึกแล้วเตาจะกลับเป็นสีเขียว และส่งคิวไปหน้า ตรวจสอบคุณภาพ(QC) ทันที'}
+          </span>
           <div className="modal-foot-actions">
             <button type="button" className="button secondary" disabled={busy} onClick={close}>
               ยกเลิก
             </button>
             <button type="submit" className="button primary" disabled={busy}>
-              {busy ? 'กำลังบันทึก…' : 'ยืนยันเอาออกและส่งต่อไป QC'}
+              {busy
+                ? 'กำลังบันทึก…'
+                : isBisqueOnly
+                  ? 'ยืนยันเอาออกและส่งต่อไปงานชุบเคลือบ'
+                  : hasBisque
+                    ? 'ยืนยันเอาออกและส่งต่อไปชุบ/QC'
+                    : 'ยืนยันเอาออกและส่งต่อไป QC'}
             </button>
           </div>
         </div>

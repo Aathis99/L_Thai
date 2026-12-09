@@ -159,7 +159,7 @@ test('pressing catalog, orders and worker selection use session permissions', as
       pieces_per_sqm: 50, target_square_meters: 24, production_clay: 'ขาว',
       product_id:null,product_snapshot:null,requires_mesh:false,production_clay_color:null,
       clay_type_id:(await pool.query("SELECT id FROM clay_types WHERE code='WHITE'")).rows[0].id,clay_color_id:null,clay_name_snapshot:'ดินขาว',clay_color_name_snapshot:null,
-      production_pieces_per_rack:750,production_rest_days:4,production_destination:'color',product_name:null,product_code:null,
+      production_pieces_per_rack:750,production_rest_days:4,production_destination:'color',recommend_bisque:false,product_name:null,product_code:null,
       pressed_pieces: 0, short_pieces: 1200, over_pieces: 0, has_entries: false, has_issues: false,
     });
     const types = await press('/types');
@@ -472,25 +472,31 @@ test('pressing catalog, orders and worker selection use session permissions', as
     ]);
   });
 
-  await t.test('a withdrawal checks the Bangkok rest date, recorded destination, type, and confirmation', async () => {
+  await t.test('a withdrawal checks the Bangkok rest date, order route compatibility, type, and confirmation while sharing raw clay stock across destinations', async () => {
     const { orderId, typeId } = await makeOrder('stock', 1500);
     const resting = await receive(orderId, '2099-01-29');
     assert.equal((await press('/issues', 'POST', issueInput(typeId, [issueLine(resting.id, 200)]))).status, 409);
     const color = await receive(orderId);
     assert.equal((await press('/types/' + typeId, 'PUT', { ...tile, destination: 'kiln' })).status, 200);
-    const kilnOrder = await press('/orders', 'POST', {type_id:typeId,purpose:'stock',target_pieces:1500});
+    const kilnOrder = await press('/orders', 'POST', {type_id:typeId,purpose:'stock',target_pieces:1500,production_destination:'kiln'});
     assert.equal(kilnOrder.status,201);
     const kiln = await receive(kilnOrder.body.id);
     const input = issueInput(typeId, [issueLine(color.id, 200)]);
     const wrongType = await makeOrder('customer', 1000);
     for (const invalid of [
-      { destination: 'kiln' }, { confirmed_ready: false }, { type_id: wrongType.typeId },
+      { confirmed_ready: false }, { type_id: wrongType.typeId },
       { order_id: wrongType.orderId },
+      // Order-route mismatch: color order cannot be issued as unglazed kiln, and kiln order cannot be issued as color/bisque
+      { order_id: orderId, destination: 'kiln' },
+      { order_id: kilnOrder.body.id, destination: 'color' },
+      { order_id: kilnOrder.body.id, destination: 'bisque' },
     ]) assert.equal((await press('/issues', 'POST', { ...input, ...invalid })).status, 409);
-    assert.equal((await press('/issues', 'POST', input)).status, 201);
+    // Raw clay stock is shared freely across color, bisque, and kiln destinations (Q3)
+    assert.equal((await press('/issues', 'POST', { ...input, order_id: orderId, destination: 'color' })).status, 201);
+    assert.equal((await press('/issues', 'POST', { ...issueInput(typeId, [issueLine(color.id, 200)]), order_id: orderId, destination: 'bisque' })).status, 201);
     const kilnInput = issueInput(typeId, [issueLine(kiln.id, 200)]);
-    assert.equal((await press('/issues', 'POST', kilnInput)).status, 409);
-    assert.equal((await press('/issues', 'POST', { ...kilnInput, destination: 'kiln' })).status, 201);
+    assert.equal((await press('/issues', 'POST', { ...kilnInput, order_id: kilnOrder.body.id, destination: 'kiln' })).status, 201);
+    assert.equal((await press('/issues', 'POST', { ...issueInput(typeId, [issueLine(kiln.id, 100)]), order_id: orderId, destination: 'color' })).status, 201);
   });
 
   await t.test('only one concurrent withdrawal of 900 can commit against 1500 pieces', async () => {

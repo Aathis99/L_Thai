@@ -6482,4 +6482,194 @@
       justify-content: flex-end;
     }
   }
+
+  /* Two-fire bisque workflow badges, issue-time routing selector, and unload inputs */
+  .badge.bisque-badge,
+  .kiln-pill.kiln-pill-bisque {
+    background: var(--clay-soft);
+    color: var(--color-factory-clay);
+    border: 1px solid color-mix(in srgb, var(--color-factory-clay) 38%, var(--border));
+    font-weight: 700;
+  }
+  .badge.bisque-badge > i {
+    background: var(--color-factory-clay);
+  }
+
+  .bisque-setting-toggle {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+    cursor: pointer;
+    grid-column: 1 / -1;
+  }
+  .bisque-setting-toggle input[type="checkbox"] {
+    margin-top: 3px;
+    width: 18px;
+    height: 18px;
+    accent-color: var(--color-factory-clay);
+    flex-shrink: 0;
+  }
+  .bisque-setting-toggle span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .bisque-setting-toggle strong {
+    color: var(--text-main);
+    font-size: 14.5px;
+  }
+  .bisque-setting-toggle small {
+    color: var(--text-muted);
+    font-size: 13px;
+  }
+
+  .bisque-routing-box {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+  }
+  .bisque-routing-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .bisque-routing-label {
+    font-weight: 700;
+    font-size: 14px;
+    color: var(--text-main);
+  }
+  .bisque-rec-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: var(--clay-soft);
+    border: 1px solid color-mix(in srgb, var(--color-factory-clay) 35%, var(--border));
+    color: var(--text-main);
+    font-size: 13.5px;
+  }
+  .bisque-rec-banner strong {
+    color: var(--color-factory-clay);
+  }
+  .bisque-rec-banner.info {
+    background: var(--info-bg);
+    border-color: var(--info-border);
+  }
+  .bisque-rec-banner.info strong {
+    color: var(--info-text);
+  }
+  .bisque-reason-chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .bisque-reason-chip {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 9px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 700;
+    background: var(--surface);
+    color: var(--color-factory-clay);
+    border: 1px solid color-mix(in srgb, var(--color-factory-clay) 35%, var(--border));
+  }
+  .bisque-route-toggle {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 8px;
+  }
+  .bisque-route-btn {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 3px;
+    text-align: left;
+    padding: 10px 12px;
+    border-radius: 10px;
+    border: 1.5px solid var(--border);
+    background: var(--surface);
+    color: var(--text-main);
+    transition: border-color 140ms ease, background-color 140ms ease;
+  }
+  .bisque-route-btn strong {
+    font-size: 14.5px;
+  }
+  .bisque-route-btn small {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  .bisque-route-btn:hover {
+    background: var(--surface-hover);
+  }
+  .bisque-route-btn.is-active {
+    border-color: var(--focus);
+    background: var(--success-bg);
+  }
+  .bisque-route-btn.is-active strong {
+    color: var(--success-text);
+  }
+  .bisque-route-btn.is-bisque.is-active {
+    border-color: var(--color-factory-clay);
+    background: var(--clay-soft);
+  }
+  .bisque-route-btn.is-bisque.is-active strong {
+    color: var(--color-factory-clay);
+  }
+
+  .bisque-unload-section {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 12px;
+    background: var(--clay-soft);
+    border: 1px solid color-mix(in srgb, var(--color-factory-clay) 35%, var(--border));
+  }
+  .bisque-unload-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+  .bisque-unload-head strong {
+    color: var(--color-factory-clay);
+  }
+  .bisque-unload-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .bisque-unload-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+  }
+  .bisque-unload-card.is-invalid {
+    border-color: var(--danger-dot);
+    background: var(--danger-soft);
+  }
+  .bisque-unload-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+  }
 }

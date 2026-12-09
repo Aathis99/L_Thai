@@ -187,7 +187,7 @@ test("ProductDetailModal renders full source details, body-level production stan
   assert.match(manageHtml, /ค่าผลิตมาตรฐานของแบบดินปั๊ม/);
   assert.match(manageHtml, /60 แผ่น/);
   assert.match(manageHtml, /100 แผ่น\/ตร\.ม\./);
-  assert.match(manageHtml, /ชุบ\/เคลือบสี/);
+  assert.match(manageHtml, /คำแนะนำเผาบรีส/);
   assert.match(manageHtml, /ตั้งค่าผลิต/);
   assert.match(manageHtml, /แก้ไขสินค้า/);
 
@@ -203,7 +203,7 @@ test("ProductDetailModal renders full source details, body-level production stan
   assert.doesNotMatch(readOnlyHtml, /แก้ไขสินค้า|ตั้งค่าผลิต/);
 });
 
-test("ProductionSettings renders clay-free standard production form with rest_days=0 and color destination defaults", () => {
+test("ProductionSettings renders clay-free standard production form with rest_days=0 and optional recommend_bisque checkbox", () => {
   const data = {
     products: [product, { ...product, id: 45, product_code: "T-02", name: "ลายคู่", body_id: 7 }],
     bodies: [{
@@ -217,7 +217,8 @@ test("ProductionSettings renders clay-free standard production form with rest_da
       pieces_per_rack: 60,
       rest_days: 2,
       pieces_per_sqm: 100,
-      destination: "kiln" as const,
+      destination: "color" as const,
+      recommend_bisque: true,
     }],
     profiles: [],
   };
@@ -233,11 +234,12 @@ test("ProductionSettings renders clay-free standard production form with rest_da
   assert.match(html, /name="pieces_per_rack"[^>]*value="60"/);
   assert.match(html, /name="pieces_per_sqm"[^>]*value="100"/);
   assert.match(html, /name="rest_days"[^>]*value="2"/);
+  assert.match(html, /name="recommend_bisque"[^>]*checked=""/);
   assert.match(html, /ใช้ร่วมกับ 2 รายการ/);
   assert.match(html, /T-02/);
   assert.doesNotMatch(html, /name="clay_type_id"|name="clay_color_id"|ตารางสรุปค่าผลิต/);
 
-  // New unconfigured product defaults rest_days=0 and destination=color
+  // New unconfigured product defaults rest_days=0 and recommend_bisque unchecked
   const freshHtml = renderToStaticMarkup(createElement(ProductionSettings, {
     product: { ...product, body_id: null },
     data,
@@ -245,7 +247,8 @@ test("ProductionSettings renders clay-free standard production form with rest_da
     onClose() {},
   }));
   assert.match(freshHtml, /name="rest_days"[^>]*value="0"/);
-  assert.match(freshHtml, /value="color" selected=""/);
+  assert.match(freshHtml, /name="recommend_bisque"/);
+  assert.doesNotMatch(freshHtml, /name="recommend_bisque"[^>]*checked/);
   assert.doesNotMatch(freshHtml, /name="clay_type_id"|name="clay_color_id"/);
 });
 

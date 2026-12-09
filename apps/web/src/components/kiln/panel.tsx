@@ -338,9 +338,17 @@ export default function KilnPanel({
           round={unloadTarget.round}
           sourceMap={sourceMap}
           busy={busy}
-          onSubmit={(command) =>
-            mutate(command, 'ยืนยันเอาออกและส่งต่อไปตรวจสอบคุณภาพ(QC) แล้ว')
-          }
+          onSubmit={(command) => {
+            const loads = unloadTarget.round.loads;
+            const hasBisque = loads.some((l) => l.sourceId.startsWith('bisque:'));
+            const allBisque = hasBisque && loads.every((l) => l.sourceId.startsWith('bisque:'));
+            const msg = allBisque
+              ? 'ยืนยันเอาออกและส่งแผ่นบรีสดีต่อไปงานชุบเคลือบแล้ว'
+              : hasBisque
+                ? 'ยืนยันเอาออกและส่งแผ่นบรีสดีไปงานชุบเคลือบ และส่งงานเผาเคลือบไป QC แล้ว'
+                : 'ยืนยันเอาออกและส่งต่อไปตรวจสอบคุณภาพ(QC) แล้ว';
+            return mutate(command, msg);
+          }}
           onClose={() => setUnloadTarget(null)}
         />
       ) : null}

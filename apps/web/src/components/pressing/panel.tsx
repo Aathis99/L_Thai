@@ -131,7 +131,7 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
     try {
       const [types, activeOrdersRes, workers, entrySummaryRes, stockRes, colors, catalog] = await Promise.all([
         list("types"),
-        api<{ items: PressingData["orders"]; summary?: OrdersSummary }>("/pressing/orders?page=1&pageSize=100&status=active"),
+        api<{ items: PressingData["orders"]; summary?: OrdersSummary }>("/pressing/orders?page=1&pageSize=100"),
         stockOnly ? Promise.resolve([] as PressingData["workers"]) : list("workers"),
         stockOnly
           ? Promise.resolve(null)

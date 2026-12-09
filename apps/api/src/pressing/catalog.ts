@@ -34,8 +34,12 @@ export function pressingText(value: unknown, label: string, required: boolean): 
 }
 
 export function listTypes(db: Db) {
-  return all(db, `SELECT t.*,c.active clay_active,p.active clay_color_active FROM pressing_types t
-    LEFT JOIN clay_types c ON c.id=t.clay_type_id LEFT JOIN clay_colors p ON p.id=t.clay_color_id ORDER BY t.id`);
+  return all(db, `SELECT t.*,c.active clay_active,p.active clay_color_active,coalesce(tb.recommend_bisque,false) AS recommend_bisque
+    FROM pressing_types t
+    LEFT JOIN clay_types c ON c.id=t.clay_type_id
+    LEFT JOIN clay_colors p ON p.id=t.clay_color_id
+    LEFT JOIN tile_bodies tb ON tb.id=t.body_id
+    ORDER BY t.id`);
 }
 
 export async function saveType(db: Db, body: Body, id?: number): Promise<number> {
@@ -112,6 +116,7 @@ const orderBaseCte = `totals AS (
       o.customer_pieces,o.allowance_percent,o.allowance_pieces,o.color_id,o.color_name,o.pieces_per_sqm,o.production_clay,
       o.product_id,o.product_snapshot,o.requires_mesh,o.production_clay_color,o.production_pieces_per_rack,o.production_rest_days,o.production_destination,
       o.clay_type_id,o.clay_color_id,o.clay_name_snapshot,o.clay_color_name_snapshot,
+      coalesce(tb.recommend_bisque, false) AS recommend_bisque,
       o.product_snapshot->>'name' AS product_name,o.product_snapshot->>'product_code' AS product_code,
       o.target_pieces / o.pieces_per_sqm AS target_square_meters,
       coalesce(t.pieces,0) AS pressed_pieces,
@@ -122,6 +127,8 @@ const orderBaseCte = `totals AS (
     FROM pressing_orders o
     LEFT JOIN pressing_order_groups g ON g.id=o.group_id
     LEFT JOIN group_counts gc ON gc.group_id=o.group_id
+    LEFT JOIN pressing_types pt ON pt.id=o.type_id
+    LEFT JOIN tile_bodies tb ON tb.id=pt.body_id
     LEFT JOIN totals t ON t.order_id=o.id
   )`;
 
@@ -172,6 +179,10 @@ export async function listOrdersPaged(db: Db, query: Record<string, any>) {
 
   const where: string[] = [];
   const values: unknown[] = [];
+  if (typeof query.type_id === 'string' && /^[1-9]\d*$/.test(query.type_id)) {
+    values.push(Number(query.type_id));
+    where.push(`type_id = $${values.length}`);
+  }
   if (purpose === 'customer' || purpose === 'stock') {
     values.push(purpose);
     where.push(`purpose = $${values.length}`);
@@ -217,6 +228,10 @@ export async function listOrderGroupsPaged(db: Db, query: Record<string, any>) {
 
   const where: string[] = [];
   const values: unknown[] = [];
+  if (typeof query.type_id === 'string' && /^[1-9]\d*$/.test(query.type_id)) {
+    values.push(Number(query.type_id));
+    where.push(`type_id = $${values.length}`);
+  }
   if (purpose === 'customer' || purpose === 'stock') {
     values.push(purpose);
     where.push(`purpose = $${values.length}`);
@@ -368,7 +383,15 @@ export async function createOrder(db: Db, body: Body, groupMeta?: { groupId: num
   const type = await one(db, 'SELECT active,destination,clay,pieces_per_sqm FROM pressing_types WHERE id=$1', [typeId]);
   if (!type) fail('ไม่พบประเภทกระเบื้องที่เลือก');
   if (!type.active) fail('ประเภทกระเบื้องที่เลือกหยุดใช้แล้ว', 409);
-  const production = !!product || body.customer_pieces !== undefined || body.allowance_percent !== undefined || body.color_id !== undefined;
+  const requestedDestination = body.production_destination;
+  if (requestedDestination !== undefined && requestedDestination !== null && requestedDestination !== 'color' && requestedDestination !== 'kiln') {
+    fail('เส้นทางผลิตของใบสั่งไม่ถูกต้อง');
+  }
+  const effectiveDestination: 'color' | 'kiln' =
+    requestedDestination === 'color' || requestedDestination === 'kiln'
+      ? requestedDestination
+      : (type.destination as 'color' | 'kiln');
+  const production = !!product || body.customer_pieces !== undefined || body.allowance_percent !== undefined || body.color_id !== undefined || requestedDestination !== undefined;
   if (!production) {
     const target = integer(body.target_pieces, 'ยอดสั่งปั๊ม');
     const saved=(await one(db, `INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,group_id,line_no)
@@ -378,18 +401,18 @@ export async function createOrder(db: Db, body: Body, groupMeta?: { groupId: num
   if (purpose === 'stock') {
     if (body.customer_pieces !== undefined || body.allowance_percent !== undefined) fail('งานสั่งเก็บสต็อกใช้ยอดเป้าหมาย ไม่ระบุยอดลูกค้าหรือยอดเผื่อ');
     const target=integer(body.target_pieces,'ยอดสั่งผลิตเก็บสต็อก');
-    const color=type.destination==='color' && (product || body.color_id != null) ? await one(db,'SELECT id,name FROM color_chart_entries WHERE id=$1',[integer(body.color_id,'สีเคลือบ')]) : null;
-    if(type.destination==='color'&&(product || body.color_id != null)&&!color)fail('ไม่พบสีเคลือบที่เลือก');
+    const color=effectiveDestination==='color' && (product || body.color_id != null) ? await one(db,'SELECT id,name FROM color_chart_entries WHERE id=$1',[integer(body.color_id,'สีเคลือบ')]) : null;
+    if(effectiveDestination==='color'&&(product || body.color_id != null)&&!color)fail('ไม่พบสีเคลือบที่เลือก');
     const saved=(await one(db,`INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,color_id,color_name,pieces_per_sqm,production_destination,production_clay,group_id,line_no)
-      VALUES($1,$2,'stock',$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,[typeId,target,reference,color?.id??null,color?.name??null,type.pieces_per_sqm,type.destination,type.clay,groupId,lineNo])).id;
+      VALUES($1,$2,'stock',$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,[typeId,target,reference,color?.id??null,color?.name??null,type.pieces_per_sqm,effectiveDestination,type.clay,groupId,lineNo])).id;
     return snapshotOrder(db,saved,product);
   }
-  const details = await orderProductionDetails(db, type.destination, body);
+  const details = await orderProductionDetails(db, effectiveDestination, body);
   const saved=(await one(db, `INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,
     customer_pieces,allowance_percent,allowance_pieces,color_id,color_name,pieces_per_sqm,production_destination,production_clay,group_id,line_no)
     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
   [typeId, details.target, purpose, reference, details.customer, details.percent, details.allowance,
-    details.color?.id ?? null, details.color?.name ?? null, type.pieces_per_sqm,type.destination,type.clay,groupId,lineNo])).id;
+    details.color?.id ?? null, details.color?.name ?? null, type.pieces_per_sqm,effectiveDestination,type.clay,groupId,lineNo])).id;
   return snapshotOrder(db,saved,product);
 }
 

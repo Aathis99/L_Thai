@@ -206,7 +206,7 @@ export function QcAllocationsTab({
                   }
                 >
                   <p className="helper">
-                    {`${s.code} · ${s.name} · ${s.color || 'บรีส'}`} · คัดเมื่อ {dateTime(q.at)}
+                    {`${s.code} · ${s.name} · ${s.color || 'ไม่เคลือบ (เผาตรง)'}`} · คัดเมื่อ {dateTime(q.at)}
                   </p>
                   <Facts
                     values={

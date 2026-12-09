@@ -2,6 +2,7 @@ import { formatEmployeeName, type EmployeeNameParts } from "./employee-names.ts"
 import type { CatalogState } from "./tile-catalog.ts";
 
 export type Destination = "color" | "kiln";
+export type IssueDestination = "color" | "bisque" | "kiln";
 export type Allocation = "general" | "order";
 
 export interface TileType {
@@ -15,6 +16,7 @@ export interface TileType {
   pieces_per_rack: number;
   rest_days: number;
   destination: Destination;
+  recommend_bisque?: boolean;
   pieces_per_sqm: number | null;
   active: boolean;
 }
@@ -42,6 +44,7 @@ export interface ProductionOrder {
   production_pieces_per_rack?: number | null;
   production_rest_days?: number | null;
   production_destination?: Destination | null;
+  recommend_bisque?: boolean;
   pieces_per_sqm?: number | null;
   product_id?: number | null;
   product_name?: string | null;
@@ -112,7 +115,7 @@ export interface StockIssue {
   id: number;
   type_id: number;
   order_id: number | null;
-  destination: Destination;
+  destination: IssueDestination;
   pooled: boolean;
   issued_by_username: string;
   issued_at: string;
@@ -207,7 +210,12 @@ export interface PressingData {
   issues: StockIssue[];
 }
 
-export const destinations = { color: "งานสี", kiln: "เข้าเตา" };
+export const destinations = { color: "ชุบ/เคลือบสี", kiln: "ไม่เคลือบ (เผาตรง)" };
+export const issueDestinations: Record<IssueDestination, string> = {
+  color: "ชุบ/เคลือบสี",
+  bisque: "เผาบรีส (รอบ 1)",
+  kiln: "ไม่เคลือบ (เผาตรง)",
+};
 export const allocations = { general: "ยอดทั่วไป", order: "ยอดผูกใบสั่ง" };
 export const orderPurposes = { customer: "ออเดอร์ลูกค้า", stock: "เก็บสต็อก" };
 

@@ -327,7 +327,7 @@ export interface ExecutiveOverviewInput {
     typeId: number;
     orderId: number | null;
     clay: string;
-    destination: 'color' | 'kiln';
+    destination: 'color' | 'bisque' | 'kiln';
     issuedAt: string;
     finishingReady: boolean;
     finishingConfirmedPieces: number | null;
@@ -337,7 +337,8 @@ export interface ExecutiveOverviewInput {
   pressingReversalLines: { issueId: number; issueLineId: number; sourceId: number; pieces: number; reversedAt: string }[];
   glazingBatches: {
     id: number;
-    issueId: number;
+    issueId: number | null;
+    bisqueOutputId?: number | null;
     orderId: number | null;
     typeId: number;
     clay: string;
@@ -350,8 +351,22 @@ export interface ExecutiveOverviewInput {
     goodPieces: number;
     piecesPerSqm: number | null;
   }[];
+  bisqueOutputs?: {
+    id: number;
+    roundId: number;
+    loadId: number;
+    orderId: number | null;
+    typeId: number;
+    clay: string;
+    colorName: string | null;
+    piecesPerSqm: number | null;
+    loadedPieces: number;
+    goodPieces: number;
+    wastePieces: number;
+    unloadedAt: string;
+  }[];
   kilnState: KilnModel;
-  kilnDebits: { reservationId: number; sourceId: string; issueId: number; batchId: number | null; pieces: number; status: string }[];
+  kilnDebits: { reservationId: number; sourceId: string; issueId: number | null; batchId: number | null; pieces: number; status: string }[];
   legacyFiringRounds: { id: number; kiln: string; startedOn: string; finishedOn: string | null }[];
   legacyFiringLoads: {
     id: number;
@@ -957,7 +972,8 @@ function computeTileStagesWindow(
   const pLive = pLiveResting + pLiveReady;
 
   // ---------------- STAGE 3: GLAZING ----------------
-  let liveGlazedByIssue = new Map<number, number>();
+  const liveGlazedByIssue = new Map<number, number>();
+  const liveGlazedByBisque = new Map<number, number>();
   let liveGlazingTotalReceived = 0;
   let liveGlazingTotalDeducted = 0;
   let liveGlazingTotalGlazedGood = 0;
@@ -977,10 +993,37 @@ function computeTileStagesWindow(
     }
   }
 
+  for (const bo of input.bisqueOutputs ?? []) {
+    if (bo.goodPieces <= 0) continue;
+    const clay = normalizeExecutiveClay(bo.clay);
+    if (!clay || !matchesClay(clay, clayFilter)) continue;
+    const sqm = toSqm(bo.goodPieces, bo.piecesPerSqm);
+    liveGlazingTotalReceived += bo.goodPieces;
+    liveGlazingTotalReceivedSqm += sqm;
+    const pos = classifyTimestamp(bo.unloadedAt, win);
+    const drill = ensureGlazeDrill(bo.orderId, bo.typeId, orderLabel(bo.orderId, bo.typeId), clay, bo.colorName || '');
+    if (pos === 'before') {
+      gOpen += bo.goodPieces;
+      gOpenSqm += sqm;
+      drill.closingPieces += bo.goodPieces;
+    } else if (pos === 'in') {
+      gRecv += bo.goodPieces;
+      gIssuedGross += bo.goodPieces;
+      gRecvSqm += sqm;
+      drill.receivedPieces += bo.goodPieces;
+      drill.closingPieces += bo.goodPieces;
+    }
+  }
+
   for (const b of input.glazingBatches) {
     const clay = normalizeExecutiveClay(b.clay);
     if (!clay || !matchesClay(clay, clayFilter)) continue;
-    liveGlazedByIssue.set(b.issueId, (liveGlazedByIssue.get(b.issueId) ?? 0) + b.pieces);
+    if (b.issueId !== null) {
+      liveGlazedByIssue.set(b.issueId, (liveGlazedByIssue.get(b.issueId) ?? 0) + b.pieces);
+    }
+    if (b.bisqueOutputId !== null && b.bisqueOutputId !== undefined) {
+      liveGlazedByBisque.set(b.bisqueOutputId, (liveGlazedByBisque.get(b.bisqueOutputId) ?? 0) + b.pieces);
+    }
     const waste = b.pressingWaste + b.glazingWaste;
     liveGlazingTotalDeducted += waste;
     liveGlazingTotalDeductedSqm += toSqm(waste, b.piecesPerSqm);
@@ -1071,10 +1114,11 @@ function computeTileStagesWindow(
     return row;
   };
 
-  // Resolve source item metadata for workflow loads (including synthetic repair items)
+  // Resolve source item metadata for workflow loads (including synthetic repair and bisque Round 1 items)
   const resolveSourceInfo = (
     sourceId: string,
-  ): { clay: CanonicalClay | null; label: string; colorName: string; rate: number | null; orderId: number | null; typeId: number | null; isRepair: boolean } => {
+  ): { clay: CanonicalClay | null; label: string; colorName: string; rate: number | null; orderId: number | null; typeId: number | null; isRepair: boolean; isBisque: boolean } => {
+    const isBisque = sourceId.startsWith('bisque:');
     const it = itemById.get(sourceId);
     if (it) {
       const orderId = it.orderKey.startsWith('order:') ? Number(it.orderKey.slice(6)) : null;
@@ -1089,6 +1133,7 @@ function computeTileStagesWindow(
         orderId: validOrderId,
         typeId,
         isRepair: sourceId.startsWith('repair:'),
+        isBisque,
       };
     }
     if (sourceId.startsWith('repair:')) {
@@ -1096,10 +1141,10 @@ function computeTileStagesWindow(
       const qcId = Number(parts[1]);
       const qc = input.kilnState.qcs.find((q) => q.id === qcId);
       const loadMeta = qc ? loadMetaById.get(qc.loadId) : undefined;
-      if (loadMeta) return { ...loadMeta, isRepair: true };
+      if (loadMeta) return { ...loadMeta, isRepair: true, isBisque: false };
     }
-    if (sourceId.startsWith('order:')) {
-      const oid = Number(sourceId.slice(6));
+    if (sourceId.startsWith('order:') || isBisque) {
+      const oid = Number(sourceId.slice(isBisque ? 7 : 6));
       const ord = orderById.get(oid);
       if (ord) {
         return {
@@ -1110,10 +1155,11 @@ function computeTileStagesWindow(
           orderId: ord.id,
           typeId: ord.typeId,
           isRepair: false,
+          isBisque,
         };
       }
     }
-    return { clay: null, label: sourceId, colorName: '', rate: null, orderId: null, typeId: null, isRepair: sourceId.startsWith('repair:') };
+    return { clay: null, label: sourceId, colorName: '', rate: null, orderId: null, typeId: null, isRepair: sourceId.startsWith('repair:'), isBisque };
   };
 
   // Sort rounds chronologically so parent loads resolve before repair loads
@@ -1140,12 +1186,14 @@ function computeTileStagesWindow(
       roundMatchedPieces += load.pieces;
       roundMatchedSqm += sqm;
 
-      // Attribute kiln load origin: repair vs glazing vs breeze
+      // Attribute kiln load origin: repair vs bisque vs glazing vs breeze
       let glazingPieces = 0;
       let breezePieces = 0;
       let repairPieces = 0;
       if (info.isRepair) {
         repairPieces = load.pieces;
+      } else if (info.isBisque) {
+        breezePieces = load.pieces;
       } else {
         const debits = debitsByReservation.get(load.reservationId) ?? [];
         const totalDebited = debits.reduce((s, d) => s + d.pieces, 0);
@@ -1204,18 +1252,24 @@ function computeTileStagesWindow(
         if (unloadPos === 'before') {
           kOpen -= load.pieces;
           kOpenSqm -= sqm;
-          qOpen += load.pieces;
-          qOpenSqm += sqm;
+          if (!info.isBisque) {
+            qOpen += load.pieces;
+            qOpenSqm += sqm;
+          }
         } else if (unloadPos === 'in') {
           kTrans += load.pieces;
           kTransSqm += sqm;
-          qRecv += load.pieces;
-          qRecvSqm += sqm;
-          const qcKey = info.orderId !== null ? `o:${info.orderId}` : info.typeId !== null ? `t:${info.typeId}` : `l:${info.label}`;
-          ensureQcDrill(qcKey, info.label, info.clay, info.colorName).unloadedPieces += load.pieces;
+          if (!info.isBisque) {
+            qRecv += load.pieces;
+            qRecvSqm += sqm;
+            const qcKey = info.orderId !== null ? `o:${info.orderId}` : info.typeId !== null ? `t:${info.typeId}` : `l:${info.label}`;
+            ensureQcDrill(qcKey, info.label, info.clay, info.colorName).unloadedPieces += load.pieces;
+          }
         }
-        qLiveUnloaded += load.pieces;
-        qLiveUnloadedSqm += sqm;
+        if (!info.isBisque) {
+          qLiveUnloaded += load.pieces;
+          qLiveUnloadedSqm += sqm;
+        }
       } else {
         kLive += load.pieces;
         kLiveSqm += sqm;
@@ -1308,6 +1362,13 @@ function computeTileStagesWindow(
     const glazed = liveGlazedByIssue.get(meta.id) ?? 0;
     liveWaitingGlaze += Math.max(0, net - glazed);
   }
+  for (const bo of input.bisqueOutputs ?? []) {
+    if (bo.goodPieces <= 0) continue;
+    const clay = normalizeExecutiveClay(bo.clay);
+    if (!clay || !matchesClay(clay, clayFilter)) continue;
+    const glazed = liveGlazedByBisque.get(bo.id) ?? 0;
+    liveWaitingGlaze += Math.max(0, bo.goodPieces - glazed);
+  }
   const liveWaitingKiln = Math.max(0, liveGlazingTotalGlazedGood - liveGlazingLoadedToKiln);
   const gLive = liveGlazingTotalReceived - liveGlazingTotalDeducted - liveGlazingLoadedToKiln;
 
@@ -1321,10 +1382,10 @@ function computeTileStagesWindow(
     else kilnStatus.idle++;
   }
 
-  // Breeze waiting live queue
+  // Breeze waiting live queue (both Round 1 bisque and unglazed direct fire)
   let liveBreezeIssued = 0;
   for (const meta of input.pressingIssuesMeta) {
-    if (meta.destination !== 'kiln') continue;
+    if (meta.destination !== 'kiln' && meta.destination !== 'bisque') continue;
     const clay = normalizeExecutiveClay(meta.clay);
     if (!clay || !matchesClay(clay, clayFilter)) continue;
     liveBreezeIssued += Math.max(0, issueNetLive.get(meta.id) ?? 0);

@@ -33,6 +33,7 @@ export interface CatalogBody extends CatalogGeometry {
   rest_days?: number | null;
   pieces_per_sqm?: number | null;
   destination?: Destination | null;
+  recommend_bisque?: boolean;
 }
 export interface CatalogProfile extends TileType { body_id: number | null; clay_type_id?:number|null;clay_color_id?:number|null }
 export interface CatalogState extends Partial<ClayRegistryState> { products: CatalogProduct[]; bodies: CatalogBody[]; profiles: CatalogProfile[] }
