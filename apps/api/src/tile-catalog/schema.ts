@@ -39,11 +39,36 @@ export async function migrateTileCatalog(db:Db){
   ALTER TABLE tile_bodies ADD COLUMN IF NOT EXISTS rest_days integer CHECK(rest_days>=0);
   ALTER TABLE tile_bodies ADD COLUMN IF NOT EXISTS pieces_per_sqm double precision CHECK(pieces_per_sqm>0 AND pieces_per_sqm<'Infinity');
   ALTER TABLE tile_bodies ADD COLUMN IF NOT EXISTS destination text CHECK(destination IN ('color','kiln'));
+  ALTER TABLE tile_bodies ADD COLUMN IF NOT EXISTS recommend_bisque boolean NOT NULL DEFAULT false;
   UPDATE tile_bodies b SET pieces_per_rack=src.pieces_per_rack,rest_days=src.rest_days,pieces_per_sqm=src.pieces_per_sqm,destination=src.destination
    FROM (SELECT DISTINCT ON (body_id) body_id,pieces_per_rack,rest_days,pieces_per_sqm,destination FROM pressing_types
     WHERE body_id IS NOT NULL AND active=true AND pieces_per_rack>0 AND rest_days>=0 AND pieces_per_sqm IS NOT NULL AND pieces_per_sqm>0 AND destination IN ('color','kiln')
     ORDER BY body_id,id DESC) src
    WHERE b.id=src.body_id AND b.pieces_per_rack IS NULL;
+  CREATE TABLE IF NOT EXISTS tile_catalog_migrations(
+    key text PRIMARY KEY,
+    applied_at timestamptz NOT NULL DEFAULT now(),
+    details jsonb NOT NULL DEFAULT '{}'::jsonb
+  );
+  DO $$
+  BEGIN
+    IF EXISTS (SELECT 1 FROM tile_products LIMIT 1)
+       AND NOT EXISTS (SELECT 1 FROM tile_catalog_migrations WHERE key = 'tile_bodies_recommend_bisque_seed_v1') THEN
+      UPDATE tile_bodies b
+      SET recommend_bisque = true
+      WHERE EXISTS (
+        SELECT 1 FROM tile_products p
+        WHERE p.body_id = b.id
+          AND upper(btrim(p.product_code)) IN (
+            'LT-W53', 'LT-W54',
+            'LT-428', 'LT-466', 'LT-8621', 'LT-8624', 'LT-488', 'LT-8821', 'LT-8824', 'LT-4812'
+          )
+      );
+      INSERT INTO tile_catalog_migrations(key, details)
+      VALUES ('tile_bodies_recommend_bisque_seed_v1', jsonb_build_object('codes', ARRAY['LT-W53','LT-W54','LT-428','LT-466','LT-8621','LT-8624','LT-488','LT-8821','LT-8824','LT-4812']))
+      ON CONFLICT (key) DO NOTHING;
+    END IF;
+  END $$;
   CREATE TABLE IF NOT EXISTS tile_mesh_entries(
    id serial PRIMARY KEY,order_id integer NOT NULL REFERENCES pressing_orders(id),pieces integer NOT NULL CHECK(pieces>0),
    lines jsonb NOT NULL,recorded_by integer NOT NULL REFERENCES users(id),recorded_at timestamptz NOT NULL DEFAULT now(),

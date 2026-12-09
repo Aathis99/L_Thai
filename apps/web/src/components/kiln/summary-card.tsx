@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import type { UnloadSummary } from '../../../../api/src/kiln-prototype/model';
 import { UNLOAD_COLOR_LABELS, UNLOAD_OVERALL_LABELS } from '../../lib/kiln';
-import { dateTime } from '../kiln-prototype/types';
+import { dateTime, qty } from '../kiln-prototype/types';
 import { Modal } from '../pressing/shared';
 
 const OVERALL_TONE: Record<UnloadSummary['overall'], string> = {
@@ -24,18 +24,23 @@ export function UnloadSummaryCard({
   startedAt,
   unloadedAt,
   compact = false,
+  hideColorResult = false,
 }: {
   summary?: UnloadSummary;
   roundId: number;
   startedAt?: string;
   unloadedAt?: string;
   compact?: boolean;
+  hideColorResult?: boolean;
 }) {
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   if (!summary) return null;
 
   const images = summary.imageIds ?? [];
   const activeImageId = lightboxIndex !== null ? images[lightboxIndex] : undefined;
+  const bisqueResults = summary.bisqueResults ?? [];
+  const bisqueGoodTotal = bisqueResults.reduce((sum, r) => sum + r.goodPieces, 0);
+  const bisqueWasteTotal = bisqueResults.reduce((sum, r) => sum + r.wastePieces, 0);
 
   return (
     <div className={`kiln-summary-box${compact ? ' is-compact' : ''}`}>
@@ -45,9 +50,16 @@ export function UnloadSummaryCard({
           <span className={`kiln-pill ${OVERALL_TONE[summary.overall]}`}>
             ผลรวม: {UNLOAD_OVERALL_LABELS[summary.overall]}
           </span>
-          <span className={`kiln-pill ${COLOR_TONE[summary.colorResult]}`}>
-            สี: {UNLOAD_COLOR_LABELS[summary.colorResult]}
-          </span>
+          {bisqueResults.length > 0 ? (
+            <span className="kiln-pill kiln-pill-bisque">
+              บรีสดี {qty(bisqueGoodTotal)} / เสีย {qty(bisqueWasteTotal)} แผ่น
+            </span>
+          ) : null}
+          {!hideColorResult ? (
+            <span className={`kiln-pill ${COLOR_TONE[summary.colorResult]}`}>
+              สี: {UNLOAD_COLOR_LABELS[summary.colorResult]}
+            </span>
+          ) : null}
         </div>
       </div>
 

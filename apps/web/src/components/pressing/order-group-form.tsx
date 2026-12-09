@@ -32,6 +32,7 @@ import ProductPicker from "./product-picker";
 import { Choice, Modal, type PressingActions } from "./shared";
 
 const MAX_GROUP_LINES = 50;
+const UNGLAZED_COLOR_VALUE = "__UNGLAZED__";
 
 interface LineComputed {
   bareStock: boolean;
@@ -119,8 +120,10 @@ function computeLineState(
     else if (!clayValid || (!type && !bodyReady)) errorHint = "รอตั้งค่าผลิตของสินค้าและดินที่เลือก";
   }
 
-  if (!errorHint && effectiveRates?.destination === "color" && !bareStock && !draft.colorId) {
-    errorHint = "กรุณาเลือกสีเคลือบ";
+  const isUnglazed = draft.colorId === UNGLAZED_COLOR_VALUE;
+  const resolvedDestination: "color" | "kiln" = isUnglazed ? "kiln" : "color";
+  if (!errorHint && effectiveRates && !bareStock && !draft.colorId) {
+    errorHint = "กรุณาเลือกสีเคลือบ หรือเลือกไม่เคลือบ (เผาตรง)";
   }
   if (!errorHint && qty < 1) {
     errorHint = purpose === "customer" ? "กรุณาระบุยอดลูกค้าสั่ง (แผ่น)" : "กรุณาระบุยอดสั่งเก็บสต็อก (แผ่น)";
@@ -135,7 +138,7 @@ function computeLineState(
     clayType,
     type,
     bodyReady,
-    effectiveRates,
+    effectiveRates: effectiveRates ? { ...effectiveRates, destination: resolvedDestination } : null,
     mesh,
     qty,
     percent,
@@ -158,7 +161,7 @@ interface OrderLineCardProps {
   preformOptions: { value: number; label: string }[];
   clayTypeOptions: { value: number; label: string }[];
   clayColorOptions: { value: number; label: string }[];
-  colorOptions: { value: number; label: string }[];
+  colorOptions: { value: string; label: string }[];
   onPatch: (key: string, patch: Partial<OrderLineDraft>) => void;
   onDuplicate: (key: string) => void;
   onRemove: (key: string) => void;
@@ -295,12 +298,12 @@ const OrderLineCard = memo(function OrderLineCard({
           </>
         ) : null}
 
-        {computed.effectiveRates?.destination === "color" ? (
+        {computed.effectiveRates ? (
           <Choice
-            label="สีเคลือบ"
+            label="สีเคลือบ / การเคลือบ"
             name={`color_id_${draft.key}`}
             value={draft.colorId}
-            empty={computed.bareStock ? "ยังไม่ระบุสีเคลือบ" : "กรุณาเลือกสีเคลือบ"}
+            empty={computed.bareStock ? "ยังไม่ระบุสีเคลือบ" : "กรุณาเลือกสีเคลือบ หรือไม่เคลือบ"}
             onChange={(value) => onPatch(draft.key, { colorId: value })}
             options={colorOptions}
           />
@@ -448,7 +451,10 @@ export default function OrderGroupForm({
   );
 
   const colorOptions = useMemo(
-    () => colors.map((color) => ({ value: color.id, label: color.name })),
+    () => [
+      { value: UNGLAZED_COLOR_VALUE, label: "ไม่เคลือบ (เผาตรงรอบเดียวจบ)" },
+      ...colors.map((color) => ({ value: String(color.id), label: color.name })),
+    ],
     [colors],
   );
 
@@ -556,15 +562,14 @@ export default function OrderGroupForm({
         };
       }
 
+      const isUnglazed = draft.colorId === UNGLAZED_COLOR_VALUE;
       builtItems.push({
         ...identityFields,
         ...(purpose === "customer"
           ? { customer_pieces: c.qty, allowance_percent: c.percent }
           : { target_pieces: c.qty }),
-        color_id:
-          c.effectiveRates?.destination === "color" && draft.colorId
-            ? Number(draft.colorId)
-            : null,
+        production_destination: isUnglazed ? "kiln" : "color",
+        color_id: !isUnglazed && draft.colorId ? Number(draft.colorId) : null,
       });
     }
 

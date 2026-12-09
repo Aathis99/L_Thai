@@ -8,9 +8,11 @@ import {
   ATMOSPHERE_LABELS,
   buildWeekDays,
   formatColorTemp,
+  formatSourceStageLabel,
   formatSqm,
   formatThaiDate,
   getKilnStatus,
+  isBisqueSource,
   partitionKilns,
   shiftIsoDate,
   type RailDisplayEntry,
@@ -70,7 +72,7 @@ export function KilnPlanner({
     if (!query.trim()) return true;
     const s = sourceMap.get(sourceId);
     if (!s) return true;
-    const hay = `${s.reference} ${s.name} ${s.code} ${s.color} ${s.clay}`.toLowerCase();
+    const hay = `${s.reference} ${s.name} ${s.code} ${s.color} ${s.intendedColor ?? ''} ${formatSourceStageLabel(s)} ${s.clay}`.toLowerCase();
     return hay.includes(query.trim().toLowerCase());
   };
 
@@ -127,6 +129,8 @@ export function KilnPlanner({
       reference: src?.reference ?? sourceId,
       name: src?.name ?? '',
       color: src?.color ?? '',
+      stage: src?.stage,
+      intendedColor: src?.intendedColor,
       pieces,
       rate: src?.rate ?? 0,
       colorTempMin: src?.colorTempMin ?? null,
@@ -159,10 +163,15 @@ export function KilnPlanner({
                   <div key={s.sourceId} className="kiln-ready-chip">
                     <div className="kiln-ready-chip-main">
                       <span className="badge neutral">{s.code}</span>
+                      {isBisqueSource(s) ? (
+                        <span className="badge bisque-badge">เผาบรีส รอบ 1</span>
+                      ) : null}
                       <strong>{s.reference}</strong>
                       <span>{s.name}</span>
                       <span className="kiln-ready-meta">
-                        {s.color || 'บรีส'} · {formatColorTemp(s.colorTempMin, s.colorTempMax)}
+                        {formatSourceStageLabel(s)}
+                        {isBisqueSource(s) && s.intendedColor ? ` (รอชุบ: ${s.intendedColor})` : ''}
+                        {!isBisqueSource(s) ? ` · ${formatColorTemp(s.colorTempMin, s.colorTempMax)}` : ''}
                         {s.atmosphere ? ` · ${s.atmosphere}` : ''} · พร้อม{' '}
                         <strong className="kiln-num">{qty(s.available)} แผ่น</strong>
                         {s.rate > 0 ? ` (${formatSqm(sqm)} ตร.ม.)` : ''}
@@ -288,7 +297,9 @@ export function KilnPlanner({
                                   <strong className="kiln-num">
                                     {formatSqm(analysis.totalSqm)} / {formatSqm(kiln.capacitySqm)} ตร.ม.
                                   </strong>
-                                  <small>{analysis.tempLabels.join(' / ') || 'บรีส'}</small>
+                                  <small>
+                                    {analysis.tempLabels.join(' / ') || (entries.some((e) => isBisqueSource(e)) ? 'เผาบรีส รอบ 1' : 'ไม่เคลือบ (เผาตรง)')}
+                                  </small>
                                 </div>
                               ) : cellPlans.length > 0 ? (
                                 <div className="kiln-cell-content">
@@ -303,7 +314,7 @@ export function KilnPlanner({
                                       const src = sourceMap.get(p.sourceId);
                                       return (
                                         <span key={p.id} className="kiln-cell-line">
-                                          {src?.reference ?? p.sourceId} · {src?.color || 'บรีส'} ({qty(p.pieces)})
+                                          {src?.reference ?? p.sourceId} · {formatSourceStageLabel(src ?? { sourceId: p.sourceId })} ({qty(p.pieces)})
                                         </span>
                                       );
                                     })}
@@ -438,12 +449,14 @@ function CellBookingModal({
       const s = sourceMap.get(p.sourceId);
       return {
         sourceId: p.sourceId, reference: s?.reference ?? p.sourceId, name: s?.name ?? '', color: s?.color ?? '',
+        stage: s?.stage, intendedColor: s?.intendedColor,
         pieces: p.pieces, rate: s?.rate ?? 0, colorTempMin: s?.colorTempMin ?? null, colorTempMax: s?.colorTempMax ?? null, atmosphere: s?.atmosphere ?? null,
       };
     }),
     ...(currentSource && convertedPieces > 0
       ? [{
           sourceId: currentSource.sourceId, reference: currentSource.reference, name: currentSource.name, color: currentSource.color,
+          stage: currentSource.stage, intendedColor: currentSource.intendedColor,
           pieces: convertedPieces, rate: currentSource.rate, colorTempMin: currentSource.colorTempMin ?? null, colorTempMax: currentSource.colorTempMax ?? null, atmosphere: currentSource.atmosphere ?? null,
         }]
       : []),
@@ -484,11 +497,14 @@ function CellBookingModal({
                 return (
                   <div key={p.id} className="kiln-booked-item">
                     <div>
-                      <strong>{s?.reference ?? p.sourceId}</strong> · {s?.name} ({s?.color || 'บรีส'})
+                      <strong>{s?.reference ?? p.sourceId}</strong> · {s?.name} ({formatSourceStageLabel(s ?? { sourceId: p.sourceId })})
+                      {s && isBisqueSource(s) && s.intendedColor ? (
+                        <span className="kiln-pill kiln-pill-bisque" style={{ marginLeft: 6 }}>รอชุบ: {s.intendedColor}</span>
+                      ) : null}
                       <p className="helper">
                         แผน {qty(p.pieces)} แผ่น ({s?.rate ? `${formatSqm(p.pieces / s.rate)} ตร.ม.` : 'ยังไม่มีอัตรา'}) ·
-                        เตรียม/เข้าเผาแล้ว {qty(used)} · ของพร้อมเหลือ {qty(s?.available ?? 0)} ·{' '}
-                        {formatColorTemp(s?.colorTempMin, s?.colorTempMax)}
+                        เตรียม/เข้าเผาแล้ว {qty(used)} · ของพร้อมเหลือ {qty(s?.available ?? 0)}
+                        {s && !isBisqueSource(s) ? ` · ${formatColorTemp(s.colorTempMin, s.colorTempMax)}` : ''}
                         {s?.atmosphere ? ` · ${s.atmosphere}` : ''}
                       </p>
                     </div>
@@ -540,7 +556,7 @@ function CellBookingModal({
                 return (
                   <div key={r.id} className="kiln-booked-item">
                     <div>
-                      <strong>{s?.reference ?? r.sourceId}</strong> · {s?.color || 'บรีส'} —{' '}
+                      <strong>{s?.reference ?? r.sourceId}</strong> · {formatSourceStageLabel(s ?? { sourceId: r.sourceId })} —{' '}
                       <strong className="kiln-num">{qty(r.pieces)} แผ่น</strong>
                     </div>
                     {canFire ? (
@@ -630,14 +646,20 @@ function CellBookingModal({
             </div>
 
             <Choice
-              label="งานต้นทาง (งานชุบ / บรีส / งานซ่อมพร้อมเผา)"
+              label="งานต้นทาง (งานชุบ / เผาบรีส รอบ 1 / ไม่เคลือบ / งานซ่อม)"
               name="sourceId"
               value={sourceId}
               onChange={setSourceId}
-              options={data.sources.map((s) => ({
-                value: s.sourceId,
-                label: `[${s.code}] ${s.reference} · ${s.name} · ${s.color || 'บรีส'} (${formatColorTemp(s.colorTempMin, s.colorTempMax)}${s.atmosphere ? ` ${s.atmosphere}` : ''}) · พร้อม ${qty(s.available)}`,
-              }))}
+              options={data.sources.map((s) => {
+                const stageLabel = formatSourceStageLabel(s);
+                const detail = isBisqueSource(s)
+                  ? (s.intendedColor ? `รอชุบ: ${s.intendedColor}` : 'รอบ 1')
+                  : `${formatColorTemp(s.colorTempMin, s.colorTempMax)}${s.atmosphere ? ` ${s.atmosphere}` : ''}`;
+                return {
+                  value: s.sourceId,
+                  label: `[${s.code}] ${s.reference} · ${s.name} · ${stageLabel} (${detail}) · พร้อม ${qty(s.available)}`,
+                };
+              })}
             />
 
             <div className="kiln-form-grid-2">

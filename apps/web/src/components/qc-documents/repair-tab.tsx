@@ -173,7 +173,7 @@ export function QcRepairTab({
                   }
                 >
                   <p className="helper">
-                    {s.name} · {s.color || 'บรีส'}
+                    {s.name} · {s.color || 'ไม่เคลือบ (เผาตรง)'}
                   </p>
                   <Facts
                     values={{

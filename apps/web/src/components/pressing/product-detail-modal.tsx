@@ -132,6 +132,12 @@ export default function ProductDetailModal({
             <i aria-hidden="true" />
             {setup.configured ? "ตั้งค่าแล้ว" : "ยังไม่ตั้งค่า"}
           </span>
+          {setup.recommendBisque && (
+            <span className="badge bisque-badge">
+              <i aria-hidden="true" />
+              แนะนำเผาบรีสก่อนชุบ
+            </span>
+          )}
         </div>
 
         <div className="form-section catalog-detail-photo-card">
@@ -255,7 +261,7 @@ export default function ProductDetailModal({
                 "จำนวนแผ่นต่อไม้": setup.piecesPerRack != null ? `${count(setup.piecesPerRack)} แผ่น` : null,
                 "จำนวนแผ่นต่อ ตร.ม.": setup.piecesPerSqm != null ? `${count(setup.piecesPerSqm)} แผ่น/ตร.ม.` : null,
                 "วันพัก": setup.restDays != null ? `${count(setup.restDays)} วัน` : null,
-                "ปลายทางเบิก": setup.destination === "kiln" ? "เข้าเตา (บรีส)" : "ชุบ/เคลือบสี",
+                "คำแนะนำเผาบรีส": setup.recommendBisque ? "แนะนำเผาบรีสก่อนชุบ (รอบ 1)" : "ทั่วไป (เลือกตอนเบิกดินปั๊ม)",
               }}
             />
           ) : (

@@ -4,16 +4,24 @@ import { calendarDate, integer, pressingText } from '../pressing/catalog.js';
 import { finishingRequest, type Body, type Recorder } from './requests.js';
 
 export const firingSources = `WITH sources AS (
-  SELECT i.id AS issue_id,b.id AS batch_id,i.type_id,i.order_id,i.customer_reference,i.color_name,i.color_id,
+  SELECT 'glaze'::text AS source_stage,i.id AS issue_id,b.id AS batch_id,i.type_id,i.order_id,i.customer_reference,i.color_name,i.color_id,
     b.clay,b.pieces_per_sqm,b.good_pieces AS pieces,to_char(b.worked_on,'YYYY-MM-DD') AS ready_on
   FROM glazing_batches b JOIN finishing_issues i ON i.id=b.issue_id
   UNION ALL
-  SELECT id,NULL,type_id,order_id,customer_reference,NULL,NULL,clay,pieces_per_sqm,least(net_pieces,finishing_confirmed_pieces),
+  SELECT 'glaze'::text AS source_stage,NULL::integer AS issue_id,b.id AS batch_id,bo.type_id,bo.order_id,o.customer_reference,o.color_name,o.color_id,
+    b.clay,b.pieces_per_sqm,b.good_pieces AS pieces,to_char(b.worked_on,'YYYY-MM-DD') AS ready_on
+  FROM glazing_batches b JOIN kiln_bisque_outputs bo ON bo.id=b.bisque_output_id JOIN pressing_orders o ON o.id=bo.order_id
+  UNION ALL
+  SELECT 'unglazed'::text AS source_stage,id AS issue_id,NULL::integer AS batch_id,type_id,order_id,customer_reference,NULL::text,NULL::integer,clay,pieces_per_sqm,least(net_pieces,finishing_confirmed_pieces),
     to_char(issued_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD')
   FROM finishing_issues WHERE destination='kiln' AND finishing_ready AND (customer_pieces IS NOT NULL OR purpose='stock')
+  UNION ALL
+  SELECT 'bisque'::text AS source_stage,id AS issue_id,NULL::integer AS batch_id,type_id,order_id,customer_reference,NULL::text,NULL::integer,clay,pieces_per_sqm,least(net_pieces,finishing_confirmed_pieces),
+    to_char(issued_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD')
+  FROM finishing_issues WHERE destination='bisque' AND finishing_ready AND (customer_pieces IS NOT NULL OR purpose='stock')
 )
 SELECT s.*,s.pieces-coalesce(l.loaded,0)-coalesce((SELECT sum(d.pieces) FROM kiln_workflow_debits d
-  WHERE d.issue_id=s.issue_id AND d.batch_id IS NOT DISTINCT FROM s.batch_id),0) AS waiting_pieces,
+  WHERE d.issue_id IS NOT DISTINCT FROM s.issue_id AND d.batch_id IS NOT DISTINCT FROM s.batch_id),0) AS waiting_pieces,
   coalesce(l.firing,0) AS firing_pieces,coalesce(l.awaiting_qc,0) AS awaiting_qc_pieces,
   coalesce(l.completed,0) AS completed_pieces,
   c.minimum AS clay_min,c.maximum AS clay_max,g.minimum AS color_min,g.maximum AS color_max
@@ -26,7 +34,7 @@ LEFT JOIN LATERAL (
     sum(l.unsorted_pieces) FILTER (WHERE r.finished_on IS NOT NULL)::double precision AS awaiting_qc,
     sum(l.pieces-l.unsorted_pieces)::double precision AS completed
   FROM firing_load_balances l JOIN firing_rounds r ON r.id=l.round_id
-  WHERE l.issue_id=s.issue_id AND l.batch_id IS NOT DISTINCT FROM s.batch_id
+  WHERE l.issue_id IS NOT DISTINCT FROM s.issue_id AND l.batch_id IS NOT DISTINCT FROM s.batch_id
 ) l ON true`;
 
 export function listSources(db: Db) {

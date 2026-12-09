@@ -427,7 +427,7 @@ export async function recordIssue(db: Db, body: Body, actor: Recorder & { permis
   const typeId = integer(body.type_id, 'ประเภทกระเบื้อง');
   const orderId = body.order_id == null ? null : integer(body.order_id, 'ใบสั่งผลิต');
   const destination = body.destination;
-  if (destination !== 'color' && destination !== 'kiln') fail('กรุณาเลือกปลายทางเบิก');
+  if (destination !== 'color' && destination !== 'bisque' && destination !== 'kiln') fail('กรุณาเลือกปลายทางเบิก');
   const confirmedReady = body.confirmed_ready;
   if (typeof confirmedReady !== 'boolean') fail('กรุณาระบุสถานะยืนยันความพร้อม');
   const pooled = body.pooled === undefined ? false : body.pooled;
@@ -449,8 +449,10 @@ export async function recordIssue(db: Db, body: Body, actor: Recorder & { permis
   const order = orderId === null ? null : await one(db, `SELECT production_destination,production_clay
     FROM pressing_orders WHERE id=$1 AND type_id=$2`, [orderId, typeId]);
   if (orderId !== null && !order) fail('ใบสั่งผลิตที่เลือกไม่ตรงกับประเภทกระเบื้องที่เบิก', 409);
-  if (order?.production_destination && destination !== order.production_destination)
-    fail('ปลายทางเบิกไม่ตรงกับเส้นทางผลิตของใบสั่ง', 409);
+  if (order?.production_destination === 'color' && destination === 'kiln')
+    fail('ใบสั่งผลิตนี้ระบุเคลือบสี ให้เบิกไปชุบสีหรือเผาบรีสก่อนชุบเท่านั้น', 409);
+  if (order?.production_destination === 'kiln' && destination !== 'kiln')
+    fail('ใบสั่งผลิตนี้เป็นงานไม่เคลือบ ให้เบิกเข้าเตาเผาตรงเท่านั้น', 409);
 
   const combined = new Map<string, IssueLine>();
   for (const line of lines) {
@@ -481,7 +483,6 @@ export async function recordIssue(db: Db, body: Body, actor: Recorder & { permis
     const source = sourcesById.get(line.source_id);
     if (!source || source.type_id !== typeId) fail('แหล่งสต็อกไม่ตรงกับประเภทกระเบื้องที่เบิก', 409);
     if (!source.ready) fail('แหล่งสต็อกยังไม่พร้อมเบิก', 409);
-    if (source.destination !== destination) fail('ปลายทางเบิกไม่ตรงกับแหล่งสต็อก', 409);
     if (source.source_clay !== clay) fail('ประเภทดินของแหล่งสต็อกไม่ตรงกับใบเบิก', 409);
     if (line.allocation === 'order' && (orderId === null || source.order_id !== orderId))
       fail('ยอดที่ผูกใบสั่งใช้ได้เฉพาะกับใบสั่งผลิตเดิม', 409);

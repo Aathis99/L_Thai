@@ -83,6 +83,7 @@ export async function readExecutiveOverview(
     pressingIssueLines,
     pressingReversalLines,
     glazingBatches,
+    bisqueOutputs,
     kilnStateRow,
     kilnDebits,
     legacyFiringRounds,
@@ -190,7 +191,9 @@ export async function readExecutiveOverview(
     ),
     all(
       db,
-      `SELECT b.id, b.issue_id, i.order_id, i.type_id,
+      `SELECT b.id, b.issue_id, b.bisque_output_id,
+              coalesce(i.order_id, bo.order_id) AS order_id,
+              coalesce(i.type_id, bo.type_id) AS type_id,
               b.clay, o.color_name,
               to_char(b.worked_on, 'YYYY-MM-DD') AS worked_on,
               b.recorded_at,
@@ -198,12 +201,26 @@ export async function readExecutiveOverview(
               b.pressing_waste::integer AS pressing_waste,
               b.glazing_waste::integer AS glazing_waste,
               b.good_pieces::integer AS good_pieces,
-              coalesce(b.pieces_per_sqm, o.pieces_per_sqm, t.pieces_per_sqm)::double precision AS pieces_per_sqm
+              coalesce(b.pieces_per_sqm, bo.pieces_per_sqm, o.pieces_per_sqm, t.pieces_per_sqm)::double precision AS pieces_per_sqm
        FROM glazing_batches b
-       JOIN pressing_issues i ON i.id = b.issue_id
-       JOIN pressing_types t ON t.id = i.type_id
-       LEFT JOIN pressing_orders o ON o.id = i.order_id
+       LEFT JOIN pressing_issues i ON i.id = b.issue_id
+       LEFT JOIN kiln_bisque_outputs bo ON bo.id = b.bisque_output_id
+       JOIN pressing_types t ON t.id = coalesce(i.type_id, bo.type_id)
+       LEFT JOIN pressing_orders o ON o.id = coalesce(i.order_id, bo.order_id)
        ORDER BY b.id`,
+    ),
+    all(
+      db,
+      `SELECT bo.id, bo.round_id, bo.load_id, bo.order_id, bo.type_id,
+              bo.clay, o.color_name,
+              bo.pieces_per_sqm::double precision AS pieces_per_sqm,
+              bo.loaded_pieces::integer AS loaded_pieces,
+              bo.good_pieces::integer AS good_pieces,
+              bo.waste_pieces::integer AS waste_pieces,
+              bo.unloaded_at
+       FROM kiln_bisque_outputs bo
+       LEFT JOIN pressing_orders o ON o.id = bo.order_id
+       ORDER BY bo.id`,
     ),
     one(db, 'SELECT state FROM kiln_workflow_state WHERE id = 1'),
     all(
@@ -422,7 +439,7 @@ export async function readExecutiveOverview(
       typeId: Number(r.type_id),
       orderId: optionalNum(r.order_id),
       clay: String(r.clay),
-      destination: r.destination === 'kiln' ? 'kiln' : 'color',
+      destination: r.destination === 'kiln' ? 'kiln' : r.destination === 'bisque' ? 'bisque' : 'color',
       issuedAt: isoString(r.issued_at),
       finishingReady: Boolean(r.finishing_ready),
       finishingConfirmedPieces: optionalNum(r.finishing_confirmed_pieces),
@@ -443,7 +460,8 @@ export async function readExecutiveOverview(
     })),
     glazingBatches: glazingBatches.map((r) => ({
       id: Number(r.id),
-      issueId: Number(r.issue_id),
+      issueId: optionalNum(r.issue_id),
+      bisqueOutputId: optionalNum(r.bisque_output_id),
       orderId: optionalNum(r.order_id),
       typeId: Number(r.type_id),
       clay: String(r.clay),
@@ -456,11 +474,25 @@ export async function readExecutiveOverview(
       goodPieces: Number(r.good_pieces),
       piecesPerSqm: optionalNum(r.pieces_per_sqm),
     })),
+    bisqueOutputs: bisqueOutputs.map((r) => ({
+      id: Number(r.id),
+      roundId: Number(r.round_id),
+      loadId: Number(r.load_id),
+      orderId: optionalNum(r.order_id),
+      typeId: Number(r.type_id),
+      clay: String(r.clay),
+      colorName: r.color_name ? String(r.color_name) : null,
+      piecesPerSqm: optionalNum(r.pieces_per_sqm),
+      loadedPieces: Number(r.loaded_pieces),
+      goodPieces: Number(r.good_pieces),
+      wastePieces: Number(r.waste_pieces),
+      unloadedAt: isoString(r.unloaded_at),
+    })),
     kilnState,
     kilnDebits: kilnDebits.map((r) => ({
       reservationId: Number(r.reservation_id),
       sourceId: String(r.source_id),
-      issueId: Number(r.issue_id),
+      issueId: optionalNum(r.issue_id),
       batchId: optionalNum(r.batch_id),
       pieces: Number(r.pieces),
       status: String(r.status),

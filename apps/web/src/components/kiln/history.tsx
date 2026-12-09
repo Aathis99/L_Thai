@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import type { Load, Round } from '../../../../api/src/kiln-prototype/model';
-import { analyzeRailItems, formatSqm, type SourceLike } from '../../lib/kiln';
+import { analyzeRailItems, formatSourceStageLabel, formatSqm, type SourceLike } from '../../lib/kiln';
 import { resolveQuickRange, useDebouncedValue, type QuickRangePreset } from '../../lib/pagination';
 import type { Api } from '../../lib/types';
 import { Field } from '../fields';
@@ -204,18 +204,24 @@ export function KilnHistory({
                 });
                 const analysis = analyzeRailItems(entries, kiln?.capacitySqm ?? 30);
                 const docs = qcDocByRound.get(round.id) ?? [];
+                const isBisqueOnlyRound = round.loads.length > 0 && round.loads.every((l) => l.sourceId.startsWith('bisque:'));
+                const bisqueResultByLoad = new Map((round.unloadSummary?.bisqueResults ?? []).map((r) => [r.loadId, r]));
 
                 return (
                   <Card
                     key={round.id}
                     title={`รอบ #${round.id} · ${kiln?.name ?? `เตา ${round.kilnId}`} ราง ${round.rail}`}
                     meta={
-                      <span className={`kiln-pill ${docs.length > 0 ? 'kiln-pill-green' : 'kiln-pill-yellow'}`}>
-                        {docs.length > 0 ? `เปิดใบ QC แล้ว (${docs.join(', ')})` : 'เอาออกแล้ว'}
-                      </span>
+                      isBisqueOnlyRound ? (
+                        <span className="kiln-pill kiln-pill-bisque">เผาบรีส รอบ 1 (ส่งต่องานชุบ)</span>
+                      ) : (
+                        <span className={`kiln-pill ${docs.length > 0 ? 'kiln-pill-green' : 'kiln-pill-yellow'}`}>
+                          {docs.length > 0 ? `เปิดใบ QC แล้ว (${docs.join(', ')})` : 'เอาออกแล้ว'}
+                        </span>
+                      )
                     }
                     actions={
-                      onOpenQc ? (
+                      onOpenQc && !isBisqueOnlyRound ? (
                         <button type="button" className="button secondary kiln-sm-btn" onClick={() => onOpenQc(round.id)}>
                           ไปหน้า ตรวจสอบคุณภาพ(QC)
                         </button>
@@ -232,11 +238,22 @@ export function KilnHistory({
                     <ul className="kiln-mini-list">
                       {round.loads.map((load) => {
                         const s = sourceMap.get(load.sourceId) ?? itemMeta[load.sourceId];
+                        const bisqueRes = bisqueResultByLoad.get(load.id);
+                        const stageLabel = formatSourceStageLabel({
+                          sourceId: load.sourceId,
+                          stage: (s as SourceLike | undefined)?.stage,
+                          color: s?.color,
+                        });
                         return (
                           <li key={load.id} className="kiln-load-row">
                             <span>
-                              <strong>{s?.reference ?? load.sourceId}</strong> · {s?.name} ({s?.color || 'บรีส'}) —{' '}
+                              <strong>{s?.reference ?? load.sourceId}</strong> · {s?.name} ({stageLabel}) —{' '}
                               <span className="kiln-num">{qty(load.pieces)} แผ่น</span>
+                              {bisqueRes ? (
+                                <span className="kiln-pill kiln-pill-bisque" style={{ marginLeft: 8 }}>
+                                  บรีสดี {qty(bisqueRes.goodPieces)} / เสีย {qty(bisqueRes.wastePieces)}
+                                </span>
+                              ) : null}
                             </span>
                             {canCorrect ? (
                               <button
@@ -258,6 +275,7 @@ export function KilnHistory({
                       roundId={round.id}
                       startedAt={round.startedAt}
                       unloadedAt={round.unloadedAt}
+                      hideColorResult={isBisqueOnlyRound}
                     />
                   </Card>
                 );

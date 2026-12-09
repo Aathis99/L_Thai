@@ -14,8 +14,8 @@ import type {QcWorker} from '../qc-documents/types.js';
 
 type Recorder={id:number;username:string};
 type LiveItem=Item&{orderId:number;typeId:number;colorId:number|null};
-type Debit={reservation_id:number;source_id:string;issue_id:number;batch_id:number|null;pieces:number;status:string};
-const key=(v:{issue_id:number;batch_id:number|null})=>`${v.issue_id}:${v.batch_id??'breeze'}`;
+type Debit={reservation_id:number;source_id:string;issue_id:number|null;batch_id:number|null;pieces:number;status:string};
+const key=(v:{issue_id:number|null;batch_id:number|null})=>v.issue_id!=null?`${v.issue_id}:${v.batch_id??'breeze'}`:`batch:${v.batch_id}`;
 const day=(at:string)=>new Date(Date.parse(at)+7*3600000).toISOString().slice(0,10);
 const catalogVersion=(items:Item[])=>createHash('sha256').update(JSON.stringify(items)).digest('hex');
 
@@ -48,39 +48,79 @@ async function catalog(db:Db):Promise<LiveItem[]>{
   LEFT JOIN firing_clay_ranges c ON c.clay=coalesce(o.production_clay,t.clay)
   LEFT JOIN firing_color_ranges g ON g.color_id=o.color_id LEFT JOIN firing_shape_ranges h ON h.type_id=t.id
   LEFT JOIN kiln_order_grade_policies p ON p.order_id=o.id ORDER BY o.id`);
- const ready=await listSources(db),held=await all(db,`SELECT s.order_id,sum(d.pieces)::integer pieces
-  FROM kiln_workflow_debits d JOIN kiln_workflow_sources s ON s.source_id=d.source_id GROUP BY s.order_id`);
- const readyByOrder=new Map<number,typeof ready>();
- for(const v of ready){let arr=readyByOrder.get(v.order_id);if(!arr){arr=[];readyByOrder.set(v.order_id,arr);}arr.push(v);}
- const heldByOrder=new Map<number,number>(held.map(h=>[h.order_id,Number(h.pieces??0)]));
+ const ready=await listSources(db),held=await all(db,`SELECT d.source_id,sum(d.pieces)::integer pieces
+  FROM kiln_workflow_debits d GROUP BY d.source_id`);
+ const existingBisqueSources=new Set<string>((await all(db,`SELECT source_id FROM kiln_workflow_sources WHERE source_id LIKE 'bisque:%'`)).map(r=>String(r.source_id)));
+ const readyFinalByOrder=new Map<number,typeof ready>();
+ const readyBisqueByOrder=new Map<number,typeof ready>();
+ for(const v of ready){
+  const map=v.source_stage==='bisque'?readyBisqueByOrder:readyFinalByOrder;
+  let arr=map.get(v.order_id);if(!arr){arr=[];map.set(v.order_id,arr);}arr.push(v);
+ }
+ const heldBySource=new Map<string,number>(held.map(h=>[String(h.source_id),Number(h.pieces??0)]));
  const todayStr=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Bangkok',dateStyle:'short'}).format(new Date());
- return orders.map(o=>{
-  const batches=readyByOrder.get(o.id)??[];
+ const out:LiveItem[]=[];
+ for(const o of orders){
+  const finalBatches=readyFinalByOrder.get(o.id)??[];
   const existingAccepted:Grade[]=Array.isArray(o.accepted)?o.accepted:[];
   const accepted:Grade[]=o.purpose==='customer'
    ?(existingAccepted.includes('A+')?existingAccepted:['A+',...existingAccepted])
    :existingAccepted;
   const atmosphere=o.color_atmosphere==='O'||o.color_atmosphere==='R'?o.color_atmosphere:null;
-  let earliestReadyOn=todayStr;
-  let waitingSum=0;
-  for(const b of batches){
-   waitingSum+=Number(b.waiting_pieces);
-   if(b.ready_on&&(earliestReadyOn===todayStr||b.ready_on<earliestReadyOn))earliestReadyOn=b.ready_on;
+  const labelName=o.product_snapshot?`${o.product_snapshot.product_code} · ${o.product_snapshot.name}${o.requires_mesh?' · ติดตาข่าย':''}`:`${o.width??''}×${o.length??''} ${o.name??''}`.trim();
+  const reference=o.customer_reference||`สั่งเก็บสต็อก #${o.id}`;
+  const target=Math.max(0,(o.customer_pieces??o.target_pieces)-o.legacy_ready);
+  const rate=Number(o.pieces_per_sqm??o.type_rate??0);
+  const clay=o.production_clay??o.type_clay;
+
+  let earliestFinal=todayStr;
+  let finalWaiting=0;
+  for(const b of finalBatches){
+   finalWaiting+=Number(b.waiting_pieces);
+   if(b.ready_on&&(earliestFinal===todayStr||b.ready_on<earliestFinal))earliestFinal=b.ready_on;
   }
-  return {id:'order:'+o.id,orderKey:'order:'+o.id,orderId:o.id,typeId:o.type_id,colorId:o.color_id,
-   reference:o.customer_reference||`สั่งเก็บสต็อก #${o.id}`,name:o.product_snapshot?`${o.product_snapshot.product_code} · ${o.product_snapshot.name}${o.requires_mesh?' · ติดตาข่าย':''}`:`${o.width??''}×${o.length??''} ${o.name??''}`.trim(),
+  const orderSourceId='order:'+o.id;
+  out.push({id:orderSourceId,orderKey:orderSourceId,orderId:o.id,typeId:o.type_id,colorId:o.color_id,
+   stage:o.production_destination==='kiln'?'unglazed':'glaze',
+   reference,name:labelName,
    productId:o.product_id,productName:o.product_snapshot?.name??null,productCode:o.product_snapshot?.product_code??null,requiresMesh:o.requires_mesh,clayColor:o.production_clay_color,clayTypeId:o.clay_type_id,clayColorId:o.clay_color_id,
-   clay:o.production_clay??o.type_clay,color:o.color_name??'',purpose:o.purpose,
-   target:Math.max(0,(o.customer_pieces??o.target_pieces)-o.legacy_ready),rate:Number(o.pieces_per_sqm??o.type_rate??0),
-   ready:waitingSum+(heldByOrder.get(o.id)??0),
-   readyOn:batches.length?earliestReadyOn:todayStr,
+   clay,color:o.color_name??'',purpose:o.purpose,
+   target,rate,
+   ready:finalWaiting+(heldBySource.get(orderSourceId)??0),
+   readyOn:finalBatches.length?earliestFinal:todayStr,
    clayRange:o.clay_min?[o.clay_min,o.clay_max]:undefined,colorRange:o.color_min?[o.color_min,o.color_max]:undefined,
    shapeRange:o.shape_min?[o.shape_min,o.shape_max]:undefined,
    colorTempMin:o.color_temp_min!==null&&o.color_temp_min!==undefined?Number(o.color_temp_min):null,
    colorTempMax:o.color_temp_max!==null&&o.color_temp_max!==undefined?Number(o.color_temp_max):null,
    atmosphere,
-   accepted,synthetic:false};
- });
+   accepted,synthetic:false});
+
+  const bisqueBatches=readyBisqueByOrder.get(o.id)??[];
+  const bisqueSourceId='bisque:'+o.id;
+  const bisqueHeld=heldBySource.get(bisqueSourceId)??0;
+  if(bisqueBatches.length>0||bisqueHeld>0||existingBisqueSources.has(bisqueSourceId)){
+   let earliestBisque=todayStr;
+   let bisqueWaiting=0;
+   for(const b of bisqueBatches){
+    bisqueWaiting+=Number(b.waiting_pieces);
+    if(b.ready_on&&(earliestBisque===todayStr||b.ready_on<earliestBisque))earliestBisque=b.ready_on;
+   }
+   out.push({id:bisqueSourceId,orderKey:orderSourceId,orderId:o.id,typeId:o.type_id,colorId:null,
+    stage:'bisque',
+    intendedColor:o.color_name??'',
+    reference,name:labelName,
+    productId:o.product_id,productName:o.product_snapshot?.name??null,productCode:o.product_snapshot?.product_code??null,requiresMesh:o.requires_mesh,clayColor:o.production_clay_color,clayTypeId:o.clay_type_id,clayColorId:o.clay_color_id,
+    clay,color:'',purpose:o.purpose,
+    target,rate,
+    ready:bisqueWaiting+bisqueHeld,
+    readyOn:bisqueBatches.length?earliestBisque:todayStr,
+    clayRange:o.clay_min?[o.clay_min,o.clay_max]:undefined,colorRange:undefined,
+    shapeRange:o.shape_min?[o.shape_min,o.shape_max]:undefined,
+    colorTempMin:null,colorTempMax:null,atmosphere:null,
+    accepted,synthetic:false});
+  }
+ }
+ return out;
 }
 function parsePageParams(q:Record<string,any>,defaultSize:number,maxSize=100){
  const page=Math.max(1,Math.trunc(Number(q.page)||1));
@@ -365,8 +405,11 @@ async function debitSources(db:Db,state:Model){
  for(const reservation of wanted){
   const item=state.items.find(i=>i.id===reservation.sourceId) as LiveItem|undefined;
   if(!item)fail('ไม่พบต้นทางจริงของรายการเตรียม',409);
+  const isBisque=reservation.sourceId.startsWith('bisque:');
   let needed=reservation.pieces-next.filter(d=>d.reservation_id===reservation.id).reduce((n,d)=>n+d.pieces,0);
-  const candidates=available.filter(s=>s.order_id===item.orderId).sort((a,b)=>a.ready_on.localeCompare(b.ready_on)||a.issue_id-b.issue_id||(a.batch_id??0)-(b.batch_id??0));
+  const candidates=available
+   .filter(s=>s.order_id===item.orderId&&(isBisque?s.source_stage==='bisque':s.source_stage!=='bisque'))
+   .sort((a,b)=>a.ready_on.localeCompare(b.ready_on)||(a.issue_id??0)-(b.issue_id??0)||(a.batch_id??0)-(b.batch_id??0));
   for(const source of candidates){
    const take=Math.min(needed,remaining.get(key(source))??0);if(take<=0)continue;
    const old=next.find(d=>d.reservation_id===reservation.id&&key(d)===key(source));
@@ -460,6 +503,22 @@ export async function saveWorkflow(db:Db,body:any,actor:Recorder){
   if(c.shapeRange)await db.query('INSERT INTO firing_shape_ranges VALUES($1,$2,$3) ON CONFLICT(type_id) DO UPDATE SET minimum=$2,maximum=$3',[current.typeId,...c.shapeRange]);
  }
  if(c.op==='policy')await db.query('INSERT INTO kiln_order_grade_policies VALUES($1,$2) ON CONFLICT(order_id) DO UPDATE SET accepted=$2',[current!.orderId,JSON.stringify(effective.accepted)]);
+ if(c.op==='unload-summary'){
+  const unloadedRound=state.rounds.find(r=>r.id===c.roundId);
+  const bisqueResults=unloadedRound?.unloadSummary?.bisqueResults??[];
+  for(const res of bisqueResults){
+   const load=unloadedRound!.loads.find(l=>l.id===res.loadId);
+   if(!load||!load.sourceId.startsWith('bisque:'))continue;
+   const item=before.items.find(i=>i.id===load.sourceId) as LiveItem|undefined;
+   if(!item)fail('ไม่พบข้อมูลต้นทางของงานเผาบรีส',409);
+   await db.query(
+    `INSERT INTO kiln_bisque_outputs(round_id,load_id,order_id,type_id,clay,pieces_per_sqm,loaded_pieces,good_pieces,waste_pieces,unloaded_at,recorded_by)
+     VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+     ON CONFLICT(load_id) DO NOTHING`,
+    [unloadedRound!.id,load.id,item.orderId,item.typeId,item.clay,item.rate>0?item.rate:null,load.pieces,res.goodPieces,res.wastePieces,unloadedRound!.unloadedAt,actor.id],
+   );
+  }
+ }
  // Re-read settings shared by clay, color and tile type before final validation.
  state.items=await catalog(db);
  state=transition(state,{op:'correct'});

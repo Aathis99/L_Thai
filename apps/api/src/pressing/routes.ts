@@ -216,7 +216,7 @@ export async function handlePressingRoute(req: Request, res: Response, access: P
 
   if (method === 'GET' && rawId === undefined) {
     access.require('pressing.read');
-    if (resource === 'orders' && (req.query.page !== undefined || req.query.pageSize !== undefined || req.query.status !== undefined || req.query.purpose !== undefined || req.query.q !== undefined)) {
+    if (resource === 'orders' && (req.query.page !== undefined || req.query.pageSize !== undefined || req.query.status !== undefined || req.query.purpose !== undefined || req.query.q !== undefined || req.query.type_id !== undefined)) {
       res.json(await listOrdersPaged(access.db, req.query));
       return true;
     }

@@ -24,6 +24,11 @@ export interface Kiln {
   active: boolean;
   paused?: KilnPauseInfo;
 }
+export interface BisqueUnloadResult {
+  loadId: number;
+  goodPieces: number;
+  wastePieces: number;
+}
 export interface UnloadSummary {
   overall: UnloadOverall;
   colorResult: UnloadColorResult;
@@ -31,9 +36,12 @@ export interface UnloadSummary {
   imageIds: number[];
   recordedAt: string;
   recordedBy: string;
+  bisqueResults?: BisqueUnloadResult[];
 }
 export interface Item {
   id: string; orderKey: string; reference: string; name: string; clay: string; color: string;
+  stage?: 'bisque' | 'glaze' | 'unglazed';
+  intendedColor?: string;
   purpose: 'customer' | 'stock'; target: number; rate: number; ready: number; readyOn: string;
   clayRange?: Range; colorRange?: Range; shapeRange?: Range; accepted: Grade[]; synthetic: boolean;
   colorTempMin?: number | null; colorTempMax?: number | null; atmosphere?: 'O' | 'R' | null;
@@ -570,7 +578,32 @@ export function transition(input: Model, c: Command, ctx?: TransitionContext): M
       after(at, round.startedAt);
       if (round.logs.some(l => Date.parse(l.at) > Date.parse(at))) fail('เวลาเอาออกต้องไม่ก่อนบันทึกอุณหภูมิที่มีอยู่');
       if (!OVERALL_VALUES.has(c.overall)) fail('กรุณาระบุผลรวมการเผาให้ถูกต้อง (ดี / พอใช้ / มีปัญหา)');
-      if (!COLOR_RESULTS.has(c.colorResult)) fail('กรุณาระบุสภาพสีให้ถูกต้อง (ตรงชาร์ตสี / สีเพี้ยนเล็กน้อย / สีเพี้ยนมาก)');
+      const bisqueLoads = round.loads.filter(l => l.sourceId.startsWith('bisque:'));
+      const hasNonBisqueLoads = round.loads.some(l => !l.sourceId.startsWith('bisque:'));
+      const colorResult: UnloadColorResult = hasNonBisqueLoads
+        ? (COLOR_RESULTS.has(c.colorResult) ? c.colorResult : fail('กรุณาระบุสภาพสีให้ถูกต้อง (ตรงชาร์ตสี / สีเพี้ยนเล็กน้อย / สีเพี้ยนมาก)'))
+        : (COLOR_RESULTS.has(c.colorResult) ? c.colorResult : 'match');
+      let bisqueResults: BisqueUnloadResult[] | undefined;
+      if (bisqueLoads.length > 0) {
+        const rawResults: unknown[] = Array.isArray(c.bisqueResults) ? c.bisqueResults : [];
+        const byLoad = new Map<number, BisqueUnloadResult>();
+        for (const raw of rawResults) {
+          if (!raw || typeof raw !== 'object') fail('ข้อมูลผลเผาบรีสไม่ถูกต้อง');
+          const r = raw as Record<string, unknown>;
+          const loadId = integer(r.loadId, 'รายการเข้าเผาบรีส', 1);
+          if (byLoad.has(loadId)) fail('รายการผลเผาบรีสซ้ำกัน');
+          const goodPieces = count(r.goodPieces ?? 0, 'จำนวนแผ่นบรีสดี', 0);
+          const wastePieces = count(r.wastePieces ?? 0, 'จำนวนแผ่นบรีสเสีย', 0);
+          byLoad.set(loadId, { loadId, goodPieces, wastePieces });
+        }
+        bisqueResults = bisqueLoads.map(load => {
+          const entry = byLoad.get(load.id) ?? { loadId: load.id, goodPieces: load.pieces, wastePieces: 0 };
+          if (entry.goodPieces + entry.wastePieces !== load.pieces) {
+            fail('ยอดบรีสดีรวมกับบรีสเสียต้องเท่ากับจำนวนที่เข้าเผา');
+          }
+          return entry;
+        });
+      }
       const note = text(c.note, 'หมายเหตุ', true, 250);
       const imageIds = ctx?.imageIds ?? [];
       if (imageIds.length > 3) fail('แนบรูปภาพหลังเผาได้สูงสุด 3 รูป');
@@ -579,11 +612,12 @@ export function transition(input: Model, c: Command, ctx?: TransitionContext): M
       round.unloadedAt = at;
       round.unloadSummary = {
         overall: c.overall,
-        colorResult: c.colorResult,
+        colorResult,
         note,
         imageIds,
         recordedAt: ctx?.now ?? at,
         recordedBy: ctx?.actor ?? '',
+        ...(bisqueResults ? { bisqueResults } : {}),
       };
       break;
     }
@@ -669,11 +703,12 @@ export function transition(input: Model, c: Command, ctx?: TransitionContext): M
 }
 export function summarize(s: Model) {
   const loads = s.rounds.flatMap(r => r.loads), qcTotal = total(s.qcs.map(q => total(Object.values(q.counts))));
+  const qcEligibleLoads = loads.filter(l => !l.sourceId.startsWith('bisque:'));
   const repairTotal = total(s.qcs.map(q => q.counts.underfired + q.counts.touchup));
   const repairUsed = total(s.reservations.filter(r => r.sourceId.startsWith('repair:') && r.status === 'loaded').map(r => r.pieces));
   return { planned: total(s.plans.filter(p => !p.cancelled).map(p => p.pieces)), reserved: total(s.reservations.filter(r => r.status === 'reserved').map(r => r.pieces)),
     throughput: total(loads.map(l => l.pieces)), freshFired: total(loads.filter(l => !l.sourceId.startsWith('repair:')).map(l => l.pieces)),
-    waitingQc: total(loads.map(l => l.pieces)) - qcTotal, repairWaiting: repairTotal - repairUsed,
+    waitingQc: total(qcEligibleLoads.map(l => l.pieces)) - qcTotal, repairWaiting: repairTotal - repairUsed,
     waste: total(s.qcs.map(q => q.counts.waste)), orderReady: total(s.allocations.filter(a => a.destination === 'order').map(a => a.pieces)),
     stock: total(s.allocations.filter(a => a.destination === 'stock').map(a => a.pieces)) };
 }

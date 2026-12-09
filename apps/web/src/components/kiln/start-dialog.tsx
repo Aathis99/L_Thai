@@ -7,8 +7,10 @@ import {
   analyzeRailItems,
   ATMOSPHERE_LABELS,
   formatColorTemp,
+  formatSourceStageLabel,
   formatSqm,
   formatThaiDate,
+  isBisqueSource,
   type RailDisplayEntry,
 } from '../../lib/kiln';
 import { InlineAlert } from '../alert/inline-alert';
@@ -89,6 +91,8 @@ export function StartFiringDialog({
         reference: src?.reference ?? r.sourceId,
         name: src?.name ?? '',
         color: src?.color ?? '',
+        stage: src?.stage,
+        intendedColor: src?.intendedColor,
         pieces: r.pieces,
         rate: src?.rate ?? 0,
         colorTempMin: src?.colorTempMin ?? null,
@@ -105,6 +109,8 @@ export function StartFiringDialog({
         reference: source.reference,
         name: source.name,
         color: source.color,
+        stage: source.stage,
+        intendedColor: source.intendedColor,
         pieces: picked,
         rate: source.rate,
         colorTempMin: source.colorTempMin ?? null,
@@ -169,7 +175,7 @@ export function StartFiringDialog({
                   const src = sourceMap.get(r.sourceId);
                   return (
                     <li key={r.id}>
-                      <strong>{src?.reference ?? r.sourceId}</strong> · {src?.name} {src?.color ? `· ${src.color}` : '· บรีส'} —{' '}
+                      <strong>{src?.reference ?? r.sourceId}</strong> · {src?.name} · {formatSourceStageLabel(src ?? { sourceId: r.sourceId })} —{' '}
                       <span className="kiln-num">{qty(r.pieces)} แผ่น</span>
                     </li>
                   );
@@ -204,9 +210,13 @@ export function StartFiringDialog({
                           }}
                         />
                         <span>
-                          <strong>{source.reference}</strong> · {source.name} ({source.color || 'บรีส'})
+                          <strong>{source.reference}</strong> · {source.name} ({formatSourceStageLabel(source)})
+                          {isBisqueSource(source) && source.intendedColor ? (
+                            <span className="kiln-pill kiln-pill-bisque" style={{ marginLeft: 6 }}>รอชุบ: {source.intendedColor}</span>
+                          ) : null}
                           <small className="kiln-inline-sub">
-                            วันที่แผน {formatThaiDate(plan.date)} · {formatColorTemp(source.colorTempMin, source.colorTempMax)}
+                            วันที่แผน {formatThaiDate(plan.date)}
+                            {!isBisqueSource(source) ? ` · ${formatColorTemp(source.colorTempMin, source.colorTempMax)}` : ''}
                             {source.atmosphere ? ` · ${ATMOSPHERE_LABELS[source.atmosphere]}` : ''} · เหลือแผน {qty(remaining)} · ของพร้อม {qty(source.available)} แผ่น
                           </small>
                         </span>

@@ -57,6 +57,7 @@ export default function ProductionSettings({
         pieces_per_sqm: selectedBody.pieces_per_sqm,
         rest_days: selectedBody.rest_days,
         destination: selectedBody.destination,
+        recommend_bisque: Boolean(selectedBody.recommend_bisque),
       };
     }
     if (fallbackProfile && fallbackProfile.pieces_per_sqm != null) {
@@ -65,6 +66,7 @@ export default function ProductionSettings({
         pieces_per_sqm: fallbackProfile.pieces_per_sqm,
         rest_days: fallbackProfile.rest_days,
         destination: fallbackProfile.destination,
+        recommend_bisque: Boolean(selectedBody?.recommend_bisque),
       };
     }
     return {
@@ -72,6 +74,7 @@ export default function ProductionSettings({
       pieces_per_sqm: "" as const,
       rest_days: 0,
       destination: "color" as const,
+      recommend_bisque: Boolean(selectedBody?.recommend_bisque),
     };
   }, [fallbackProfile, selectedBody]);
 
@@ -102,13 +105,11 @@ export default function ProductionSettings({
         pieces_per_rack: parseNum("pieces_per_rack", 1),
         rest_days: parseNum("rest_days", 0),
         pieces_per_sqm: parseNum("pieces_per_sqm", 0.000001),
-        destination: formText(form, "destination"),
+        destination: "color" as const,
+        recommend_bisque: form.has("recommend_bisque"),
       };
       if (!Number.isInteger(values.pieces_per_rack) || !Number.isInteger(values.rest_days)) {
         throw Error("จำนวนแผ่นต่อไม้และวันพักต้องเป็นจำนวนเต็ม");
-      }
-      if (values.destination !== "color" && values.destination !== "kiln") {
-        throw Error("กรุณาเลือกปลายทางเบิก");
       }
       await actions.api(`/catalog/products/${product.id}/production-settings`, "POST", {
         expected_body_id: product.body_id,
@@ -134,7 +135,7 @@ export default function ProductionSettings({
     initialRates.pieces_per_rack,
     initialRates.pieces_per_sqm,
     initialRates.rest_days,
-    initialRates.destination,
+    initialRates.recommend_bisque ? "1" : "0",
   ].join("-");
 
   return (
@@ -231,18 +232,20 @@ export default function ProductionSettings({
                   required
                   defaultValue={initialRates.rest_days}
                 />
-                <Choice
-                  label="ปลายทางเบิก"
-                  name="destination"
-                  defaultValue={initialRates.destination}
-                  options={[
-                    { value: "color", label: "ชุบ/เคลือบสี" },
-                    { value: "kiln", label: "เข้าเตา (บรีส)" },
-                  ]}
-                />
+                <label className="bisque-setting-toggle">
+                  <input
+                    type="checkbox"
+                    name="recommend_bisque"
+                    defaultChecked={initialRates.recommend_bisque}
+                  />
+                  <span>
+                    <strong>แนะนำเผาบรีสก่อนชุบ (รอบ 1)</strong>
+                    <small>ระบบจะช่วยแนะนำอัตโนมัติตอนเบิกดินปั๊ม (หน้างานยังสลับเข้าชุบสีตรงได้ทุกครั้ง)</small>
+                  </span>
+                </label>
               </div>
               <p className="helper">
-                ตั้งค่าครั้งเดียวใช้ได้ครบทุกประเภทดิน (แดง / ขาว / ศิลาแลง / สี) โดยเลือกประเภทดินตอนเปิดใบสั่งผลิต · วันพักตั้งต้นที่ 0 วัน
+                ตั้งค่าครั้งเดียวใช้ได้ครบทุกประเภทดิน (แดง / ขาว / ศิลาแลง / สี) โดยเลือกดินและสีเคลือบ (หรือเลือกไม่เคลือบเผาตรง) ตอนเปิดใบสั่งผลิต · ตัดสินใจเผาบรีสตอนเบิกดินปั๊ม
               </p>
             </div>
           </fieldset>

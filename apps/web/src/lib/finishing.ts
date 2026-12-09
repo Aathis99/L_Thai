@@ -5,23 +5,30 @@ export type FinishingProduct = { product_code?: string | null; product_name?: st
 
 export type GlazingIssueLike = FinishingProduct & {
   id: number;
+  source_kind?: "issue" | "bisque";
+  bisque_output_id?: number | null;
+  bisque_round_id?: number | null;
   type_id: number;
   clay: string;
   order_id: number;
   purpose?: "customer" | "stock";
   customer_reference: string;
-  destination: "color" | "kiln";
+  destination: "color" | "bisque" | "kiln";
   color_id?: number | null;
   color_name: string | null;
   finishing_ready: boolean;
   customer_pieces: number | null;
   net_pieces: number;
   unglazed_pieces: number;
+  issued_at?: string;
 };
 
 export type GlazingBatchLike = FinishingProduct & {
   id: number;
-  issue_id: number;
+  issue_id: number | null;
+  bisque_output_id?: number | null;
+  bisque_round_id?: number | null;
+  from_bisque?: boolean;
   worked_on: string;
   pieces: number;
   pressing_waste: number;
@@ -130,8 +137,8 @@ export function filterAndSortGlazingIssues<T extends GlazingIssueLike>(
       if (status === "done" && itemStatus !== "done") return false;
       if (!query) return true;
       const haystack = [
-        `#${issue.id}`,
-        String(issue.id),
+        issue.source_kind === "bisque" ? `บรีส รอบ #${issue.bisque_round_id ?? ""}` : `#${issue.id}`,
+        String(Math.abs(issue.id)),
         issue.customer_reference,
         issue.color_name ?? "",
         finishingTileName(types, issue.type_id, issue.clay, issue),
@@ -140,7 +147,11 @@ export function filterAndSortGlazingIssues<T extends GlazingIssueLike>(
     })
     .sort((a, b) => {
       const rankDiff = issueStatusRank[glazingIssueStatus(a)] - issueStatusRank[glazingIssueStatus(b)];
-      return rankDiff !== 0 ? rankDiff : b.id - a.id;
+      if (rankDiff !== 0) return rankDiff;
+      if (b.issued_at && a.issued_at && b.issued_at !== a.issued_at) {
+        return b.issued_at.localeCompare(a.issued_at);
+      }
+      return b.id - a.id;
     });
 }
 
@@ -156,7 +167,8 @@ export function filterGlazingBatches<T extends GlazingBatchLike>(
     const haystack = [
       `#${batch.id}`,
       String(batch.id),
-      `#${batch.issue_id}`,
+      batch.issue_id != null ? `#${batch.issue_id}` : "",
+      batch.from_bisque ? `ผ่านบรีสแล้ว รอบ #${batch.bisque_round_id ?? ""}` : "",
       batch.customer_reference,
       batch.color_name,
       finishingProductName(batch),
