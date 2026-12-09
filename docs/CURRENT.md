@@ -1,6 +1,16 @@
 # สถานะงานล่าสุด
 
-อัปเดต: 8 ธันวาคม 2026
+อัปเดต: 9 ธันวาคม 2026
+
+## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ใบสั่งผลิตหลายรายการ (`pressing_order_groups`) และนำเข้าตั้งค่าผลิตกระเบื้อง 73 รายการ (รวมพร้อมใช้งาน `74` สินค้า)
+
+- ผู้ใช้ตรวจรับฟีเจอร์ **ใบสั่งผลิตหลายรายการ** และ **ชุดตั้งค่าผลิตกระเบื้อง 74 สินค้า** บนชุด Docker QA (`http://127.0.0.1:3191`) และสั่งนำขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) เมื่อ 9 ธันวาคม 2026:
+  - **สำรองฐานหลักสดก่อนขึ้นระบบ:** `data/backups/tile-prod-multi-order-release-20261209-083523-272/lthai.dump` (`5,363,393` bytes, `537` archive lines, SHA-256 `4CAE9B3AD940FF4BC4778973037E81C4B52C19D656E47F9D0DD8C98C40648A39`, สำเนาไว้ทั้งใน `D:\LThai-ag-fortest\data\backups\` และ `D:\LThai\data\backups\` นอก Git ร่วมกับชุดสำรองก่อน QA `tile-prod-settings-qa-20261208-102657-973`)
+  - **โค้ดและ deploy:** commit บน `new_feature` (`71f21f7`) → merge แบบ `--no-ff` เข้า `main` (`4405785`) → rebuild และ deploy `lthai-docker` (`api`, `web`) จาก `main` บน `D:\LThai` ผ่านและ healthy ครบทั้ง 3 คอนเทนเนอร์ (`pg`, `api`, `web`) พร้อม migration อัตโนมัติสร้างตาราง `pressing_order_groups` และคอลัมน์ `pressing_orders.group_id` / `line_no`
+  - **นำเข้าตั้งค่าผลิตที่อนุมัติลงฐานหลัก `lthai` (ไม่ restore ฐาน QA ทับ):** รัน `npm run catalog:import-production-settings -- --apply --confirm-db lthai --actor release-import --file "D:\excel_งาน\เชคข้อมูลกระเบื้อง\เตรียมใส่ตั้งค่ากระเบื้อง.md"` สร้างใหม่ **73 รายการ** + คงเดิม **1 รายการ** (`#1 LT-411`) + ข้ามข้อมูลไม่ครบ **87 รายการ** (`0` ติดขัด, บันทึก `audit #276`, รัน `--dry-run` ซ้ำยืนยัน idempotent `สร้างใหม่ 0 / คงเดิม 74`)
+  - **ผลตรวจระบบหลักสด:** `GET http://127.0.0.1:3001/` ตอบ `200`, `/api/health` ตอบ `{"ok":true,"database":"postgresql"}`, `/api/pressing/order-groups` และ `/api/catalog/state` ปฏิเสธผู้ไม่เข้าสู่ระบบ `401`, ฐาน `lthai` คงข้อมูลเดิมครบ 100% (`groups_table=pressing_order_groups`, `products=161`, `configured_products=74`, `unconfigured_products=87`, `bodies=74` ทุกตัว `rest_days=0` และ `destination='color'`, `images=72`, `profiles=3`, `order_groups=0`, `orders=0`, `employees=37`, `colors=90`, `users=2`, `qa_users=0`, เหลือเฉพาะฐาน `lthai`/`postgres`)
+  - **เก็บกวาดชุด QA เรียบร้อย:** ลบ `lthai-prod-set-qa-qa-{web,api,pg}-1`, volume `lthai-prod-set-qa_prod_set_qa_pgdata`, network `lthai-prod-set-qa_default`, QA images และโฟลเดอร์ `.qa/tile-prod-settings` เหลือเฉพาะ `lthai-docker` เป็น stack เดียวของ LThai
+- **ขั้นถัดไป:** ใช้งาน **ใบสั่งผลิตหลายรายการ** (`สายการผลิต → งานปั๊ม → ใบสั่งผลิต`) และ **ตั้งค่าผลิตกระเบื้อง 74 รายการ** (`ข้อมูลหลัก → หมวดหมู่ → ทะเบียนกระเบื้อง`) ได้ทันทีที่ **`http://127.0.0.1:3001`** (และใช้ `npm run catalog:import-production-settings` เพื่อเติมตั้งค่าผลิตชุดใหม่ในอนาคต); งานพัฒนาหรือแก้ไขรอบถัดไปทั้งหมดทำบน branch `new_feature` (ซิงก์ตรงกับ `main` แล้ว) ใน worktree `d:\LThai-ag-fortest`
 
 ## พัฒนาและทดสอบบน Docker QA แล้วบน branch `new_feature` — ใบสั่งผลิตหลายรายการ (`pressing_order_groups`) + นำเข้าตั้งค่าผลิตกระเบื้องแบบชุด (`74` ตั้งค่าแล้ว / `87` ข้ามข้อมูลไม่ครบ)
 
