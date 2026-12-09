@@ -154,7 +154,7 @@ test('pressing catalog, orders and worker selection use session permissions', as
     const findOrder = async () => (await press('/orders')).body.items.find((row: { id: number }) => row.id === created.body.id);
     const historical = await findOrder();
     assert.deepEqual(historical, {
-      ...order, id: created.body.id, target_pieces: 1200,
+      ...order, id: created.body.id, group_id: null, line_no: null, group_note: null, group_created_at: null, group_line_count: 1, target_pieces: 1200,
       customer_pieces: null, allowance_percent: null, allowance_pieces: null, color_id: null, color_name: null,
       pieces_per_sqm: 50, target_square_meters: 24, production_clay: 'ขาว',
       product_id:null,product_snapshot:null,requires_mesh:false,production_clay_color:null,

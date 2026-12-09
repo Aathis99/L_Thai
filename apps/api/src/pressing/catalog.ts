@@ -1,4 +1,4 @@
-import { fail, text } from '../auth.js';
+import { ApiError, fail, text } from '../auth.js';
 import { all, one, type Db } from '../database.js';
 import {resolveOrderTypeId,snapshotOrder,validateProductOrder} from '../tile-catalog/catalog.js';
 import {resolveClayIdentity} from '../clay-registry/identity.js';
@@ -93,24 +93,74 @@ export async function removeType(db: Db, id: number): Promise<boolean> {
   return referenced;
 }
 
-const orderSelectSql = `WITH totals AS (
+function orderNoteText(value: unknown): string | null {
+  const normalized = text(value ?? undefined, 'หมายเหตุใบสั่งผลิต', false, 500);
+  if (/[\u0000\uD800-\uDFFF]/u.test(normalized)) fail('กรุณาระบุหมายเหตุใบสั่งผลิตให้ถูกต้อง');
+  return normalized || null;
+}
+
+const orderBaseCte = `totals AS (
     SELECT order_id, sum(effective_pieces)::double precision AS pieces FROM pressing_effective_entries GROUP BY order_id
-  )
-  SELECT o.id,o.type_id,o.target_pieces,o.purpose,o.customer_reference,
-    o.customer_pieces,o.allowance_percent,o.allowance_pieces,o.color_id,o.color_name,o.pieces_per_sqm,o.production_clay,
-    o.product_id,o.product_snapshot,o.requires_mesh,o.production_clay_color,o.production_pieces_per_rack,o.production_rest_days,o.production_destination,
-    o.clay_type_id,o.clay_color_id,o.clay_name_snapshot,o.clay_color_name_snapshot,
-    o.product_snapshot->>'name' AS product_name,o.product_snapshot->>'product_code' AS product_code,
-    o.target_pieces / o.pieces_per_sqm AS target_square_meters,
-    coalesce(t.pieces,0) AS pressed_pieces,
-    greatest(o.target_pieces-coalesce(t.pieces,0),0) AS short_pieces,
-    greatest(coalesce(t.pieces,0)-o.target_pieces,0) AS over_pieces,
-    t.order_id IS NOT NULL AS has_entries,
-    EXISTS (SELECT 1 FROM pressing_issues i WHERE i.order_id=o.id) AS has_issues
-  FROM pressing_orders o LEFT JOIN totals t ON t.order_id=o.id`;
+  ),
+  group_counts AS (
+    SELECT group_id, count(*)::integer AS line_count FROM pressing_orders WHERE group_id IS NOT NULL GROUP BY group_id
+  ),
+  base AS (
+    SELECT o.id,o.group_id,o.line_no,o.type_id,o.target_pieces,o.purpose,o.customer_reference,
+      g.note AS group_note,g.created_at AS group_created_at,
+      coalesce(gc.line_count,1) AS group_line_count,
+      o.customer_pieces,o.allowance_percent,o.allowance_pieces,o.color_id,o.color_name,o.pieces_per_sqm,o.production_clay,
+      o.product_id,o.product_snapshot,o.requires_mesh,o.production_clay_color,o.production_pieces_per_rack,o.production_rest_days,o.production_destination,
+      o.clay_type_id,o.clay_color_id,o.clay_name_snapshot,o.clay_color_name_snapshot,
+      o.product_snapshot->>'name' AS product_name,o.product_snapshot->>'product_code' AS product_code,
+      o.target_pieces / o.pieces_per_sqm AS target_square_meters,
+      coalesce(t.pieces,0) AS pressed_pieces,
+      greatest(o.target_pieces-coalesce(t.pieces,0),0) AS short_pieces,
+      greatest(coalesce(t.pieces,0)-o.target_pieces,0) AS over_pieces,
+      t.order_id IS NOT NULL AS has_entries,
+      EXISTS (SELECT 1 FROM pressing_issues i WHERE i.order_id=o.id) AS has_issues
+    FROM pressing_orders o
+    LEFT JOIN pressing_order_groups g ON g.id=o.group_id
+    LEFT JOIN group_counts gc ON gc.group_id=o.group_id
+    LEFT JOIN totals t ON t.order_id=o.id
+  )`;
+
+async function queryOrdersSummary(db: Db) {
+  const summaryRow = await one(db, `WITH ${orderBaseCte},
+    grouped AS (
+      SELECT coalesce(group_id, -id) AS group_key,
+        bool_or(short_pieces > 0) AS any_short,
+        bool_or(over_pieces > 0) AS any_over
+      FROM base
+      GROUP BY coalesce(group_id, -id)
+    )
+    SELECT
+      (SELECT count(*)::integer FROM base) AS total_orders,
+      (SELECT count(*) FILTER (WHERE short_pieces > 0)::integer FROM base) AS short_orders,
+      (SELECT count(*) FILTER (WHERE short_pieces = 0 AND over_pieces = 0)::integer FROM base) AS complete_orders,
+      (SELECT count(*) FILTER (WHERE over_pieces > 0)::integer FROM base) AS over_orders,
+      (SELECT coalesce(sum(target_pieces),0)::bigint FROM base) AS total_target_pieces,
+      (SELECT coalesce(sum(pressed_pieces),0)::bigint FROM base) AS total_pressed_pieces,
+      (SELECT count(*)::integer FROM grouped) AS total_groups,
+      (SELECT count(*) FILTER (WHERE any_short)::integer FROM grouped) AS short_groups,
+      (SELECT count(*) FILTER (WHERE NOT any_short AND NOT any_over)::integer FROM grouped) AS complete_groups,
+      (SELECT count(*) FILTER (WHERE NOT any_short AND any_over)::integer FROM grouped) AS over_groups`);
+  return {
+    totalOrders: Number(summaryRow?.total_orders ?? 0),
+    shortOrders: Number(summaryRow?.short_orders ?? 0),
+    completeOrders: Number(summaryRow?.complete_orders ?? 0),
+    overOrders: Number(summaryRow?.over_orders ?? 0),
+    totalTargetPieces: Number(summaryRow?.total_target_pieces ?? 0),
+    totalPressedPieces: Number(summaryRow?.total_pressed_pieces ?? 0),
+    totalGroups: Number(summaryRow?.total_groups ?? 0),
+    shortGroups: Number(summaryRow?.short_groups ?? 0),
+    completeGroups: Number(summaryRow?.complete_groups ?? 0),
+    overGroups: Number(summaryRow?.over_groups ?? 0),
+  };
+}
 
 export function listOrders(db: Db) {
-  return all(db, `${orderSelectSql} ORDER BY o.id`);
+  return all(db, `WITH ${orderBaseCte} SELECT * FROM base ORDER BY id`);
 }
 
 export async function listOrdersPaged(db: Db, query: Record<string, any>) {
@@ -136,22 +186,15 @@ export async function listOrdersPaged(db: Db, query: Record<string, any>) {
   if (search) {
     values.push(`%${search}%`);
     const p = `$${values.length}`;
-    where.push(`(lower(coalesce(customer_reference,'')) LIKE ${p} OR lower(coalesce(product_name,'')) LIKE ${p} OR lower(coalesce(product_code,'')) LIKE ${p} OR lower(coalesce(color_name,'')) LIKE ${p} OR lower(coalesce(production_clay,'')) LIKE ${p} OR id::text LIKE ${p})`);
+    where.push(`(lower(coalesce(customer_reference,'')) LIKE ${p} OR lower(coalesce(group_note,'')) LIKE ${p} OR lower(coalesce(product_name,'')) LIKE ${p} OR lower(coalesce(product_code,'')) LIKE ${p} OR lower(coalesce(color_name,'')) LIKE ${p} OR lower(coalesce(production_clay,'')) LIKE ${p} OR id::text LIKE ${p} OR coalesce(group_id::text,'') LIKE ${p})`);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const offset = (page - 1) * pageSize;
 
-  const [summaryRow, countRow, items] = await Promise.all([
-    one(db, `WITH base AS (${orderSelectSql})
-      SELECT count(*)::integer AS total_orders,
-        count(*) FILTER (WHERE short_pieces > 0)::integer AS short_orders,
-        count(*) FILTER (WHERE short_pieces = 0 AND over_pieces = 0)::integer AS complete_orders,
-        count(*) FILTER (WHERE over_pieces > 0)::integer AS over_orders,
-        coalesce(sum(target_pieces),0)::bigint AS total_target_pieces,
-        coalesce(sum(pressed_pieces),0)::bigint AS total_pressed_pieces
-      FROM base`),
-    one(db, `WITH base AS (${orderSelectSql}) SELECT count(*)::integer AS total FROM base ${whereSql}`, values),
-    all(db, `WITH base AS (${orderSelectSql}) SELECT * FROM base ${whereSql} ORDER BY id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, pageSize, offset]),
+  const [summary, countRow, items] = await Promise.all([
+    queryOrdersSummary(db),
+    one(db, `WITH ${orderBaseCte} SELECT count(*)::integer AS total FROM base ${whereSql}`, values),
+    all(db, `WITH ${orderBaseCte} SELECT * FROM base ${whereSql} ORDER BY id DESC LIMIT $${values.length + 1} OFFSET $${values.length + 2}`, [...values, pageSize, offset]),
   ]);
 
   const total = Number(countRow?.total ?? 0);
@@ -161,18 +204,158 @@ export async function listOrdersPaged(db: Db, query: Record<string, any>) {
     page,
     pageSize,
     totalPages: Math.max(1, Math.ceil(total / pageSize)),
-    summary: {
-      totalOrders: Number(summaryRow?.total_orders ?? 0),
-      shortOrders: Number(summaryRow?.short_orders ?? 0),
-      completeOrders: Number(summaryRow?.complete_orders ?? 0),
-      overOrders: Number(summaryRow?.over_orders ?? 0),
-      totalTargetPieces: Number(summaryRow?.total_target_pieces ?? 0),
-      totalPressedPieces: Number(summaryRow?.total_pressed_pieces ?? 0),
-    },
+    summary,
   };
 }
 
-export async function createOrder(db: Db, body: Body): Promise<number> {
+export async function listOrderGroupsPaged(db: Db, query: Record<string, any>) {
+  const page = Math.max(1, Math.trunc(Number(query.page) || 1));
+  const pageSize = Math.min(50, Math.max(1, Math.trunc(Number(query.pageSize) || 15)));
+  const status = typeof query.status === 'string' ? query.status.trim() : '';
+  const purpose = typeof query.purpose === 'string' ? query.purpose.trim() : '';
+  const search = typeof query.q === 'string' ? query.q.trim().toLowerCase() : '';
+
+  const where: string[] = [];
+  const values: unknown[] = [];
+  if (purpose === 'customer' || purpose === 'stock') {
+    values.push(purpose);
+    where.push(`purpose = $${values.length}`);
+  }
+  if (status === 'active' || status === 'short') {
+    where.push('short_lines > 0');
+  } else if (status === 'complete') {
+    where.push('short_lines = 0 AND over_lines = 0');
+  } else if (status === 'over') {
+    where.push('short_lines = 0 AND over_lines > 0');
+  }
+  if (search) {
+    values.push(`%${search}%`);
+    const p = `$${values.length}`;
+    where.push(`search_blob LIKE ${p}`);
+  }
+  const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
+  const offset = (page - 1) * pageSize;
+
+  const groupedCte = `${orderBaseCte},
+  grouped AS (
+    SELECT
+      coalesce(group_id, -id) AS group_key,
+      min(group_id) AS group_id,
+      min(purpose) AS purpose,
+      min(customer_reference) AS customer_reference,
+      max(group_note) AS note,
+      max(group_created_at) AS created_at,
+      max(id)::integer AS latest_order_id,
+      count(*)::integer AS line_count,
+      count(*) FILTER (WHERE short_pieces > 0)::integer AS short_lines,
+      count(*) FILTER (WHERE short_pieces = 0 AND over_pieces = 0)::integer AS complete_lines,
+      count(*) FILTER (WHERE over_pieces > 0)::integer AS over_lines,
+      coalesce(sum(target_pieces),0)::bigint AS total_target_pieces,
+      coalesce(sum(pressed_pieces),0)::bigint AS total_pressed_pieces,
+      coalesce(sum(short_pieces),0)::bigint AS total_short_pieces,
+      coalesce(sum(over_pieces),0)::bigint AS total_over_pieces,
+      sum(target_square_meters) AS total_target_sqm,
+      bool_or(has_entries) AS has_entries,
+      bool_or(has_issues) AS has_issues,
+      bool_or(requires_mesh) AS has_mesh,
+      lower(string_agg(
+        concat_ws(' ',
+          coalesce(customer_reference,''),
+          coalesce(group_note,''),
+          coalesce(product_name,''),
+          coalesce(product_code,''),
+          coalesce(color_name,''),
+          coalesce(production_clay,''),
+          id::text,
+          coalesce(group_id::text,'')
+        ),
+        ' '
+      )) AS search_blob
+    FROM base
+    GROUP BY coalesce(group_id, -id)
+  )`;
+
+  const [summary, countRow, groupRows] = await Promise.all([
+    queryOrdersSummary(db),
+    one(db, `WITH ${groupedCte} SELECT count(*)::integer AS total FROM grouped ${whereSql}`, values),
+    all(
+      db,
+      `WITH ${groupedCte}
+       SELECT group_key, group_id, purpose, customer_reference, note, created_at, latest_order_id,
+         line_count, short_lines, complete_lines, over_lines,
+         total_target_pieces, total_pressed_pieces, total_short_pieces, total_over_pieces, total_target_sqm,
+         has_entries, has_issues, has_mesh
+       FROM grouped ${whereSql}
+       ORDER BY latest_order_id DESC
+       LIMIT $${values.length + 1} OFFSET $${values.length + 2}`,
+      [...values, pageSize, offset],
+    ),
+  ]);
+
+  const groupKeys = groupRows.map((row) => Number(row.group_key));
+  const childLines = groupKeys.length
+    ? await all(
+      db,
+      `WITH ${orderBaseCte}
+       SELECT * FROM base
+       WHERE coalesce(group_id, -id) = ANY($1::integer[])
+       ORDER BY coalesce(line_no, 1) ASC, id ASC`,
+      [groupKeys],
+    )
+    : [];
+
+  const linesByKey = new Map<number, any[]>();
+  for (const line of childLines) {
+    const key = line.group_id == null ? -Number(line.id) : Number(line.group_id);
+    const list = linesByKey.get(key) ?? [];
+    list.push(line);
+    linesByKey.set(key, list);
+  }
+
+  const items = groupRows.map((row) => {
+    const key = Number(row.group_key);
+    const hasEntries = Boolean(row.has_entries);
+    const hasIssues = Boolean(row.has_issues);
+    const used = hasEntries || hasIssues;
+    return {
+      group_key: key,
+      group_id: row.group_id == null ? null : Number(row.group_id),
+      purpose: row.purpose as 'customer' | 'stock',
+      customer_reference: row.customer_reference as string | null,
+      note: row.note as string | null,
+      created_at: row.created_at as string | null,
+      latest_order_id: Number(row.latest_order_id),
+      line_count: Number(row.line_count),
+      short_lines: Number(row.short_lines),
+      complete_lines: Number(row.complete_lines),
+      over_lines: Number(row.over_lines),
+      completed_lines: Number(row.line_count) - Number(row.short_lines),
+      total_target_pieces: Number(row.total_target_pieces),
+      total_pressed_pieces: Number(row.total_pressed_pieces),
+      total_short_pieces: Number(row.total_short_pieces),
+      total_over_pieces: Number(row.total_over_pieces),
+      total_target_sqm: row.total_target_sqm == null ? null : Number(row.total_target_sqm),
+      has_entries: hasEntries,
+      has_issues: hasIssues,
+      has_mesh: Boolean(row.has_mesh),
+      can_delete: !used,
+      can_edit_reference: row.group_id != null && !used,
+      lines: linesByKey.get(key) ?? [],
+    };
+  });
+
+  const total = Number(countRow?.total ?? 0);
+  return {
+    items,
+    total,
+    page,
+    pageSize,
+    totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    summary,
+  };
+}
+
+export async function createOrder(db: Db, body: Body, groupMeta?: { groupId: number; lineNo: number }): Promise<number> {
   const typeId = await resolveOrderTypeId(db, body);
   const product=await validateProductOrder(db,body,typeId);
   const purpose = body.purpose;
@@ -180,14 +363,16 @@ export async function createOrder(db: Db, body: Body): Promise<number> {
   const reference = purpose === 'customer'
     ? pressingText(body.customer_reference, 'เลขอ้างอิงออเดอร์', true)
     : pressingText(body.customer_reference, 'เลขอ้างอิงออเดอร์', false);
+  const groupId = groupMeta?.groupId ?? null;
+  const lineNo = groupMeta?.lineNo ?? null;
   const type = await one(db, 'SELECT active,destination,clay,pieces_per_sqm FROM pressing_types WHERE id=$1', [typeId]);
   if (!type) fail('ไม่พบประเภทกระเบื้องที่เลือก');
   if (!type.active) fail('ประเภทกระเบื้องที่เลือกหยุดใช้แล้ว', 409);
   const production = !!product || body.customer_pieces !== undefined || body.allowance_percent !== undefined || body.color_id !== undefined;
   if (!production) {
     const target = integer(body.target_pieces, 'ยอดสั่งปั๊ม');
-    const saved=(await one(db, `INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference)
-      VALUES($1,$2,$3,$4) RETURNING id`, [typeId, target, purpose, reference])).id;
+    const saved=(await one(db, `INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,group_id,line_no)
+      VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, [typeId, target, purpose, reference, groupId, lineNo])).id;
     return snapshotOrder(db,saved,product);
   }
   if (purpose === 'stock') {
@@ -195,17 +380,184 @@ export async function createOrder(db: Db, body: Body): Promise<number> {
     const target=integer(body.target_pieces,'ยอดสั่งผลิตเก็บสต็อก');
     const color=type.destination==='color' && (product || body.color_id != null) ? await one(db,'SELECT id,name FROM color_chart_entries WHERE id=$1',[integer(body.color_id,'สีเคลือบ')]) : null;
     if(type.destination==='color'&&(product || body.color_id != null)&&!color)fail('ไม่พบสีเคลือบที่เลือก');
-    const saved=(await one(db,`INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,color_id,color_name,pieces_per_sqm,production_destination,production_clay)
-      VALUES($1,$2,'stock',$3,$4,$5,$6,$7,$8) RETURNING id`,[typeId,target,reference,color?.id??null,color?.name??null,type.pieces_per_sqm,type.destination,type.clay])).id;
+    const saved=(await one(db,`INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,color_id,color_name,pieces_per_sqm,production_destination,production_clay,group_id,line_no)
+      VALUES($1,$2,'stock',$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,[typeId,target,reference,color?.id??null,color?.name??null,type.pieces_per_sqm,type.destination,type.clay,groupId,lineNo])).id;
     return snapshotOrder(db,saved,product);
   }
   const details = await orderProductionDetails(db, type.destination, body);
   const saved=(await one(db, `INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,
-    customer_pieces,allowance_percent,allowance_pieces,color_id,color_name,pieces_per_sqm,production_destination,production_clay)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
+    customer_pieces,allowance_percent,allowance_pieces,color_id,color_name,pieces_per_sqm,production_destination,production_clay,group_id,line_no)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
   [typeId, details.target, purpose, reference, details.customer, details.percent, details.allowance,
-    details.color?.id ?? null, details.color?.name ?? null, type.pieces_per_sqm,type.destination,type.clay])).id;
+    details.color?.id ?? null, details.color?.name ?? null, type.pieces_per_sqm,type.destination,type.clay,groupId,lineNo])).id;
   return snapshotOrder(db,saved,product);
+}
+
+function validateOrderItemsArray(items: unknown): Body[] {
+  if (!Array.isArray(items) || items.length < 1) fail('กรุณาระบุรายการสินค้าอย่างน้อย 1 รายการ');
+  if (items.length > 50) fail('เพิ่มได้สูงสุด 50 รายการต่อครั้ง');
+  return items.map((item, index) => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      fail(`รายการที่ ${index + 1}: ข้อมูลรายการไม่ถูกต้อง`);
+    }
+    return item as Body;
+  });
+}
+
+export async function createOrderGroup(db: Db, body: Body, actorId: number): Promise<{ groupId: number; orderIds: number[] }> {
+  const purpose = body.purpose;
+  if (purpose !== 'customer' && purpose !== 'stock') fail('กรุณาเลือกที่มาของใบสั่งผลิต');
+  const reference = purpose === 'customer'
+    ? pressingText(body.customer_reference, 'เลขอ้างอิงออเดอร์', true)
+    : pressingText(body.customer_reference, 'เลขอ้างอิงออเดอร์', false);
+  const note = orderNoteText(body.note);
+  const items = validateOrderItemsArray(body.items);
+
+  const groupRow = await one(
+    db,
+    `INSERT INTO pressing_order_groups(purpose,customer_reference,note,created_by)
+     VALUES($1,$2,$3,$4) RETURNING id`,
+    [purpose, reference, note, actorId],
+  );
+  const groupId = Number(groupRow.id);
+  const orderIds: number[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    try {
+      const orderId = await createOrder(
+        db,
+        { ...items[i], purpose, customer_reference: reference },
+        { groupId, lineNo: i + 1 },
+      );
+      orderIds.push(orderId);
+    } catch (cause) {
+      if (cause instanceof ApiError) {
+        fail(`รายการที่ ${i + 1}: ${cause.message}`, cause.status);
+      }
+      throw cause;
+    }
+  }
+  return { groupId, orderIds };
+}
+
+export async function addOrderGroupItems(db: Db, groupId: number, body: Body): Promise<{ groupId: number; orderIds: number[] }> {
+  const group = await one(
+    db,
+    'SELECT id, purpose, customer_reference FROM pressing_order_groups WHERE id=$1 FOR UPDATE',
+    [groupId],
+  );
+  if (!group) fail('ไม่พบใบสั่งผลิต', 404);
+  const items = validateOrderItemsArray(body.items);
+  const lineRow = await one(
+    db,
+    'SELECT coalesce(max(line_no), 0)::integer AS max_line FROM pressing_orders WHERE group_id=$1',
+    [groupId],
+  );
+  const startLine = Number(lineRow?.max_line ?? 0);
+  const orderIds: number[] = [];
+  for (let i = 0; i < items.length; i += 1) {
+    try {
+      const orderId = await createOrder(
+        db,
+        { ...items[i], purpose: group.purpose, customer_reference: group.customer_reference },
+        { groupId, lineNo: startLine + i + 1 },
+      );
+      orderIds.push(orderId);
+    } catch (cause) {
+      if (cause instanceof ApiError) {
+        fail(`รายการที่ ${i + 1}: ${cause.message}`, cause.status);
+      }
+      throw cause;
+    }
+  }
+  return { groupId, orderIds };
+}
+
+export async function updateOrderGroup(db: Db, groupId: number, body: Body): Promise<{
+  groupId: number;
+  previousReference: string | null;
+  customerReference: string | null;
+  previousNote: string | null;
+  note: string | null;
+}> {
+  const group = await one(
+    db,
+    'SELECT id, purpose, customer_reference, note FROM pressing_order_groups WHERE id=$1 FOR UPDATE',
+    [groupId],
+  );
+  if (!group) fail('ไม่พบใบสั่งผลิต', 404);
+  await all(db, 'SELECT id FROM pressing_orders WHERE group_id=$1 FOR UPDATE', [groupId]);
+
+  const nextNote = body.note === undefined ? (group.note as string | null) : orderNoteText(body.note);
+  const nextRef = body.customer_reference === undefined
+    ? (group.customer_reference as string | null)
+    : group.purpose === 'customer'
+      ? pressingText(body.customer_reference, 'เลขอ้างอิงออเดอร์', true)
+      : pressingText(body.customer_reference, 'เลขอ้างอิงออเดอร์', false);
+
+  const refChanged = nextRef !== (group.customer_reference ?? null);
+  if (refChanged) {
+    const usage = await one(
+      db,
+      `SELECT
+        EXISTS (SELECT 1 FROM pressing_entries e JOIN pressing_orders o ON o.id=e.order_id WHERE o.group_id=$1) AS has_entries,
+        EXISTS (SELECT 1 FROM pressing_issues i JOIN pressing_orders o ON o.id=i.order_id WHERE o.group_id=$1) AS has_issues`,
+      [groupId],
+    );
+    if (usage?.has_entries || usage?.has_issues) {
+      fail('แก้เลขอ้างอิงออเดอร์ไม่ได้ เพราะมีรายการในใบสั่งนี้เริ่มปั๊มหรือเบิกแล้ว', 409);
+    }
+  }
+
+  await db.query(
+    'UPDATE pressing_order_groups SET customer_reference=$1, note=$2 WHERE id=$3',
+    [nextRef, nextNote, groupId],
+  );
+  if (refChanged) {
+    await db.query(
+      'UPDATE pressing_orders SET customer_reference=$1 WHERE group_id=$2',
+      [nextRef, groupId],
+    );
+  }
+  return {
+    groupId,
+    previousReference: group.customer_reference as string | null,
+    customerReference: nextRef,
+    previousNote: group.note as string | null,
+    note: nextNote,
+  };
+}
+
+export async function removeOrderGroup(db: Db, groupId: number): Promise<string> {
+  const group = await one(
+    db,
+    'SELECT id, purpose, customer_reference FROM pressing_order_groups WHERE id=$1 FOR UPDATE',
+    [groupId],
+  );
+  if (!group) fail('ไม่พบใบสั่งผลิต', 404);
+  const childRows = await all(db, 'SELECT id FROM pressing_orders WHERE group_id=$1 FOR UPDATE', [groupId]);
+  const usage = await one(
+    db,
+    `SELECT
+      EXISTS (SELECT 1 FROM pressing_entries e JOIN pressing_orders o ON o.id=e.order_id WHERE o.group_id=$1) AS has_entries,
+      EXISTS (SELECT 1 FROM pressing_issues i JOIN pressing_orders o ON o.id=i.order_id WHERE o.group_id=$1) AS has_issues`,
+    [groupId],
+  );
+  if (usage?.has_entries && usage?.has_issues) {
+    fail('ลบทั้งใบสั่งไม่ได้ เพราะมีรายการปั๊มและรายการเบิกอ้างถึงแล้ว', 409);
+  }
+  if (usage?.has_entries) {
+    fail('ลบทั้งใบสั่งไม่ได้ เพราะมีรายการปั๊มอ้างถึงแล้ว', 409);
+  }
+  if (usage?.has_issues) {
+    fail('ลบทั้งใบสั่งไม่ได้ เพราะมีรายการเบิกอ้างถึงแล้ว', 409);
+  }
+  await db.query('DELETE FROM pressing_orders WHERE group_id=$1', [groupId]);
+  await db.query('DELETE FROM pressing_order_groups WHERE id=$1', [groupId]);
+  return [
+    `ชุดใบสั่งผลิต #G${groupId}`,
+    `${childRows.length} รายการ`,
+    ...(group.customer_reference ? [`ออเดอร์ ${group.customer_reference}`] : []),
+  ].join(' · ');
 }
 
 async function orderProductionDetails(db: Db, destination: string, body: Body) {
@@ -253,7 +605,7 @@ export async function updateOrderTarget(db: Db, id: number, body: Body) {
 }
 
 export async function removeOrder(db: Db, id: number): Promise<string> {
-  const order = await one(db, `SELECT o.type_id,o.target_pieces,o.customer_reference,
+  const order = await one(db, `SELECT o.group_id,o.type_id,o.target_pieces,o.customer_reference,
     t.width,t.length,t.clay,t.name
     FROM pressing_orders o JOIN pressing_types t ON t.id=o.type_id
     WHERE o.id=$1 FOR UPDATE OF o`, [id]);
@@ -265,6 +617,12 @@ export async function removeOrder(db: Db, id: number): Promise<string> {
   if (has_entries) fail('ลบไม่ได้ เพราะมีรายการปั๊มอ้างถึงใบนี้แล้ว', 409);
   if (has_issues) fail('ลบไม่ได้ เพราะมีรายการเบิกอ้างถึงใบนี้แล้ว', 409);
   await db.query('DELETE FROM pressing_orders WHERE id=$1', [id]);
+  if (order.group_id != null) {
+    await db.query(
+      'DELETE FROM pressing_order_groups WHERE id=$1 AND NOT EXISTS (SELECT 1 FROM pressing_orders WHERE group_id=$1)',
+      [order.group_id],
+    );
+  }
   const tile = `${order.width} × ${order.length} ดิน${order.clay}${order.name ? ` ${order.name}` : ''}`;
   return [`ใบสั่งผลิต #${id}`, `ประเภท #${order.type_id} ${tile}`, `${order.target_pieces} แผ่น`,
     ...(order.customer_reference ? [`ออเดอร์ ${order.customer_reference}`] : [])].join(' · ');
