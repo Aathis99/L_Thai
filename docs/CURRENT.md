@@ -1,6 +1,28 @@
 # สถานะงานล่าสุด
 
-อัปเดต: 7 ธันวาคม 2026
+อัปเดต: 8 ธันวาคม 2026
+
+## พัฒนาและทดสอบบน Docker QA แล้วบน branch `new_feature` — ใบสั่งผลิตหลายรายการ (`pressing_order_groups`) + นำเข้าตั้งค่าผลิตกระเบื้องแบบชุด (`74` ตั้งค่าแล้ว / `87` ข้ามข้อมูลไม่ครบ)
+
+- **1) ฟีเจอร์ใบสั่งผลิตหลายรายการ (`งานปั๊ม → ใบสั่งผลิต`) ตามข้อยุติ Q1–Q6, [GLOSSARY.md](../GLOSSARY.md) และ [ADR 0017](adr/0017-multi-item-production-orders.md):**
+  - **ฐานข้อมูล & หลังบ้าน (`apps/api/src/pressing/{schema,catalog,routes}.ts`, `apps/api/tests/{pressing-order-groups,pressing}.test.ts`):**
+    - เพิ่มตารางหัวเอกสาร `pressing_order_groups` (`id`, `purpose`, `customer_reference`, `note`, `created_by`, `created_at`) และเพิ่มคอลัมน์ `group_id` (nullable) + `line_no` + index บน `pressing_orders` คงความเข้ากันได้ย้อนหลัง 100% กับ 8 ตาราง FK, งานเตา (`order:<id>`), ใบ QC A4 (`LT-PD-S-01`), ติดตาข่าย, สต็อกสำเร็จ และผู้บริหาร
+    - เพิ่ม API ชุดใบสั่งผลิต `/api/pressing/order-groups` (`GET` แบ่งหน้าพร้อมรายการย่อยและสรุประดับใบสั่ง+รายการ, `POST` บันทึก 1–50 รายการใน Transaction เดียวพร้อม `request_id` idempotency และ rollback ทั้งชุดหากมีบรรทัดผิด, `POST /:id/items` เพิ่มรายการเข้าใบสั่งเดิม, `PUT /:id` แก้หมายเหตุได้ตลอดและแก้เลขอ้างอิงได้เมื่อยังไม่เริ่มปั๊ม/เบิก, `DELETE /:id` ลบทั้งชุดเมื่อยังไม่ถูกใช้) และให้ `DELETE /api/pressing/orders/:id` ลบหัวกลุ่มอัตโนมัติเมื่อลบรายการสุดท้ายออก
+  - **หน้าเว็บ (`apps/web/src/lib/pressing.ts`, `apps/web/src/components/pressing/{order-group-form,orders,panel}.tsx`, `apps/web/src/app/globals.css`, `apps/web/tests/pressing-order-groups.test.ts`):**
+    - สร้างหน้าต่าง **`OrderGroupForm`** สำหรับสร้างใบสั่งผลิต 1–50 รายการพร้อมกัน (และใช้เพิ่มรายการเข้าใบสั่งเดิม) แยกหัวใบสั่งกับรายการย่อยที่ห่อด้วย `React.memo`, มีปุ่ม **คัดลอกบรรทัด**, คำนวณยอดสั่งปั๊ม+ตร.ม. รายบรรทัดและสรุปยอดรวมทั้งใบใน `.modal-foot`, และแจ้งเตือนสีเหลืองเมื่อมี `(สินค้า/ดิน/สีดิน/สีเคลือบ)` ซ้ำในใบเดียวกัน (ไม่บล็อกตาย)
+    - ปรับแท็บ `ใบสั่งผลิต` ให้แสดงมุมมอง **`ตามใบสั่ง`** แบบการ์ดพับ/ขยายดูรายการย่อยเป็นค่าเริ่มต้น (พร้อมปุ่ม `ขยายทั้งหมด/พับทั้งหมด`, `เพิ่มรายการ`, `แก้หัวใบสั่ง`, `ลบทั้งใบ` และปุ่ม `บันทึกยอด`/`เปิด` รายบรรทัด) สลับเป็นมุมมอง **`รายรายการ`** ได้ตลอด, แสดงป้าย **`รายการที่ X/N`** บนบรรทัดในชุดหลายรายการ, และอัปเดต KPI strip แยกชัดระหว่างจำนวน `ใบ` กับจำนวน `รายการ` ค้างปั๊ม
+- **2) เครื่องมือนำเข้าตั้งค่าผลิตกระเบื้องแบบชุด (`npm run catalog:import-production-settings`) บน branch `new_feature`:**
+  - **หลังบ้าน & CLI (`apps/api/src/tile-catalog/{import-production-settings,import-production-settings-command}.ts`, `apps/api/tests/tile-production-settings-import.test.ts`, `apps/api/package.json`, `package.json`):**
+    - แปลงตาราง MarkItDown จากไฟล์ `D:\excel_งาน\เชคข้อมูลกระเบื้อง\เตรียมใส่ตั้งค่ากระเบื้อง.md` (161 แถว, แมปคอลัมน์ `จำนวนไม้ต่อแผ่น` เป็น `จำนวนแผ่นต่อไม้` / `pieces_per_rack` ตาม `GLOSSARY.md`) และแยกแยะรหัสสินค้าที่ซ้ำกันด้วย `ติดตาข่าย` (`mounting_type = 'mesh'`) และ `หนา 2 cm.` (`thickness_mm = 20`) อย่างแม่นยำ 100%
+    - สร้าง `แบบดินปั๊ม` (`tile_bodies`) แบบ 1:1 ต่อสินค้า (`<รหัส> · <ชื่อ>` และเติม `(ติดตาข่าย)` ให้ `#67 LT-F01` เพื่อไม่ชนกับ `#48`) โดยเรียกใช้ `saveProductProduction` ตัวเดิมภายใต้ transaction เดียว, บังคับ `--confirm-db <ชื่อฐาน>`, บันทึก `audit` (`นำเข้าตั้งค่าผลิตกระเบื้องแบบชุด`), คงรายการเดิมที่ค่าตรงกัน (`#1 LT-411`) และไม่แตะ `pressing_types` เดิม `#6/#7` ที่ไม่ได้ผูก `body_id`
+    - กำหนดค่าเริ่มต้นอัตโนมัติ `วันพัก = 0 วัน`, `ปลายทางเบิก = ชุบ/เคลือบสี (color)` และข้าม 87 รายการที่ขีด `-` ไว้
+- สำรองฐานหลักสดและเปิดชุด Docker QA แยกแล้ว (ไม่แตะระบบหลัก `lthai-docker` หรือฐานหลัก `lthai`):
+  - **ไฟล์สำรองฐานหลัก:** `data/backups/tile-prod-settings-qa-20261208-102657-973/lthai.dump` (`5,363,393` bytes, `537` archive lines, SHA-256 `430839D5F4305EE8099773A427F74F041B53DC8873947D462732F6AA3E88E185`)
+  - **ชุด Docker QA แยก (`lthai-prod-set-qa`):** รันจาก `.qa/tile-prod-settings/compose.qa.yaml` + `.qa/tile-prod-settings/.env.qa` (พอร์ต `3191`/`5491`, ฐาน `lthai_prod_set_qa`, บัญชี QA ชั่วคราวเก็บนอก Git ที่ `.qa/tile-prod-settings/qa-account.txt`: `qa_prod_set`)
+  - **สถานะฐาน QA (`lthai_prod_set_qa`):** มีตาราง `pressing_order_groups` พร้อมใช้งาน, นำเข้าตั้งค่าผลิตแล้ว `74` สินค้า (`สร้างใหม่ 73 + คงเดิม 1`, ข้ามไม่ครบ `87`, รูปภาพครบ `72`, `order_groups = 0`, `order_lines = 0` พร้อมให้ผู้ใช้ทดสอบเปิดใบสั่งจริง), `GET http://127.0.0.1:3191/api/health` ตอบ `{"ok":true,"database":"postgresql"}` และ `/api/pressing/order-groups` ปฏิเสธผู้ไม่เข้าสู่ระบบ `401`
+  - **ยืนยันฐานหลัก `lthai` คงเดิม 100%:** `groups_table=NULL`, `products=161`, `configured_products=1`, `bodies=1`, `images=72`, `orders=0`, `users=2`, `qa_users=0`, `max_audit_id=275`
+- **ผลตรวจสด:** `npm run check` (`0 errors`), `npm run build` (`@lthai/api` + `@lthai/web` ผ่าน `0 errors`), `npm run test:legacy` (**14/14 PASS**), `@lthai/api` (**219/219 non-skipped PASS** บน `lthai_prod_set_qa` รวมถึง `pressing-order-groups.test.ts`, `pressing.test.ts` 26/26, `tile-production-settings-import.test.ts` 4/4 และ `kiln-prototype-store.test.ts` 4/4, ข้าม 9 opt-in เดิม), `@lthai/web` (**183/183 PASS** รวม `pressing-order-groups.test.ts` และ 24h static guard), และ Docker QA (`qa-pg`, `qa-api`, `qa-web`) rebuild ผ่านและ healthy ครบทั้ง 3 คอนเทนเนอร์
+- **ขั้นถัดไป:** รอผู้ใช้ทดลองใช้งานทั้ง **74 ค่าตั้งค่าผลิตกระเบื้อง** และ **ฟีเจอร์ใบสั่งผลิตหลายรายการ** บนชุด QA ที่ **`http://127.0.0.1:3191`** (`งานปั๊ม → ใบสั่งผลิต`) แล้วแจ้งจุดปรับเพิ่มเติมหรือยืนยันก่อนสำรองฐานหลักอีกรอบ → commit/merge `new_feature` เข้า `main` → rebuild `lthai-docker` (`3001`) + รัน `npm run catalog:import-production-settings -- --apply --confirm-db lthai` (ไม่ restore ฐาน QA ทับ) → ลบชุด QA `lthai-prod-set-qa`
 
 ## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — รูปภาพหน้าตากระเบื้อง (WebP ≤ 256 KiB) และนำเข้าชุดภาพจริง 72 สินค้าใน `ข้อมูลหลัก → หมวดหมู่ → ทะเบียนกระเบื้อง`
 

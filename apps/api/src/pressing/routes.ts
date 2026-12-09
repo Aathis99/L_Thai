@@ -2,7 +2,10 @@ import type { Request, Response } from 'express';
 import { finishingRequest } from '../finishing/requests.js';
 import { fail } from '../auth.js';
 import { all, audit, type Db } from '../database.js';
-import { createOrder, listOrders, listOrdersPaged, listTypes, listWorkers, removeOrder, removeType, saveType, updateOrderTarget } from './catalog.js';
+import {
+  addOrderGroupItems, createOrder, createOrderGroup, listOrderGroupsPaged, listOrders, listOrdersPaged,
+  listTypes, listWorkers, removeOrder, removeOrderGroup, removeType, saveType, updateOrderGroup, updateOrderTarget,
+} from './catalog.js';
 import {
   adjustEntry, confirmOpeningReady, editEntry, listEntries, listEntriesPaged, listEntryAdjustments, listIssueReversals,
   listIssues, listIssuesPaged, listStock, listStockPaged, recordEntry, recordIssue, recordOpening, releaseSurplus, reverseIssue,
@@ -123,6 +126,88 @@ export async function handlePressingRoute(req: Request, res: Response, access: P
   const resultsMatch = req.path.match(/^\/pressing\/kiln-jobs\/([^/]+)\/results$/);
   if ((method === 'GET' || method === 'POST') && (req.path === '/pressing/kiln-jobs' || resultsMatch)) {
     fail('ยกเลิกหน้าผลคัดเดิมแล้ว กรุณาใช้งานชุบ เตา และ QC', 410);
+  }
+
+  if (method === 'GET' && req.path === '/pressing/order-groups') {
+    access.require('pressing.read');
+    res.json(await listOrderGroupsPaged(access.db, req.query));
+    return true;
+  }
+  if (method === 'POST' && req.path === '/pressing/order-groups') {
+    const result = await access.mutate('pressing.manage', async (db, actor) => {
+      const save = async () => {
+        const created = await createOrderGroup(db, body, actor.id);
+        await audit(
+          db,
+          actor.username,
+          'เพิ่มใบสั่งผลิตแบบชุด',
+          `ชุด #G${created.groupId} (${created.orderIds.length} รายการ: ${created.orderIds.map((id) => `#${id}`).join(', ')})`,
+        );
+        return created.groupId;
+      };
+      const { request_id, ...payload } = body;
+      const groupId = request_id === undefined
+        ? await save()
+        : await finishingRequest(db, 'create-order-group', body, payload, save);
+      const orderRows = await all(db, 'SELECT id FROM pressing_orders WHERE group_id=$1 ORDER BY line_no ASC, id ASC', [groupId]);
+      return { id: groupId, order_ids: orderRows.map((row) => Number(row.id)) };
+    });
+    res.status(201).json(result);
+    return true;
+  }
+  const groupItemsMatch = req.path.match(/^\/pressing\/order-groups\/([^/]+)\/items$/);
+  if (method === 'POST' && groupItemsMatch) {
+    const groupId = routeId(groupItemsMatch[1]);
+    const result = await access.mutate('pressing.manage', async (db, actor) => {
+      const save = async () => {
+        const added = await addOrderGroupItems(db, groupId, body);
+        await audit(
+          db,
+          actor.username,
+          'เพิ่มรายการในใบสั่งผลิต',
+          `ชุด #G${groupId} (+${added.orderIds.length} รายการ: ${added.orderIds.map((id) => `#${id}`).join(', ')})`,
+        );
+        return groupId;
+      };
+      const { request_id, ...payload } = body;
+      await (request_id === undefined
+        ? save()
+        : finishingRequest(db, `add-order-group-items:${groupId}`, body, payload, save));
+      const orderRows = await all(db, 'SELECT id FROM pressing_orders WHERE group_id=$1 ORDER BY line_no ASC, id ASC', [groupId]);
+      return { id: groupId, order_ids: orderRows.map((row) => Number(row.id)) };
+    });
+    res.status(201).json(result);
+    return true;
+  }
+  const groupMatch = req.path.match(/^\/pressing\/order-groups\/([^/]+)$/);
+  if (method === 'PUT' && groupMatch) {
+    const groupId = routeId(groupMatch[1]);
+    await access.mutate('pressing.manage', async (db, actor) => {
+      const updated = await updateOrderGroup(db, groupId, body);
+      const parts: string[] = [`ชุด #G${groupId}`];
+      if (updated.previousReference !== updated.customerReference) {
+        parts.push(`เลขอ้างอิง ${updated.previousReference ?? '-'} → ${updated.customerReference ?? '-'}`);
+      }
+      if (updated.previousNote !== updated.note) {
+        parts.push('แก้ไขหมายเหตุ');
+      }
+      if (parts.length > 1) {
+        await audit(db, actor.username, 'แก้ไขหัวใบสั่งผลิต', parts.join(' · '));
+      }
+      return groupId;
+    });
+    res.json({ id: groupId });
+    return true;
+  }
+  if (method === 'DELETE' && groupMatch) {
+    const groupId = routeId(groupMatch[1]);
+    await access.mutate('pressing.manage', async (db, actor) => {
+      const target = await removeOrderGroup(db, groupId);
+      await audit(db, actor.username, 'ลบใบสั่งผลิตทั้งชุด', target);
+      return groupId;
+    });
+    res.json({ id: groupId });
+    return true;
   }
 
   const match = req.path.match(/^\/pressing\/(types|orders|workers)(?:\/([^/]+))?$/);

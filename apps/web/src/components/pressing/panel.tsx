@@ -4,7 +4,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { splitAlertCopy } from "../../lib/alerts";
 import { InlineAlert } from "../alert/inline-alert";
 import { useAlert } from "../alert/provider";
-import { count, pressingKpi, type PressingData } from "../../lib/pressing";
+import { count, pressingKpi, type OrdersSummary, type PressingData } from "../../lib/pressing";
 import type { CatalogState } from "../../lib/tile-catalog";
 import type { Api, SessionUser } from "../../lib/types";
 import Inventory from "./inventory";
@@ -16,15 +16,6 @@ const sections = [
   { id: "orders", label: "ใบสั่งผลิต" },
   { id: "production", label: "บันทึกยอด" },
 ] as const;
-
-type OrdersSummary = {
-  totalOrders: number;
-  shortOrders: number;
-  completeOrders: number;
-  overOrders: number;
-  totalTargetPieces: number;
-  totalPressedPieces: number;
-};
 
 type EntriesSummary = {
   totalEntries: number;
@@ -43,8 +34,10 @@ function PressingKpiStrip({
   entriesSummary: EntriesSummary | null;
 }) {
   const fallback = pressingKpi(data.orders, data.entries);
-  const incompleteOrders = ordersSummary ? ordersSummary.shortOrders : fallback.incompleteOrders;
-  const totalOrders = ordersSummary ? ordersSummary.totalOrders : fallback.totalOrders;
+  const incompleteLines = ordersSummary ? ordersSummary.shortOrders : fallback.incompleteOrders;
+  const incompleteGroups = ordersSummary?.shortGroups ?? incompleteLines;
+  const totalLines = ordersSummary ? ordersSummary.totalOrders : fallback.totalOrders;
+  const totalGroups = ordersSummary?.totalGroups ?? totalLines;
   const totalShortPieces = ordersSummary
     ? Math.max(0, ordersSummary.totalTargetPieces - ordersSummary.totalPressedPieces)
     : fallback.totalShortPieces;
@@ -57,12 +50,12 @@ function PressingKpiStrip({
         <div>
           <div className="clay-kpi-label">ใบสั่งที่ยังไม่ครบยอด</div>
           <div className="clay-kpi-value">
-            {count(incompleteOrders)}
+            {count(incompleteGroups)}
             <span className="clay-kpi-unit">ใบ</span>
           </div>
-          <div className={`clay-kpi-sub${incompleteOrders > 0 ? " warn" : ""}`}>
-            {incompleteOrders > 0
-              ? `ยอดขาดรวม ${count(totalShortPieces)} แผ่น`
+          <div className={`clay-kpi-sub${incompleteLines > 0 ? " warn" : ""}`}>
+            {incompleteLines > 0
+              ? `ค้างปั๊ม ${count(incompleteLines)} รายการ · ยอดขาดรวม ${count(totalShortPieces)} แผ่น`
               : "ครบตามสั่งทุกใบแล้ว"}
           </div>
         </div>
@@ -96,12 +89,12 @@ function PressingKpiStrip({
         <div>
           <div className="clay-kpi-label">ใบสั่งผลิตทั้งหมด</div>
           <div className="clay-kpi-value">
-            {count(totalOrders)}
+            {count(totalGroups)}
             <span className="clay-kpi-unit">ใบ</span>
           </div>
           <div className="clay-kpi-sub">
             {ordersSummary
-              ? `ครบแล้ว ${count(ordersSummary.completeOrders)} · เกินยอด ${count(ordersSummary.overOrders)}`
+              ? `รวม ${count(totalLines)} รายการ · ครบแล้ว ${count(ordersSummary.completeOrders)} · เกินยอด ${count(ordersSummary.overOrders)}`
               : `ออเดอร์ลูกค้า ${count(fallback.customerOrders)} · เก็บสต็อก ${count(fallback.stockOrders)}`}
           </div>
         </div>
@@ -230,6 +223,7 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
             actions={actions}
             reloadNonce={reloadNonce}
             totalOrdersHint={ordersSummary?.totalOrders ?? data.orders.length}
+            totalGroupsHint={ordersSummary?.totalGroups ?? 0}
             onQuickRecord={(orderId) => setQuickRecordOrderId(orderId)}
           />
         ) : (

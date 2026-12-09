@@ -21,6 +21,11 @@ export interface TileType {
 
 export interface ProductionOrder {
   id: number;
+  group_id?: number | null;
+  line_no?: number | null;
+  group_line_count?: number;
+  group_note?: string | null;
+  group_created_at?: string | null;
   type_id: number;
   purpose: "customer" | "stock";
   customer_reference: string | null;
@@ -140,6 +145,57 @@ export interface IssueReversal {
   }[];
 }
 
+export interface OrdersSummary {
+  totalOrders: number;
+  shortOrders: number;
+  completeOrders: number;
+  overOrders: number;
+  totalTargetPieces: number;
+  totalPressedPieces: number;
+  totalGroups?: number;
+  shortGroups?: number;
+  completeGroups?: number;
+  overGroups?: number;
+}
+
+export interface ProductionOrderGroup {
+  group_key: number;
+  group_id: number | null;
+  purpose: "customer" | "stock";
+  customer_reference: string | null;
+  note: string | null;
+  created_at: string | null;
+  latest_order_id: number;
+  line_count: number;
+  short_lines: number;
+  complete_lines: number;
+  over_lines: number;
+  completed_lines: number;
+  total_target_pieces: number;
+  total_pressed_pieces: number;
+  total_short_pieces: number;
+  total_over_pieces: number;
+  total_target_sqm: number | null;
+  has_entries: boolean;
+  has_issues: boolean;
+  has_mesh: boolean;
+  can_delete: boolean;
+  can_edit_reference: boolean;
+  lines: ProductionOrder[];
+}
+
+export interface OrderLineDraft {
+  key: string;
+  stockKind: "product" | "preform";
+  productId: string;
+  typeId: string;
+  clayTypeId: string;
+  clayColorId: string;
+  colorId: string;
+  quantity: string;
+  allowancePercent: string;
+}
+
 export interface PressingData {
   catalog?: CatalogState;
   colors: { id: number; name: string }[];
@@ -187,8 +243,79 @@ export function tileName(types: readonly TileType[], id: number): string {
   return tile.name ? `${tile.name} · ${description}` : description;
 }
 
+export function orderLineBadge(order: Pick<ProductionOrder, "line_no" | "group_line_count">): string {
+  if ((order.group_line_count ?? 1) > 1 && order.line_no != null) {
+    return `รายการที่ ${order.line_no}/${order.group_line_count}`;
+  }
+  return "";
+}
+
 export function orderName(order: ProductionOrder): string {
-  return `ใบสั่ง #${order.id} · ${order.customer_reference ?? orderPurposes[order.purpose]}`;
+  const line = orderLineBadge(order);
+  const base = `ใบสั่ง #${order.id} · ${order.customer_reference ?? orderPurposes[order.purpose]}`;
+  return line ? `${base} · ${line}` : base;
+}
+
+export function orderGroupTitle(group: Pick<ProductionOrderGroup, "group_id" | "purpose" | "customer_reference" | "lines">): string {
+  if (group.group_id != null) {
+    return `ใบสั่ง #G${group.group_id} · ${group.customer_reference ?? orderPurposes[group.purpose]}`;
+  }
+  const first = group.lines[0];
+  return first ? orderName(first) : orderPurposes[group.purpose];
+}
+
+export function orderGroupProgressStatus(group: Pick<ProductionOrderGroup, "short_lines" | "over_lines">): OrderProgressStatus {
+  if (group.short_lines > 0) return "short";
+  if (group.over_lines > 0) return "over";
+  return "complete";
+}
+
+export function createEmptyLineDraft(key: string, defaultStockKind: "product" | "preform" = "product"): OrderLineDraft {
+  return {
+    key,
+    stockKind: defaultStockKind,
+    productId: "",
+    typeId: "",
+    clayTypeId: "",
+    clayColorId: "",
+    colorId: "",
+    quantity: "",
+    allowancePercent: "10",
+  };
+}
+
+export function duplicateLineDraft(source: OrderLineDraft, nextKey: string): OrderLineDraft {
+  return {
+    ...source,
+    key: nextKey,
+  };
+}
+
+export function findDuplicateDraftLines(
+  drafts: readonly OrderLineDraft[],
+  purpose: "customer" | "stock",
+): Set<number> {
+  const seen = new Map<string, number[]>();
+  for (let i = 0; i < drafts.length; i += 1) {
+    const line = drafts[i];
+    const isPreform = purpose === "stock" && line.stockKind === "preform";
+    const key = isPreform
+      ? (line.typeId ? `preform|${line.typeId}|${line.colorId}` : "")
+      : (line.productId && line.clayTypeId
+          ? `product|${line.productId}|${line.clayTypeId}|${line.clayColorId}|${line.colorId}`
+          : "");
+    if (!key) continue;
+    const list = seen.get(key);
+    if (list) list.push(i);
+    else seen.set(key, [i]);
+  }
+  const duplicates = new Set<number>();
+  for (const indices of seen.values()) {
+    if (indices.length > 1) {
+      for (const index of indices) duplicates.add(index);
+    }
+  }
+  return duplicates;
 }
 
 export function workerName(data: PressingData, id: number): string {

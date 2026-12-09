@@ -4,25 +4,41 @@ import {
   destinations,
   formInteger,
   formText,
+  orderGroupProgressStatus,
+  orderGroupTitle,
+  orderLineBadge,
   orderName,
   orderProgressLabels,
   orderProgressStatus,
   orderPurposes,
   tileName,
+  timestamp,
   type OrderProgressStatus,
   type PressingData,
   type ProductionOrder,
+  type ProductionOrderGroup,
   type TileType,
 } from "../../lib/pressing";
 import { useDebouncedValue } from "../../lib/pagination";
-import { catalogOrderSelection, isBodyProductionReady, productLabel, productProfiles, profileLabel, readyProductionProfiles, sizeUnits, type CatalogState } from "../../lib/tile-catalog";
+import {
+  isBodyProductionReady,
+  readyProductionProfiles,
+  sizeUnits,
+} from "../../lib/tile-catalog";
 import { groupProfilesByBody, indexBodiesById } from "../../lib/tile-catalog-view";
 import { Field } from "../fields";
 import { PaginationBar } from "../ui/pagination";
+import OrderGroupForm from "./order-group-form";
 import { Choice, Facts, FormDialog, Modal, Section, type PressingActions } from "./shared";
-import ProductPicker from "./product-picker";
 
-type Editor = { kind: "order" } | { kind: "target" | "delete" | "prepare"; order: ProductionOrder };
+type ViewMode = "grouped" | "flat";
+
+type Editor =
+  | { kind: "create-group" }
+  | { kind: "append-group"; group: ProductionOrderGroup }
+  | { kind: "edit-group"; group: ProductionOrderGroup }
+  | { kind: "delete-group"; group: ProductionOrderGroup }
+  | { kind: "target" | "delete" | "prepare"; order: ProductionOrder };
 
 function orderReferences(order: ProductionOrder) {
   return [order.has_entries && "รายการปั๊ม", order.has_issues && "รายการเบิก"].filter(Boolean).join("และ");
@@ -45,8 +61,7 @@ function orderGeometryText(order: ProductionOrder) {
   ].filter(Boolean).join(" · ");
 }
 
-function OrderStatusPill({ order }: { order: ProductionOrder }) {
-  const status = orderProgressStatus(order);
+function StatusPill({ status }: { status: OrderProgressStatus }) {
   const tone = status === "short" ? "draft" : status === "complete" ? "confirmed" : "neutral";
   return (
     <span className={`status-pill ${tone}`}>
@@ -56,10 +71,38 @@ function OrderStatusPill({ order }: { order: ProductionOrder }) {
   );
 }
 
-function formatDiff(order: ProductionOrder) {
+function formatDiff(order: Pick<ProductionOrder, "short_pieces" | "over_pieces">) {
   if (order.short_pieces > 0) return `ขาด ${count(order.short_pieces)}`;
   if (order.over_pieces > 0) return `เกิน +${count(order.over_pieces)}`;
   return "0";
+}
+
+function ChevronIcon({ open }: { open: boolean }) {
+  return (
+    <svg
+      className={`order-group-chevron${open ? " is-open" : ""}`}
+      width="18"
+      height="18"
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2.2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <path d="m9 18 6-6-6-6" />
+    </svg>
+  );
+}
+
+function PlusIcon() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M12 5v14" />
+      <path d="M5 12h14" />
+    </svg>
+  );
 }
 
 export default function Orders({
@@ -67,14 +110,17 @@ export default function Orders({
   actions,
   reloadNonce = 0,
   totalOrdersHint = 0,
+  totalGroupsHint = 0,
   onQuickRecord,
 }: {
   data: PressingData;
   actions: PressingActions;
   reloadNonce?: number;
   totalOrdersHint?: number;
+  totalGroupsHint?: number;
   onQuickRecord?: (orderId: number) => void;
 }) {
+  const [viewMode, setViewMode] = useState<ViewMode>("grouped");
   const [editor, setEditor] = useState<Editor | null>(null);
   const [detailId, setDetailId] = useState<number | null>(null);
   const [search, setSearch] = useState("");
@@ -82,14 +128,16 @@ export default function Orders({
   const [purposeFilter, setPurposeFilter] = useState<"" | "customer" | "stock">("");
   const [statusFilter, setStatusFilter] = useState<"" | OrderProgressStatus>("short");
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
-  const [rows, setRows] = useState<ProductionOrder[]>(data.orders.slice(0, 25));
+  const [pageSize, setPageSize] = useState(15);
+  const [groups, setGroups] = useState<ProductionOrderGroup[]>([]);
+  const [flatRows, setFlatRows] = useState<ProductionOrder[]>(data.orders.slice(0, 25));
   const [total, setTotal] = useState(data.orders.length);
   const [loadingPage, setLoadingPage] = useState(false);
+  const [expandedKeys, setExpandedKeys] = useState<Set<number>>(() => new Set());
 
   useEffect(() => {
     setPage(1);
-  }, [debouncedSearch, purposeFilter, statusFilter, pageSize]);
+  }, [debouncedSearch, purposeFilter, statusFilter, pageSize, viewMode]);
 
   useEffect(() => {
     let active = true;
@@ -101,60 +149,129 @@ export default function Orders({
     if (statusFilter) params.set("status", statusFilter);
     if (purposeFilter) params.set("purpose", purposeFilter);
     if (debouncedSearch.trim()) params.set("q", debouncedSearch.trim());
-    actions.api<{ items: ProductionOrder[]; total: number }>(`/pressing/orders?${params.toString()}`)
-      .then((res) => {
-        if (!active) return;
-        setRows(res.items);
-        setTotal(res.total);
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (active) setLoadingPage(false);
-      });
-    return () => { active = false; };
-  }, [actions.api, page, pageSize, statusFilter, purposeFilter, debouncedSearch, reloadNonce]);
+
+    if (viewMode === "grouped") {
+      actions
+        .api<{ items: ProductionOrderGroup[]; total: number }>(`/pressing/order-groups?${params.toString()}`)
+        .then((res) => {
+          if (!active) return;
+          setGroups(res.items);
+          setTotal(res.total);
+          setExpandedKeys((prev) => {
+            if (prev.size > 0 || res.items.length === 0) return prev;
+            // Expand the first group by default so users immediately see multi-item lines
+            return new Set([res.items[0].group_key]);
+          });
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setLoadingPage(false);
+        });
+    } else {
+      actions
+        .api<{ items: ProductionOrder[]; total: number }>(`/pressing/orders?${params.toString()}`)
+        .then((res) => {
+          if (!active) return;
+          setFlatRows(res.items);
+          setTotal(res.total);
+        })
+        .catch(() => {})
+        .finally(() => {
+          if (active) setLoadingPage(false);
+        });
+    }
+    return () => {
+      active = false;
+    };
+  }, [actions.api, page, pageSize, statusFilter, purposeFilter, debouncedSearch, reloadNonce, viewMode]);
 
   const manage = actions.can("pressing.manage");
   const prepare = actions.can("finishing.read") && actions.can("finishing.prepare");
   const canRecord = actions.can("pressing.record");
-  const activeTypes = data.types.filter((tile) => tile.active);
-  const activeTypeIds = new Set(activeTypes.map((tile) => tile.id));
+  const activeTypes = useMemo(() => data.types.filter((tile) => tile.active), [data.types]);
+  const activeTypeIds = useMemo(() => new Set(activeTypes.map((tile) => tile.id)), [activeTypes]);
   const catalogBodiesById = useMemo(() => indexBodiesById(data.catalog?.bodies ?? []), [data.catalog?.bodies]);
   const { readyByBody: catalogReadyByBody } = useMemo(
     () => groupProfilesByBody(data.catalog?.profiles ?? []),
     [data.catalog?.profiles],
   );
   const readyProducts = useMemo(
-    () => (data.catalog?.products ?? []).filter((product) =>
-      product.active
-      && product.body_id != null
-      && (isBodyProductionReady(catalogBodiesById.get(product.body_id))
-        || (catalogReadyByBody.get(product.body_id)?.length ?? 0) > 0)),
+    () =>
+      (data.catalog?.products ?? []).filter(
+        (product) =>
+          product.active &&
+          product.body_id != null &&
+          (isBodyProductionReady(catalogBodiesById.get(product.body_id)) ||
+            (catalogReadyByBody.get(product.body_id)?.length ?? 0) > 0),
+      ),
     [catalogBodiesById, catalogReadyByBody, data.catalog?.products],
   );
-  const readyProfiles = readyProductionProfiles(data.catalog?.profiles ?? activeTypes);
+  const readyProfiles = useMemo(
+    () => readyProductionProfiles(data.catalog?.profiles ?? activeTypes),
+    [activeTypes, data.catalog?.profiles],
+  );
 
-  const filtered = rows;
-  const overallOrdersCount = Math.max(totalOrdersHint, total, data.orders.length);
+  const allLoadedOrders = useMemo(() => {
+    const map = new Map<number, ProductionOrder>();
+    for (const order of data.orders) map.set(order.id, order);
+    for (const order of flatRows) map.set(order.id, order);
+    for (const group of groups) {
+      for (const line of group.lines) map.set(line.id, line);
+    }
+    return map;
+  }, [data.orders, flatRows, groups]);
+
+  const overallOrdersCount = Math.max(totalOrdersHint, data.orders.length, viewMode === "flat" ? total : 0);
+  const overallGroupsCount = Math.max(totalGroupsHint, viewMode === "grouped" ? total : 0, overallOrdersCount > 0 ? 1 : 0);
   const hasFilters = Boolean(search.trim() || purposeFilter || statusFilter);
-  const detailOrder = detailId === null ? null : rows.find((order) => order.id === detailId) ?? data.orders.find((order) => order.id === detailId) ?? null;
+  const detailOrder = detailId === null ? null : allLoadedOrders.get(detailId) ?? null;
 
   const dialog = { api: actions.api, onSaved: actions.onSaved, onClose: () => setEditor(null) };
-  const deleting = editor?.kind === "delete" && editor.order;
-  const currentOrder = deleting && (rows.find((order) => order.id === deleting.id) ?? data.orders.find((order) => order.id === deleting.id));
+  const deleting = editor?.kind === "delete" ? editor.order : null;
+  const currentOrder = deleting ? allLoadedOrders.get(deleting.id) ?? null : null;
   const displayedOrder = currentOrder || deleting;
 
   const canQuickRecordOrder = (order: ProductionOrder) =>
     Boolean(onQuickRecord && canRecord && data.workers.length > 0 && activeTypeIds.has(order.type_id));
 
+  const toggleGroup = (key: number) => {
+    setExpandedKeys((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  };
+
+  const allExpanded = groups.length > 0 && groups.every((g) => expandedKeys.has(g.group_key));
+  const toggleAllGroups = () => {
+    if (allExpanded) {
+      setExpandedKeys(new Set());
+    } else {
+      setExpandedKeys(new Set(groups.map((g) => g.group_key)));
+    }
+  };
+
+  const sectionTitle = overallOrdersCount
+    ? viewMode === "grouped"
+      ? `ใบสั่งผลิต (${count(total)} ใบตามเงื่อนไข · ทั้งหมด ${count(overallGroupsCount)} ใบ / ${count(overallOrdersCount)} รายการ)`
+      : `รายการใบสั่งผลิต (${count(total)} รายการตามเงื่อนไข · ทั้งหมด ${count(overallOrdersCount)} รายการ)`
+    : "ใบสั่งผลิต";
+
+  const switchViewMode = (nextMode: ViewMode) => {
+    if (nextMode === viewMode) return;
+    setViewMode(nextMode);
+    setPageSize(nextMode === "grouped" ? 15 : 25);
+  };
+
   return (
     <>
-      {overallOrdersCount > 0 && (
+      {overallOrdersCount > 0 ? (
         <Section title="ค้นหาและตัวกรอง">
           <div className="clay-filters">
             <div className="clay-filter-search">
               <Field
-                label="เลขอ้างอิง / รหัสสินค้า / ชื่อสินค้า"
+                label="เลขอ้างอิง / หมายเหตุ / รหัสสินค้า / ชื่อสินค้า"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -184,37 +301,277 @@ export default function Orders({
             </label>
           </div>
         </Section>
-      )}
+      ) : null}
 
       <Section
-        title={overallOrdersCount ? `ใบสั่งผลิต (${count(total)} ใบตามเงื่อนไข · ทั้งหมด ${count(overallOrdersCount)} ใบ)` : "ใบสั่งผลิต"}
-        action={manage && (
-          <button className="button primary" onClick={() => setEditor({ kind: "order" })}>
-            ＋ เพิ่มใบสั่งผลิต
-          </button>
-        )}
+        title={sectionTitle}
+        action={
+          <div className="order-section-controls">
+            {overallOrdersCount > 0 ? (
+              <div className="view-segmented" role="group" aria-label="มุมมองใบสั่งผลิต">
+                <button
+                  type="button"
+                  className={`view-seg-btn${viewMode === "grouped" ? " is-active" : ""}`}
+                  aria-pressed={viewMode === "grouped"}
+                  onClick={() => switchViewMode("grouped")}
+                >
+                  ตามใบสั่ง
+                </button>
+                <button
+                  type="button"
+                  className={`view-seg-btn${viewMode === "flat" ? " is-active" : ""}`}
+                  aria-pressed={viewMode === "flat"}
+                  onClick={() => switchViewMode("flat")}
+                >
+                  รายรายการ
+                </button>
+              </div>
+            ) : null}
+            {viewMode === "grouped" && groups.length > 1 ? (
+              <button type="button" className="button secondary" onClick={toggleAllGroups}>
+                {allExpanded ? "พับทั้งหมด" : "ขยายทั้งหมด"}
+              </button>
+            ) : null}
+            {manage ? (
+              <button
+                type="button"
+                className="button primary order-add-btn"
+                onClick={() => setEditor({ kind: "create-group" })}
+              >
+                <PlusIcon />
+                เพิ่มใบสั่งผลิต
+              </button>
+            ) : null}
+          </div>
+        }
       >
-        {manage && !readyProducts.length && (
+        {manage && !readyProducts.length ? (
           <p className="helper">
             {readyProfiles.length
               ? "สั่งปั๊มดินพื้นเก็บสต็อกได้จากประเภทผลิตที่พร้อม สำหรับออเดอร์สินค้าให้ยืนยันแบบดินปั๊มและค่าผลิตในทะเบียนก่อน"
-              : "ตรวจยืนยันแบบดินปั๊มและค่าผลิตรายดินที่เมนูหมวดหมู่ → ทะเบียนกระเบื้องก่อนเปิดใบสั่งผลิต"}
+              : "ตรวจยืนยันแบบดินปั๊มและค่าผลิตที่เมนูหมวดหมู่ → ทะเบียนกระเบื้องก่อนเปิดใบสั่งผลิต"}
           </p>
-        )}
+        ) : null}
 
         {!overallOrdersCount ? (
           <div className="pressing-empty">
-            <p>ยังไม่มีใบสั่งผลิต — เริ่มต้นด้วยการเพิ่มใบสั่งผลิตใบแรกเพื่อเปิดงานปั๊ม</p>
-            {manage && (
-              <button className="button primary" onClick={() => setEditor({ kind: "order" })}>
-                ＋ เพิ่มใบสั่งผลิตใบแรก
+            <p>ยังไม่มีใบสั่งผลิต — เริ่มต้นด้วยการเพิ่มใบสั่งผลิตใบแรก (รองรับสั่งได้หลายรายการในใบเดียว)</p>
+            {manage ? (
+              <button
+                type="button"
+                className="button primary order-add-btn"
+                onClick={() => setEditor({ kind: "create-group" })}
+              >
+                <PlusIcon />
+                เพิ่มใบสั่งผลิตใบแรก
               </button>
-            )}
+            ) : null}
           </div>
-        ) : !filtered.length && !loadingPage ? (
+        ) : viewMode === "grouped" ? (
+          !groups.length && !loadingPage ? (
+            <div className="pressing-empty">
+              <p>{statusFilter === "short" && !search.trim() ? "ไม่มีใบสั่งผลิตค้างในขณะนี้" : "ไม่พบใบสั่งผลิตตามตัวกรอง"}</p>
+              {hasFilters ? (
+                <button
+                  type="button"
+                  className="button secondary"
+                  onClick={() => {
+                    setSearch("");
+                    setPurposeFilter("");
+                    setStatusFilter("");
+                  }}
+                >
+                  แสดงทั้งหมด
+                </button>
+              ) : null}
+            </div>
+          ) : (
+            <>
+              <div className="order-group-list">
+                {groups.map((group) => {
+                  const isOpen = expandedKeys.has(group.group_key);
+                  const groupStatus = orderGroupProgressStatus(group);
+                  const pct = group.total_target_pieces > 0
+                    ? Math.min(100, Math.round((group.total_pressed_pieces / group.total_target_pieces) * 100))
+                    : 0;
+                  const bodyId = `order-group-panel-${group.group_key}`;
+                  return (
+                    <article key={group.group_key} className={`order-group-card${isOpen ? " is-open" : ""}`}>
+                      <div className="order-group-head">
+                        <button
+                          type="button"
+                          className="order-group-toggle"
+                          aria-expanded={isOpen}
+                          aria-controls={bodyId}
+                          onClick={() => toggleGroup(group.group_key)}
+                        >
+                          <ChevronIcon open={isOpen} />
+                          <div className="order-group-identity">
+                            <div className="order-group-title-row">
+                              <strong className="order-group-title">{orderGroupTitle(group)}</strong>
+                              <span className="badge neutral">{orderPurposes[group.purpose]}</span>
+                              <span className="badge info">{count(group.line_count)} รายการ</span>
+                              {group.has_mesh ? <span className="badge muted-badge">มีติดตาข่าย</span> : null}
+                              <StatusPill status={groupStatus} />
+                            </div>
+                            <div className="order-group-meta">
+                              <span>
+                                ปั๊มครบ <strong>{count(group.completed_lines)}/{count(group.line_count)}</strong> รายการ
+                              </span>
+                              <span>
+                                ยอดรวม <strong>{count(group.total_pressed_pieces)}</strong> / {count(group.total_target_pieces)} แผ่น ({pct}%)
+                              </span>
+                              {group.total_target_sqm != null ? (
+                                <span>{count(Number(group.total_target_sqm.toFixed(2)))} ตร.ม.</span>
+                              ) : null}
+                              {group.created_at ? (
+                                <span>เปิดใบ {timestamp(group.created_at)}</span>
+                              ) : null}
+                            </div>
+                            {group.note ? (
+                              <p className="order-group-note">หมายเหตุ: {group.note}</p>
+                            ) : null}
+                          </div>
+                        </button>
+
+                        <div className="order-group-head-right">
+                          <div className="order-group-progress" aria-hidden="true">
+                            <div className="order-group-progress-fill" style={{ width: `${pct}%` }} />
+                          </div>
+                          {manage && group.group_id != null ? (
+                            <div className="order-group-actions">
+                              <button
+                                type="button"
+                                className="button secondary order-group-action-btn"
+                                onClick={() => setEditor({ kind: "append-group", group })}
+                              >
+                                <PlusIcon />
+                                เพิ่มรายการ
+                              </button>
+                              <button
+                                type="button"
+                                className="button secondary order-group-action-btn"
+                                onClick={() => setEditor({ kind: "edit-group", group })}
+                              >
+                                แก้หัวใบสั่ง
+                              </button>
+                              {group.can_delete ? (
+                                <button
+                                  type="button"
+                                  className="button danger-soft order-group-action-btn"
+                                  onClick={() => setEditor({ kind: "delete-group", group })}
+                                >
+                                  ลบทั้งใบ
+                                </button>
+                              ) : null}
+                            </div>
+                          ) : null}
+                        </div>
+                      </div>
+
+                      {isOpen ? (
+                        <div id={bodyId} className="order-group-lines">
+                          <div className="table-wrap order-group-table-wrap">
+                            <table>
+                              <thead>
+                                <tr>
+                                  <th>รายการ</th>
+                                  <th>สินค้า / ประเภทดิน / สีเคลือบ</th>
+                                  <th className="num-col">สั่งปั๊ม (แผ่น)</th>
+                                  <th className="num-col">ปั๊มแล้ว (แผ่น)</th>
+                                  <th className="num-col">ขาด / เกิน (แผ่น)</th>
+                                  <th>สถานะยอด</th>
+                                  <th>จัดการ</th>
+                                </tr>
+                              </thead>
+                              <tbody>
+                                {group.lines.map((order, idx) => {
+                                  const clayText = orderClayText(order, data.types);
+                                  const badge = orderLineBadge(order) || `รายการที่ ${idx + 1}`;
+                                  return (
+                                    <tr key={order.id}>
+                                      <td>
+                                        <strong>{badge}</strong>
+                                        <span className="subtext">รหัสย่อย #{order.id}</span>
+                                        {order.requires_mesh ? (
+                                          <div className="pressing-badge-row">
+                                            <span className="badge muted-badge">ติดตาข่าย</span>
+                                          </div>
+                                        ) : null}
+                                      </td>
+                                      <td>
+                                        {order.product_name ? (
+                                          <>
+                                            <strong>{order.product_code} · {order.product_name}</strong>
+                                            <span className="subtext">
+                                              {clayText}{order.color_name ? ` · สีเคลือบ: ${order.color_name}` : ""}
+                                            </span>
+                                          </>
+                                        ) : (
+                                          <>
+                                            <strong>{clayText}</strong>
+                                            {order.color_name ? <span className="subtext">สีเคลือบ: {order.color_name}</span> : null}
+                                          </>
+                                        )}
+                                      </td>
+                                      <td className="num-col">
+                                        <strong>{count(order.target_pieces)}</strong>
+                                        {order.target_square_meters != null ? (
+                                          <span className="subtext">{count(Number(order.target_square_meters.toFixed(2)))} ตร.ม.</span>
+                                        ) : null}
+                                      </td>
+                                      <td className="num-col">{count(order.pressed_pieces)}</td>
+                                      <td className="num-col">{formatDiff(order)}</td>
+                                      <td><StatusPill status={orderProgressStatus(order)} /></td>
+                                      <td>
+                                        <div className="pressing-actions pressing-row-actions">
+                                          {canQuickRecordOrder(order) ? (
+                                            <button
+                                              type="button"
+                                              className="button secondary"
+                                              onClick={() => onQuickRecord!(order.id)}
+                                            >
+                                              บันทึกยอด
+                                            </button>
+                                          ) : null}
+                                          <button
+                                            type="button"
+                                            className="button secondary"
+                                            onClick={() => setDetailId(order.id)}
+                                          >
+                                            เปิด
+                                          </button>
+                                        </div>
+                                      </td>
+                                    </tr>
+                                  );
+                                })}
+                              </tbody>
+                            </table>
+                          </div>
+                        </div>
+                      ) : null}
+                    </article>
+                  );
+                })}
+              </div>
+
+              <PaginationBar
+                page={page}
+                pageSize={pageSize}
+                total={total}
+                pageSizeOptions={[15, 25, 50]}
+                unitLabel="ใบ"
+                loading={loadingPage}
+                onPageChange={setPage}
+                onPageSizeChange={setPageSize}
+              />
+            </>
+          )
+        ) : !flatRows.length && !loadingPage ? (
           <div className="pressing-empty">
-            <p>{statusFilter === "short" && !search.trim() ? "ไม่มีใบสั่งผลิตค้างในขณะนี้" : "ไม่พบใบสั่งผลิตตามตัวกรอง"}</p>
-            {hasFilters && (
+            <p>{statusFilter === "short" && !search.trim() ? "ไม่มีรายการใบสั่งผลิตค้างในขณะนี้" : "ไม่พบรายการใบสั่งผลิตตามตัวกรอง"}</p>
+            {hasFilters ? (
               <button
                 type="button"
                 className="button secondary"
@@ -226,104 +583,110 @@ export default function Orders({
               >
                 แสดงทั้งหมด
               </button>
-            )}
+            ) : null}
           </div>
         ) : (
           <>
-          <div className="table-wrap">
-            <table>
-              <thead>
-                <tr>
-                  <th>ใบสั่งผลิต</th>
-                  <th>สินค้า / ประเภทดิน</th>
-                  <th className="num-col">สั่งปั๊ม (แผ่น)</th>
-                  <th className="num-col">ปั๊มแล้ว (แผ่น)</th>
-                  <th className="num-col">ขาด / เกิน (แผ่น)</th>
-                  <th>สถานะยอด</th>
-                  <th>จัดการ</th>
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((order) => {
-                  const clayText = orderClayText(order, data.types);
-                  return (
-                    <tr key={order.id}>
-                      <td>
-                        <strong>{orderName(order)}</strong>
-                        <div className="pressing-badge-row">
-                          <span className="badge neutral">{orderPurposes[order.purpose]}</span>
-                          {order.requires_mesh && <span className="badge muted-badge">ติดตาข่าย</span>}
-                        </div>
-                      </td>
-                      <td>
-                        {order.product_name ? (
-                          <>
-                            <strong>{order.product_code} · {order.product_name}</strong>
-                            <span className="subtext">
-                              {clayText}{order.color_name ? ` · สีเคลือบ: ${order.color_name}` : ""}
-                            </span>
-                          </>
-                        ) : (
-                          <>
-                            <strong>{clayText}</strong>
-                            {order.color_name && <span className="subtext">สีเคลือบ: {order.color_name}</span>}
-                          </>
-                        )}
-                      </td>
-                      <td className="num-col"><strong>{count(order.target_pieces)}</strong></td>
-                      <td className="num-col">{count(order.pressed_pieces)}</td>
-                      <td className="num-col">{formatDiff(order)}</td>
-                      <td><OrderStatusPill order={order} /></td>
-                      <td>
-                        <div className="pressing-actions pressing-row-actions">
-                          {canQuickRecordOrder(order) && (
+            <div className="table-wrap">
+              <table>
+                <thead>
+                  <tr>
+                    <th>ใบสั่งผลิต</th>
+                    <th>สินค้า / ประเภทดิน</th>
+                    <th className="num-col">สั่งปั๊ม (แผ่น)</th>
+                    <th className="num-col">ปั๊มแล้ว (แผ่น)</th>
+                    <th className="num-col">ขาด / เกิน (แผ่น)</th>
+                    <th>สถานะยอด</th>
+                    <th>จัดการ</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {flatRows.map((order) => {
+                    const clayText = orderClayText(order, data.types);
+                    const lineBadge = orderLineBadge(order);
+                    return (
+                      <tr key={order.id}>
+                        <td>
+                          <strong>{orderName(order)}</strong>
+                          <div className="pressing-badge-row">
+                            <span className="badge neutral">{orderPurposes[order.purpose]}</span>
+                            {lineBadge ? <span className="badge info">{lineBadge}</span> : null}
+                            {order.requires_mesh ? <span className="badge muted-badge">ติดตาข่าย</span> : null}
+                          </div>
+                        </td>
+                        <td>
+                          {order.product_name ? (
+                            <>
+                              <strong>{order.product_code} · {order.product_name}</strong>
+                              <span className="subtext">
+                                {clayText}{order.color_name ? ` · สีเคลือบ: ${order.color_name}` : ""}
+                              </span>
+                            </>
+                          ) : (
+                            <>
+                              <strong>{clayText}</strong>
+                              {order.color_name ? <span className="subtext">สีเคลือบ: {order.color_name}</span> : null}
+                            </>
+                          )}
+                        </td>
+                        <td className="num-col"><strong>{count(order.target_pieces)}</strong></td>
+                        <td className="num-col">{count(order.pressed_pieces)}</td>
+                        <td className="num-col">{formatDiff(order)}</td>
+                        <td><StatusPill status={orderProgressStatus(order)} /></td>
+                        <td>
+                          <div className="pressing-actions pressing-row-actions">
+                            {canQuickRecordOrder(order) ? (
+                              <button
+                                type="button"
+                                className="button secondary"
+                                onClick={() => onQuickRecord!(order.id)}
+                              >
+                                บันทึกยอด
+                              </button>
+                            ) : null}
                             <button
                               type="button"
                               className="button secondary"
-                              onClick={() => onQuickRecord!(order.id)}
+                              onClick={() => setDetailId(order.id)}
                             >
-                              บันทึกยอด
+                              เปิด
                             </button>
-                          )}
-                          <button
-                            type="button"
-                            className="button secondary"
-                            onClick={() => setDetailId(order.id)}
-                          >
-                            เปิด
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <PaginationBar
-            page={page}
-            pageSize={pageSize}
-            total={total}
-            pageSizeOptions={[25, 50, 100]}
-            unitLabel="ใบ"
-            loading={loadingPage}
-            onPageChange={setPage}
-            onPageSizeChange={setPageSize}
-          />
+                          </div>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <PaginationBar
+              page={page}
+              pageSize={pageSize}
+              total={total}
+              pageSizeOptions={[25, 50, 100]}
+              unitLabel="รายการ"
+              loading={loadingPage}
+              onPageChange={setPage}
+              onPageSizeChange={setPageSize}
+            />
           </>
         )}
       </Section>
 
-      {detailOrder && !editor && (
+      {detailOrder && !editor ? (
         <Modal title={orderName(detailOrder)} size="lg" onClose={() => setDetailId(null)}>
           <div className="raw-clay-detail-body">
             <div className="pressing-actions">
-              <OrderStatusPill order={detailOrder} />
+              <StatusPill status={orderProgressStatus(detailOrder)} />
               <span className="badge neutral">{orderPurposes[detailOrder.purpose]}</span>
-              {detailOrder.requires_mesh && <span className="badge muted-badge">ต้องติดตาข่ายหลัง QC</span>}
+              {orderLineBadge(detailOrder) ? <span className="badge info">{orderLineBadge(detailOrder)}</span> : null}
+              {detailOrder.requires_mesh ? <span className="badge muted-badge">ต้องติดตาข่ายหลัง QC</span> : null}
             </div>
             <Facts
               values={{
+                ...(detailOrder.group_id != null ? { "ชุดใบสั่งผลิต": `#G${detailOrder.group_id}` } : {}),
+                ...(detailOrder.group_note ? { "หมายเหตุใบสั่ง": detailOrder.group_note } : {}),
+                ...(detailOrder.group_created_at ? { "เปิดใบสั่งเมื่อ": timestamp(detailOrder.group_created_at) } : {}),
                 ...(detailOrder.product_name ? { "รายการสินค้า": `${detailOrder.product_code} · ${detailOrder.product_name}` } : {}),
                 "ประเภทดิน / สีดิน": orderClayText(detailOrder, data.types),
                 ...(orderGeometryText(detailOrder) ? { "รูปทรงและขนาด": orderGeometryText(detailOrder) } : {}),
@@ -346,25 +709,26 @@ export default function Orders({
                 } : {}),
               }}
             />
-            {manage && orderReferences(detailOrder) && (
-              <p className="helper">ลบไม่ได้ เพราะมี{orderReferences(detailOrder)}อ้างถึงใบนี้แล้ว</p>
-            )}
+            {manage && orderReferences(detailOrder) ? (
+              <p className="helper">ลบรายการนี้ไม่ได้ เพราะมี{orderReferences(detailOrder)}อ้างถึงแล้ว</p>
+            ) : null}
             <div className="raw-clay-detail-actions">
               <div className="pressing-actions">
-                {canQuickRecordOrder(detailOrder) && (
+                {canQuickRecordOrder(detailOrder) ? (
                   <button
                     type="button"
-                    className="button primary"
+                    className="button primary order-add-btn"
                     onClick={() => {
                       const id = detailOrder.id;
                       setDetailId(null);
                       onQuickRecord!(id);
                     }}
                   >
-                    ＋ บันทึกยอดใบสั่งนี้
+                    <PlusIcon />
+                    บันทึกยอดรายการนี้
                   </button>
-                )}
-                {manage && detailOrder.customer_pieces == null && (
+                ) : null}
+                {manage && detailOrder.customer_pieces == null ? (
                   <button
                     type="button"
                     className="button warning"
@@ -375,8 +739,8 @@ export default function Orders({
                   >
                     แก้ยอดสั่งปั๊ม
                   </button>
-                )}
-                {prepare && detailOrder.purpose === "customer" && detailOrder.customer_pieces == null && (
+                ) : null}
+                {prepare && detailOrder.purpose === "customer" && detailOrder.customer_pieces == null ? (
                   <button
                     type="button"
                     className="button warning"
@@ -387,9 +751,9 @@ export default function Orders({
                   >
                     เติมข้อมูลใบค้าง
                   </button>
-                )}
+                ) : null}
               </div>
-              {manage && !orderReferences(detailOrder) && (
+              {manage && !orderReferences(detailOrder) ? (
                 <button
                   type="button"
                   className="button danger-soft"
@@ -398,17 +762,98 @@ export default function Orders({
                     setEditor({ kind: "delete", order: detailOrder });
                   }}
                 >
-                  ลบใบสั่งผลิต
+                  ลบรายการนี้
                 </button>
-              )}
+              ) : null}
             </div>
           </div>
         </Modal>
-      )}
+      ) : null}
 
-      {editor?.kind === "order" && manage && <OrderForm types={activeTypes} colors={data.colors} catalog={data.catalog} {...dialog} />}
-      {editor?.kind === "prepare" && prepare && <OrderForm types={data.types} colors={data.colors} legacy={editor.order} {...dialog} />}
-      {editor?.kind === "target" && manage && (
+      {editor?.kind === "create-group" && manage ? (
+        <OrderGroupForm types={activeTypes} colors={data.colors} catalog={data.catalog} {...dialog} />
+      ) : null}
+
+      {editor?.kind === "append-group" && manage ? (
+        <OrderGroupForm
+          types={activeTypes}
+          colors={data.colors}
+          catalog={data.catalog}
+          appendGroup={editor.group}
+          {...dialog}
+        />
+      ) : null}
+
+      {editor?.kind === "edit-group" && manage && editor.group.group_id != null ? (
+        <FormDialog
+          {...dialog}
+          title={`แก้หัวใบสั่งผลิต #G${editor.group.group_id}`}
+          path={`/order-groups/${editor.group.group_id}`}
+          method="PUT"
+          submitLabel="บันทึกหัวใบสั่ง"
+          onSaved={() => actions.onSaved("บันทึกหัวใบสั่งผลิตแล้ว")}
+          build={(form) => ({
+            ...(editor.group.can_edit_reference
+              ? { customer_reference: formText(form, "customer_reference") || null }
+              : {}),
+            note: formText(form, "note") || null,
+          })}
+        >
+          <p className="helper">
+            {orderPurposes[editor.group.purpose]} · {count(editor.group.line_count)} รายการ
+          </p>
+          <Field
+            label={editor.group.purpose === "customer" ? "เลขอ้างอิงออเดอร์ลูกค้า" : "เลขอ้างอิงงานเก็บสต็อก (ไม่บังคับ)"}
+            name="customer_reference"
+            defaultValue={editor.group.customer_reference ?? ""}
+            required={editor.group.purpose === "customer" && editor.group.can_edit_reference}
+            disabled={!editor.group.can_edit_reference}
+          />
+          {!editor.group.can_edit_reference ? (
+            <p className="helper">
+              ล็อกเลขอ้างอิงออเดอร์เนื่องจากมีรายการในใบสั่งนี้เริ่มปั๊มหรือเบิกแล้ว แต่ยังแก้ไขหมายเหตุได้ตลอด
+            </p>
+          ) : null}
+          <label className="field">
+            <span>หมายเหตุใบสั่งผลิต (ไม่บังคับ)</span>
+            <input
+              type="text"
+              name="note"
+              maxLength={500}
+              defaultValue={editor.group.note ?? ""}
+              placeholder="เช่น ชื่อโครงการ กำหนดส่ง หรือข้อกำชับหน้างาน"
+            />
+          </label>
+        </FormDialog>
+      ) : null}
+
+      {editor?.kind === "delete-group" && manage && editor.group.group_id != null ? (
+        <FormDialog
+          {...dialog}
+          title="ลบใบสั่งผลิตทั้งชุด"
+          path={`/order-groups/${editor.group.group_id}`}
+          method="DELETE"
+          submitLabel="ยืนยันลบทั้งใบสั่ง"
+          onSaved={() => actions.onSaved("ลบใบสั่งผลิตทั้งชุดแล้ว")}
+          onStale={actions.refresh}
+          submitDisabled={!editor.group.can_delete}
+        >
+          <p><strong>{orderGroupTitle(editor.group)}</strong></p>
+          <Facts
+            values={{
+              "ที่มา": orderPurposes[editor.group.purpose],
+              "จำนวนรายการที่จะลบ": `${count(editor.group.line_count)} รายการ`,
+              "ยอดสั่งปั๊มรวม (แผ่น)": count(editor.group.total_target_pieces),
+            }}
+          />
+        </FormDialog>
+      ) : null}
+
+      {editor?.kind === "prepare" && prepare ? (
+        <LegacyPrepareForm types={data.types} colors={data.colors} legacy={editor.order} {...dialog} />
+      ) : null}
+
+      {editor?.kind === "target" && manage ? (
         <FormDialog
           {...dialog}
           title="แก้ยอดสั่งปั๊ม"
@@ -418,303 +863,123 @@ export default function Orders({
           build={(form) => ({ target_pieces: formInteger(form, "target_pieces", "ยอดสั่งปั๊ม") })}
         >
           <p>{orderName(editor.order)}</p>
-          <Field label="ยอดสั่งปั๊ม (แผ่น)" name="target_pieces" type="number" min={1} step={1} required defaultValue={editor.order.target_pieces} />
+          <Field
+            label="ยอดสั่งปั๊ม (แผ่น)"
+            name="target_pieces"
+            type="number"
+            min={1}
+            step={1}
+            required
+            defaultValue={editor.order.target_pieces}
+          />
         </FormDialog>
-      )}
-      {displayedOrder && manage && (
+      ) : null}
+
+      {displayedOrder && manage ? (
         <FormDialog
           {...dialog}
-          title="ลบใบสั่งผลิต"
+          title="ลบรายการใบสั่งผลิต"
           path={`/orders/${displayedOrder.id}`}
           method="DELETE"
           submitLabel="ยืนยันลบ"
-          onSaved={() => actions.onSaved("ลบใบสั่งผลิตแล้ว")}
+          onSaved={() => actions.onSaved("ลบรายการใบสั่งผลิตแล้ว")}
           onStale={actions.refresh}
           submitDisabled={!currentOrder || Boolean(orderReferences(currentOrder))}
         >
           <p>{orderName(displayedOrder)}</p>
-          <Facts values={{ "ประเภทกระเบื้อง": tileName(data.types, displayedOrder.type_id), "ยอดสั่งปั๊ม (แผ่น)": count(displayedOrder.target_pieces) }} />
-          {!currentOrder && <p className="helper">ไม่พบใบสั่งผลิตนี้ในรายการล่าสุด</p>}
+          <Facts
+            values={{
+              "ประเภทกระเบื้อง": tileName(data.types, displayedOrder.type_id),
+              "ยอดสั่งปั๊ม (แผ่น)": count(displayedOrder.target_pieces),
+            }}
+          />
+          {!currentOrder ? <p className="helper">ไม่พบรายการใบสั่งผลิตนี้ในรายการล่าสุด</p> : null}
         </FormDialog>
-      )}
+      ) : null}
     </>
   );
 }
 
 type DialogProps = Pick<PressingActions, "api" | "onSaved"> & { onClose: () => void };
 
-function OrderForm({ types, colors, legacy, catalog, ...dialog }: DialogProps & {
-  types: TileType[]; colors: PressingData["colors"]; legacy?: ProductionOrder; catalog?: CatalogState;
+function LegacyPrepareForm({
+  types,
+  colors,
+  legacy,
+  ...dialog
+}: DialogProps & {
+  types: TileType[];
+  colors: PressingData["colors"];
+  legacy: ProductionOrder;
 }) {
-  const [typeId, setTypeId] = useState(legacy ? String(legacy.type_id) : "");
-  const [productId, setProductId] = useState("");
-  const [clayTypeId, setClayTypeId] = useState("");
-  const [clayColorId, setClayColorId] = useState("");
-  const [purpose, setPurpose] = useState<"customer" | "stock">(legacy?.purpose ?? "customer");
-  const [stockKind, setStockKind] = useState("preform");
   const [customer, setCustomer] = useState(0);
   const [percent, setPercent] = useState(10);
-  const bodiesById = useMemo(() => indexBodiesById(catalog?.bodies ?? []), [catalog?.bodies]);
-  const { readyByBody } = useMemo(() => groupProfilesByBody(catalog?.profiles ?? []), [catalog?.profiles]);
-  const product = catalog?.products.find((item) => item.id === Number(productId));
-  const allProfiles: CatalogState["profiles"] = catalog?.profiles ?? types.map((item) => ({ ...item, body_id: item.body_id ?? null }));
-  const bareStock = !legacy && purpose === "stock" && stockKind === "preform";
-  const productBody = product?.body_id != null ? bodiesById.get(product.body_id) : undefined;
-  const bodyReady = isBodyProductionReady(productBody);
-  const profiles = bareStock ? readyProductionProfiles(allProfiles) : product ? productProfiles(product, allProfiles) : [];
-  const clayType = catalog?.clay_types?.find((c) => c.id === Number(clayTypeId));
-  const legacyType = legacy ? types.find((tile) => tile.id === legacy.type_id) : undefined;
-  const type = legacy
-    ? legacyType && { ...legacyType, destination: legacy.production_destination ?? legacyType.destination, pieces_per_sqm: legacy.pieces_per_sqm ?? legacyType.pieces_per_sqm }
-    : bareStock
-      ? profiles.find((item) => item.id === Number(typeId))
-      : profiles.find((item) => item.clay_type_id === Number(clayTypeId) && (item.clay_color_id ?? null) === (clayType?.code === "COLORED" ? Number(clayColorId) : null));
-  const claySelectionValid = Boolean(clayType?.active && (clayType.code !== "COLORED" || clayColorId));
-  const canSubmitProductOrder = Boolean(
-    product && product.active && claySelectionValid && (type || bodyReady),
-  );
-  const effectiveRates = type
-    ? {
-        pieces_per_rack: type.pieces_per_rack,
-        rest_days: type.rest_days,
-        pieces_per_sqm: type.pieces_per_sqm,
-        destination: type.destination,
-      }
-    : !legacy && !bareStock && bodyReady && productBody
-      ? {
-          pieces_per_rack: productBody.pieces_per_rack,
-          rest_days: productBody.rest_days,
-          pieces_per_sqm: productBody.pieces_per_sqm,
-          destination: productBody.destination,
-        }
-      : null;
-  const mesh = !bareStock && product?.mounting_type === "mesh";
-  const products = catalog?.products.filter((item) => item.active && (purpose !== "stock" || item.mounting_type !== "mesh")) ?? [];
-  const allowance = Math.ceil(customer * percent / 100);
-  const totalTarget = customer + (purpose === "customer" ? allowance : 0);
+  const legacyType = types.find((tile) => tile.id === legacy.type_id);
+  const destination = legacy.production_destination ?? legacyType?.destination ?? "color";
+  const rate = legacy.pieces_per_sqm ?? legacyType?.pieces_per_sqm ?? null;
+  const allowance = Math.ceil((customer * percent) / 100);
+  const totalTarget = customer + allowance;
 
   return (
     <FormDialog
       {...dialog}
-      title={legacy ? "เติมข้อมูลใบสั่งผลิตค้าง" : "เพิ่มใบสั่งผลิต"}
-      scope={legacy ? "finishing" : "pressing"}
-      path={legacy ? "/prepare-order" : "/orders"}
-      intent={legacy ? "warning" : "success"}
-      size={legacy ? "md" : "lg"}
+      title="เติมข้อมูลใบสั่งผลิตค้าง"
+      scope="finishing"
+      path="/prepare-order"
+      intent="warning"
+      size="md"
       keyField="request_id"
-      submitLabel="บันทึกใบสั่งผลิต"
-      submitDisabled={!legacy && (bareStock ? !type : (!canSubmitProductOrder || (mesh && purpose !== "customer")))}
+      submitLabel="บันทึกข้อมูลใบสั่งผลิต"
       build={(form) => ({
-        ...(legacy ? { order_id: legacy.id } : {
-          ...(bareStock
-            ? {
-                ...catalogOrderSelection(
-                  catalog?.products ?? [],
-                  allProfiles,
-                  null,
-                  formInteger(form, "type_id", "ประเภทดินและสีที่ผสม"),
-                  purpose,
-                ),
-                expected_clay_type_id: ("clay_type_id" in (type ?? {})) ? (type as CatalogState["profiles"][number]).clay_type_id : undefined,
-                expected_clay_color_id: ("clay_color_id" in (type ?? {})) ? (type as CatalogState["profiles"][number]).clay_color_id : undefined,
-              }
-            : type
-              ? {
-                  ...catalogOrderSelection(
-                    catalog?.products ?? [],
-                    allProfiles,
-                    formInteger(form, "product_id", "รายการสินค้า"),
-                    type.id,
-                    purpose,
-                  ),
-                  clay_type_id: clayType?.id,
-                  clay_color_id: clayType?.code === "COLORED" ? formInteger(form, "clay_color_id", "สีดินที่ผสมในเนื้อดิน") : null,
-                  expected_clay_type_id: ("clay_type_id" in type) ? type.clay_type_id : undefined,
-                  expected_clay_color_id: ("clay_color_id" in type) ? type.clay_color_id : undefined,
-                }
-              : {
-                  product_id: formInteger(form, "product_id", "รายการสินค้า"),
-                  clay_type_id: formInteger(form, "clay_type_id", "ประเภทดิน"),
-                  clay_color_id: clayType?.code === "COLORED" ? formInteger(form, "clay_color_id", "สีดินที่ผสมในเนื้อดิน") : null,
-                }),
-          purpose,
-          customer_reference: formText(form, "customer_reference"),
-        }),
-        ...(purpose === "customer"
-          ? { customer_pieces: formInteger(form, "customer_pieces", "ยอดลูกค้าสั่ง"), allowance_percent: formInteger(form, "allowance_percent", "เปอร์เซ็นต์เผื่อ") }
-          : { target_pieces: formInteger(form, "target_pieces", "ยอดสั่งเก็บสต็อก") }),
-        color_id: effectiveRates?.destination === "color" && (!bareStock || formText(form, "color_id")) ? formInteger(form, "color_id", "สีเคลือบ") : null,
+        order_id: legacy.id,
+        customer_pieces: formInteger(form, "customer_pieces", "ยอดลูกค้าสั่ง"),
+        allowance_percent: formInteger(form, "allowance_percent", "เปอร์เซ็นต์เผื่อ"),
+        color_id: destination === "color" ? formInteger(form, "color_id", "สีเคลือบ") : null,
       })}
     >
-      {legacy ? (
-        <section className="form-section">
-          <span className="form-section-title">ข้อมูลใบสั่งผลิตค้าง</span>
-          <p>{orderName(legacy)} · {tileName(types, legacy.type_id)}</p>
-        </section>
-      ) : (
-        <section className="form-section">
-          <span className="form-section-title">1. ที่มาและรายการสินค้า / ประเภทดิน</span>
-          <div className="form-grid">
-            <Choice
-              label="ที่มาของใบสั่งผลิต"
-              name="purpose"
-              value={purpose}
-              onChange={(value) => {
-                setPurpose(value as "customer" | "stock");
-                setTypeId("");
-                if (value === "stock") setStockKind("preform");
-              }}
-              options={[{ value: "customer", label: "ตามออเดอร์ลูกค้า" }, { value: "stock", label: "ผลิตเก็บสต็อก" }]}
-            />
-            {purpose === "stock" && (
-              <Choice
-                label="งานที่สั่งเก็บสต็อก"
-                name="stock_kind"
-                value={stockKind}
-                onChange={(value) => {
-                  setStockKind(value);
-                  setTypeId("");
-                  setProductId("");
-                }}
-                options={[
-                  { value: "preform", label: "ดินพื้นตามประเภทผลิต ไม่ระบุสินค้า" },
-                  { value: "product", label: "สินค้ารุ่นไม่ติดตาข่าย" },
-                ]}
-              />
-            )}
-            {!bareStock && (
-              <ProductPicker
-                value={productId}
-                onChange={(value) => {
-                  setProductId(value);
-                  setTypeId("");
-                  setClayTypeId("");
-                  setClayColorId("");
-                  if (catalog?.products.find((item) => item.id === Number(value))?.mounting_type === "mesh") setPurpose("customer");
-                }}
-                options={products.map((item) => {
-                  const ready = item.body_id != null
-                    && (isBodyProductionReady(bodiesById.get(item.body_id))
-                      || (readyByBody.get(item.body_id)?.length ?? 0) > 0);
-                  return {
-                    value: item.id,
-                    label: `${productLabel(item)}${ready ? "" : " · รอตั้งค่าผลิต"}`,
-                  };
-                })}
-              />
-            )}
-            {bareStock ? (
-              <Choice
-                label="ประเภทดิน / สีที่ผสม"
-                name="type_id"
-                value={typeId}
-                onChange={setTypeId}
-                options={profiles.map((item) => ({
-                  value: item.id,
-                  label: `${tileName(profiles, item.id)} · #${item.id}${item.body_id === null ? " · ประเภทเดิมยังไม่จับคู่" : ""}`,
-                }))}
-              />
-            ) : (
-              <>
-                <Choice
-                  label="ประเภทดิน"
-                  name="clay_type_id"
-                  value={clayTypeId}
-                  onChange={(value) => {
-                    setClayTypeId(value);
-                    setClayColorId("");
-                  }}
-                  options={(catalog?.clay_types ?? []).filter((c) => c.active).map((c) => ({ value: c.id, label: c.name }))}
-                />
-                {clayType?.code === "COLORED" && (
-                  <Choice
-                    label="สีดินที่ผสมในเนื้อดิน"
-                    name="clay_color_id"
-                    value={clayColorId}
-                    onChange={setClayColorId}
-                    options={(catalog?.clay_colors ?? []).filter((c) => c.active).map((c) => ({ value: c.id, label: `${c.code} · ${c.name}` }))}
-                  />
-                )}
-                <input type="hidden" name="type_id" value={type?.id ?? ""} />
-              </>
-            )}
-          </div>
-          {clayType?.code === "COLORED" && !catalog?.clay_colors?.some((c) => c.active) && (
-            <p className="helper">ยังไม่มีสีดินให้เลือก เพิ่มเมื่อข้อมูลพร้อมได้ที่ทะเบียนประเภทดิน</p>
-          )}
-          {!bareStock && product && !bodyReady && !profiles.length && (
-            <p className="helper">สินค้านี้ยังไม่มีค่าผลิตครบ กรุณาตั้งค่าที่ทะเบียนกระเบื้องก่อนเปิดใบสั่ง</p>
-          )}
-          {!bareStock && clayType && !bodyReady && !type && <p className="helper">รอตั้งค่าผลิตของสินค้าและดินที่เลือก</p>}
-          {bareStock && (
-            <p className="helper">สั่งปั๊มดินพื้นเก็บตามประเภทผลิตและสีที่ผสม ใช้ประเภทเดิมที่ยังไม่จับคู่สินค้าได้ เมื่อนำไปทำสีหรือลาย ให้กันและเบิกดินไปยังใบสั่งสินค้าปลายทางที่ระบุงานจริงก่อน ใบเก็บดินพื้นนี้ไม่เป็นงานติดตาข่าย</p>
-          )}
-          {!bareStock && product && (
-            <p className="helper">{mesh ? "รุ่นติดตาข่าย ต้องมีออเดอร์ลูกค้า นับกระเบื้องย่อยเป็นแผ่น และพร้อมส่งหลังยืนยันติดตาข่ายเสร็จ" : "รุ่นนี้ไม่ระบุตาข่าย"}</p>
-          )}
-        </section>
-      )}
-
       <section className="form-section">
-        <span className="form-section-title">{legacy ? "สีเคลือบและจำนวนสั่ง" : "2. เลขอ้างอิง สีเคลือบ และจำนวนสั่ง"}</span>
+        <span className="form-section-title">ข้อมูลใบสั่งผลิตค้าง</span>
+        <p>{orderName(legacy)} · {tileName(types, legacy.type_id)}</p>
+      </section>
+      <section className="form-section">
+        <span className="form-section-title">สีเคลือบและจำนวนสั่ง</span>
         <div className="form-grid">
-          {!legacy && (
-            <Field
-              label={purpose === "customer" ? "เลขอ้างอิงออเดอร์" : "เลขอ้างอิงงานสั่งเก็บสต็อก"}
-              name="customer_reference"
-              required={purpose === "customer"}
-            />
-          )}
-          {effectiveRates?.destination === "color" && (
+          {destination === "color" ? (
             <Choice
               label="สีเคลือบ"
               name="color_id"
-              empty={bareStock ? "ยังไม่ระบุสีเคลือบ" : undefined}
               options={colors.map((color) => ({ value: color.id, label: color.name }))}
             />
-          )}
+          ) : null}
           <Field
-            label={purpose === "customer" ? "ยอดลูกค้าสั่ง (แผ่น)" : "ยอดสั่งเก็บสต็อก (แผ่น)"}
-            name={purpose === "customer" ? "customer_pieces" : "target_pieces"}
+            label="ยอดลูกค้าสั่ง (แผ่น)"
+            name="customer_pieces"
             type="number"
             min={1}
             step={1}
             onChange={(event) => setCustomer(Number(event.target.value))}
             required
           />
-          {purpose === "customer" && (
-            <Field
-              label="เปอร์เซ็นต์เผื่อ"
-              name="allowance_percent"
-              type="number"
-              min={5}
-              max={20}
-              step={1}
-              defaultValue={10}
-              onChange={(event) => setPercent(Number(event.target.value))}
-              required
-            />
-          )}
+          <Field
+            label="เปอร์เซ็นต์เผื่อ"
+            name="allowance_percent"
+            type="number"
+            min={5}
+            max={20}
+            step={1}
+            defaultValue={10}
+            onChange={(event) => setPercent(Number(event.target.value))}
+            required
+          />
         </div>
       </section>
-
       <section className="form-section">
-        <span className="form-section-title">{legacy ? "สรุปยอดสั่งปั๊ม" : "3. สรุปค่ามาตรฐานและยอดสั่งปั๊ม"}</span>
-        {effectiveRates && !legacy && (
-          <Facts
-            values={{
-              "แผ่นต่อไม้": count(effectiveRates.pieces_per_rack),
-              "วันพัก": count(effectiveRates.rest_days),
-              "แผ่นต่อ ตร.ม.": effectiveRates.pieces_per_sqm == null ? null : count(effectiveRates.pieces_per_sqm),
-              "ปลายทาง": destinations[effectiveRates.destination],
-            }}
-          />
-        )}
+        <span className="form-section-title">สรุปยอดสั่งปั๊ม</span>
         <Facts
           values={{
-            ...(purpose === "customer" ? { "ยอดเผื่อ (แผ่น)": count(allowance) } : {}),
+            "ยอดเผื่อ (แผ่น)": count(allowance),
             "ยอดสั่งปั๊ม (แผ่น)": count(totalTarget),
-            "พื้นที่สั่งปั๊ม (ตร.ม.)": effectiveRates?.pieces_per_sqm ? count(totalTarget / effectiveRates.pieces_per_sqm) : null,
+            "พื้นที่สั่งปั๊ม (ตร.ม.)": rate ? count(totalTarget / rate) : null,
           }}
         />
       </section>

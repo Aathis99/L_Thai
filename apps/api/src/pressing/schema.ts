@@ -15,6 +15,15 @@ export async function migratePressing(db: Db): Promise<void> {
       pieces_per_sqm DOUBLE PRECISION CHECK (pieces_per_sqm > 0 AND pieces_per_sqm < 'Infinity'),
       active BOOLEAN NOT NULL DEFAULT true
     );
+    CREATE TABLE IF NOT EXISTS pressing_order_groups (
+      id SERIAL PRIMARY KEY,
+      purpose TEXT NOT NULL CHECK (purpose IN ('customer', 'stock')),
+      customer_reference TEXT,
+      note TEXT,
+      created_by INTEGER REFERENCES users(id),
+      created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+      CHECK (purpose <> 'customer' OR NULLIF(btrim(customer_reference), '') IS NOT NULL)
+    );
     CREATE TABLE IF NOT EXISTS pressing_orders (
       id SERIAL PRIMARY KEY,
       type_id INTEGER NOT NULL REFERENCES pressing_types(id),
@@ -23,7 +32,10 @@ export async function migratePressing(db: Db): Promise<void> {
       customer_reference TEXT,
       CHECK (purpose <> 'customer' OR NULLIF(btrim(customer_reference), '') IS NOT NULL)
     );
+    ALTER TABLE pressing_orders ADD COLUMN IF NOT EXISTS group_id INTEGER REFERENCES pressing_order_groups(id);
+    ALTER TABLE pressing_orders ADD COLUMN IF NOT EXISTS line_no INTEGER CHECK (line_no > 0);
     CREATE INDEX IF NOT EXISTS pressing_orders_type_id_idx ON pressing_orders(type_id);
+    CREATE INDEX IF NOT EXISTS pressing_orders_group_line_idx ON pressing_orders(group_id, line_no, id);
 
     CREATE TABLE IF NOT EXISTS pressing_entries (
       id SERIAL PRIMARY KEY,
