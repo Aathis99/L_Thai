@@ -251,7 +251,7 @@ export default function Catalog({
 
   return (
     <>
-      <Section title="ทะเบียนกระเบื้อง" action={headerActions}>
+      <Section title="ทะเบียนกระเบื้อง" action={headerActions} className="catalog-section">
         <div className="catalog-summary-strip" role="group" aria-label="สรุปและกรองด่วนทะเบียนกระเบื้อง">
           <button
             type="button"

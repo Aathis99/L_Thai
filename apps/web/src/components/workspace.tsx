@@ -17,7 +17,7 @@ import StockPanel from "./stock/panel";
 import RawClayPanel from "./raw-clay/panel";
 import ExecutivePanel from "./executive/panel";
 import { PaginationBar, QuickRangeBar } from "./ui/pagination";
-import { visibleCategoryTabs } from "../lib/category";
+import { visibleCategoryTabs, type CategoryTab } from "../lib/category";
 import {
   paginateSlice,
   resolveQuickRange,
@@ -158,6 +158,7 @@ export default function Workspace() {
   const [records, setRecords] = useState<Records>(emptyRecords);
   const [view, setView] = useState<WorkspaceView | null>("employees");
   const [stockTab, setStockTab] = useState<StockTab>();
+  const [categoryTab, setCategoryTab] = useState<CategoryTab>();
   const [qcRound, setQcRound] = useState<number>();
   const [kilnTab, setKilnTab] = useState<KilnTab>();
   const [query, setQuery] = useState("");
@@ -498,6 +499,11 @@ export default function Workspace() {
   const showFactoryNav = showExecutive || showPressing || showCategory || showFinishing || showStock || canOpenView(user, "raw-clay");
   const recordView = view === "executive" || view === "pressing" || view === "category" || view === "glazing" ||
     view === "firing" || view === "qc" || view === "stock" || view === "raw-clay" ? null : view;
+  const categoryTabs = showCategory ? visibleCategoryTabs(user.permissions) : [];
+  const activeCategoryTab = categoryTabs.find((tab) => tab.id === categoryTab)?.id ?? categoryTabs[0]?.id;
+  const viewportLocked = Boolean(
+    recordView || (view === "category" && showCategory && activeCategoryTab === "tiles"),
+  );
   const current = records.employees.filter((employee) => !employee.archived);
   const create = () => {
     if (recordView && recordView !== "audit")
@@ -520,7 +526,7 @@ export default function Workspace() {
   };
   return (
     <>
-      <div className={recordView ? "min-h-dvh people-viewport-shell" : "min-h-dvh"}>
+      <div className={viewportLocked ? "min-h-dvh people-viewport-shell" : "min-h-dvh"}>
         <aside className="sidebar">
           <Brand />
           <div className="workspace-label">พื้นที่ทำงานของโรงงาน</div>
@@ -722,7 +728,12 @@ export default function Workspace() {
               <PressingPanel api={api} user={user} />
             )}
             {view === "category" && showCategory && (
-              <CategoryPanel api={api} user={user} />
+              <CategoryPanel
+                api={api}
+                user={user}
+                activeTab={activeCategoryTab}
+                onTabChange={setCategoryTab}
+              />
             )}
             {view === "glazing" && showFinishing && <GlazingPage api={api} user={user} />}
             {(view==='firing'||view==='qc')&&showFinishing&&<KilnArea api={api} user={user} qc={view==='qc'} qa={process.env.NEXT_PUBLIC_KILN_QA==='true'}

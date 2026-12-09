@@ -35,6 +35,7 @@ registerHooks({
 });
 
 const { default: Catalog, ProductForm } = await import("../src/components/pressing/catalog.tsx");
+const { default: CategoryPanel } = await import("../src/components/category/panel.tsx");
 const { default: ProductDetailModal } = await import("../src/components/pressing/product-detail-modal.tsx");
 const { default: ProductionSettings } = await import("../src/components/pressing/production-settings.tsx");
 const { default: QcPage } = await import("../src/components/finishing/qc.tsx");
@@ -314,4 +315,47 @@ test("Catalog, ProductDetailModal, and ProductForm render optional tile photo th
   assert.match(formHtml, /รูปภาพหน้าตากระเบื้อง \(ไม่บังคับ · 1 รูป\)/);
   assert.match(formHtml, /เปลี่ยนรูปภาพ/);
   assert.match(formHtml, /ลบรูปเดิม/);
+});
+
+test("tile catalog locks desktop viewport shell without outer scroll while leaving other category tabs scrollable", () => {
+  const user: SessionUser = {
+    id: 1,
+    username: "qa",
+    name: "QA",
+    role_id: 1,
+    role_name: "Admin",
+    permissions: ["pressing.read", "color_chart.read", "finishing.read"],
+  };
+
+  const catalogHtml = renderToStaticMarkup(createElement(Catalog, {
+    data: { products: [product], bodies: [], profiles: [] },
+    actions: { api, onSaved, can: () => true },
+  }));
+  assert.match(catalogHtml, /class="panel pressing-section catalog-section"/);
+
+  const tilesPanelHtml = renderToStaticMarkup(createElement(CategoryPanel, {
+    api,
+    user,
+    activeTab: "tiles",
+  }));
+  assert.match(tilesPanelHtml, /class="pressing-panel catalog-viewport-panel"/);
+
+  const colorChartPanelHtml = renderToStaticMarkup(createElement(CategoryPanel, {
+    api,
+    user,
+    activeTab: "color-chart",
+  }));
+  assert.doesNotMatch(colorChartPanelHtml, /catalog-viewport-panel/);
+
+  const claysPanelHtml = renderToStaticMarkup(createElement(CategoryPanel, {
+    api,
+    user,
+    activeTab: "clays",
+  }));
+  assert.doesNotMatch(claysPanelHtml, /catalog-viewport-panel/);
+
+  const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
+  assert.match(css, /\.people-viewport-shell\s+\.catalog-viewport-panel\s*\{[\s\S]*overflow:\s*hidden;/);
+  assert.match(css, /\.people-viewport-shell\s+\.catalog-section\s*\{[\s\S]*min-height:\s*0;/);
+  assert.match(css, /\.people-viewport-shell\s+\.catalog-table-wrap\s*\{[\s\S]*max-height:\s*none;[\s\S]*overflow:\s*auto;/);
 });
