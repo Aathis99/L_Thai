@@ -17,6 +17,7 @@ import {
 } from "./database.js";
 import { COLOR_CHART_IMAGE_PATH, handleColorChartRoute } from "./color-chart/routes.js";
 import { STOCK_ITEM_IMAGE_PATH, handleStockRoute } from "./stock/routes.js";
+import { handleShippingRoute } from "./shipping/routes.js";
 import { handleExecutiveRoute } from "./executive/routes.js";
 import { handlePressingRoute } from "./pressing/routes.js";
 import { handleFinishingRoute } from "./finishing/routes.js";
@@ -83,6 +84,7 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
     secure: options.secureCookies || false,
   };
   const parseJson = express.json({ limit: "32kb", strict: true });
+  const parseShippingJson = express.json({ limit: "128kb", strict: true });
   const parseRawClay = express.json({limit: '34mb', strict: true});
   app.use((req, res, next) => {
     res.set({
@@ -104,6 +106,7 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
       }
       if (imageUpload) next();
       else if(req.method==='POST' && (req.path==='/api/raw-clay/action' || req.path==='/api/kiln/action')) parseRawClay(req,res,next);
+      else if(req.path.startsWith('/api/shipping/')) parseShippingJson(req,res,next);
       else parseJson(req, res, next);
     } catch (error) {
       next(error);
@@ -279,6 +282,10 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
     if (
       (path === "/stock" || path.startsWith("/stock/")) &&
       (await handleStockRoute(req, res, routeAccess("stock.read")))
+    ) return;
+    if (
+      (path === "/shipping" || path.startsWith("/shipping/")) &&
+      (await handleShippingRoute(req, res, routeAccess("shipping.read")))
     ) return;
     if (
       (path === "/executive" || path.startsWith("/executive/")) &&

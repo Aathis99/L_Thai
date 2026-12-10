@@ -12,6 +12,19 @@ export interface CatalogGeometry {
   thickness_mm: number | null;
 }
 
+export interface CatalogBoxType {
+  id: number;
+  code: string;
+  name: string;
+  width_cm: number | null;
+  length_cm: number | null;
+  height_cm: number | null;
+  dimensions_label?: string;
+  note: string | null;
+  active: boolean;
+  product_count?: number;
+}
+
 export interface CatalogProduct extends CatalogGeometry {
   id: number;
   product_code: string;
@@ -24,6 +37,13 @@ export interface CatalogProduct extends CatalogGeometry {
   source_row?: number | null;
   has_image?: boolean;
   image_updated_at?: string | null;
+  box_type_id?: number | null;
+  box_code?: string | null;
+  box_name?: string | null;
+  box_dimensions_label?: string | null;
+  pieces_per_box_domestic?: number | null;
+  pieces_per_box_export?: number | null;
+  packing_note?: string | null;
 }
 
 export interface CatalogBody extends CatalogGeometry {
@@ -36,7 +56,7 @@ export interface CatalogBody extends CatalogGeometry {
   recommend_bisque?: boolean;
 }
 export interface CatalogProfile extends TileType { body_id: number | null; clay_type_id?:number|null;clay_color_id?:number|null }
-export interface CatalogState extends Partial<ClayRegistryState> { products: CatalogProduct[]; bodies: CatalogBody[]; profiles: CatalogProfile[] }
+export interface CatalogState extends Partial<ClayRegistryState> { products: CatalogProduct[]; bodies: CatalogBody[]; profiles: CatalogProfile[]; boxes?: CatalogBoxType[] }
 
 export function isBodyProductionReady(
   body: CatalogBody | null | undefined,

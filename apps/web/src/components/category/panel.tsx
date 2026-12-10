@@ -6,6 +6,7 @@ import type { CatalogState } from "../../lib/tile-catalog";
 import type { Api, SessionUser } from "../../lib/types";
 import ColorChartPanel from "../color-chart/panel";
 import Catalog from "../pressing/catalog";
+import BoxTypesPanel, { loadBoxes } from "./boxes";
 import Clays from './clays';
 import type {ClayRegistryState} from '../../lib/clay-registry';
 import { CategoryRecords, type CategoryRecordsProps } from "./records";
@@ -64,6 +65,7 @@ export default function CategoryPanel({
       {current.id === "tiles" &&
         <CategoryRecords key="tiles" api={api} user={user} load={loadTiles} Component={TileCatalog} hideRefreshBar />}
       {current.id === "color-chart" && <ColorChartPanel api={api} user={user} />}
+      {current.id === "boxes" && <CategoryRecords key="boxes" api={api} user={user} load={loadBoxes} Component={BoxTypesPanel} />}
       {current.id === "clays" && <CategoryRecords key="clays" api={api} user={user} load={loadClays} Component={Clays}/>}
       {current.id === "ranges" &&
         <CategoryRecords key="ranges" api={api} user={user} load={loadRanges} Component={TemperatureRanges} />}

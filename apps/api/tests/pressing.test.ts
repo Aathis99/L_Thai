@@ -1,5 +1,6 @@
 import {rawClayPermissions} from '../src/raw-clay/schema.js';
 import {stockPermissions} from '../src/stock/schema.js';
+import {shippingPermissions} from '../src/shipping/schema.js';
 import {executivePermissions} from '../src/executive/time.js';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -87,7 +88,7 @@ test('pressing catalog, orders and worker selection use session permissions', as
     assert.deepEqual(roles.find((row: { id: number }) => row.id === 1).permissions.sort(), [
       ...oldAdminPermissions, 'pressing.read', 'pressing.manage', 'pressing.record',
       'pressing.issue', 'pressing.release', 'pressing.sort', 'pressing.correct',
-      'color_chart.read', 'color_chart.manage', ...Object.keys(finishingPermissions), ...Object.keys(rawClayPermissions), ...Object.keys(stockPermissions), ...Object.keys(executivePermissions),
+      'color_chart.read', 'color_chart.manage', ...Object.keys(finishingPermissions), ...Object.keys(rawClayPermissions), ...Object.keys(stockPermissions), ...Object.keys(shippingPermissions), ...Object.keys(executivePermissions),
     ].sort());
   });
 
@@ -154,7 +155,7 @@ test('pressing catalog, orders and worker selection use session permissions', as
     const findOrder = async () => (await press('/orders')).body.items.find((row: { id: number }) => row.id === created.body.id);
     const historical = await findOrder();
     assert.deepEqual(historical, {
-      ...order, id: created.body.id, group_id: null, line_no: null, group_note: null, group_created_at: null, group_line_count: 1, target_pieces: 1200,
+      ...order, id: created.body.id, group_id: null, line_no: null, customer_name: null, group_note: null, group_created_at: null, group_line_count: 1, target_pieces: 1200,
       customer_pieces: null, allowance_percent: null, allowance_pieces: null, color_id: null, color_name: null,
       pieces_per_sqm: 50, target_square_meters: 24, production_clay: 'ขาว',
       product_id:null,product_snapshot:null,requires_mesh:false,production_clay_color:null,

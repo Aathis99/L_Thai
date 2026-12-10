@@ -153,6 +153,38 @@ export interface FinishedStockDrillRow {
   liveBalance: number;
 }
 
+export interface ShippingDrillRow {
+  transferId: number;
+  transferNo: string;
+  status: 'dispatched' | 'received';
+  destinationName: string;
+  carrierName: string | null;
+  dispatchedAt: string;
+  lineCount: number;
+  boxes: number;
+  pieces: number;
+  shippingCost: number | null;
+}
+
+export interface ExecutiveShippingItemInput {
+  id: number;
+  transferId: number;
+  transferNo: string;
+  status: 'dispatched' | 'received';
+  destinationName: string;
+  carrierName: string | null;
+  shippingCost: number | null;
+  dispatchedAt: string;
+  sourceKind: 'order' | 'finished_stock' | 'manual';
+  orderId: number | null;
+  finishedStockMovementId: number | null;
+  clay: string | null;
+  boxes: number;
+  loosePieces: number;
+  pieces: number;
+  piecesPerSqm: number | null;
+}
+
 export interface WasteSummaryItem {
   stageKey: 'pressing_in_glazing' | 'glazing' | 'qc_waste' | 'qc_repair';
   label: string;
@@ -237,7 +269,17 @@ export interface ExecutiveOverviewResponse {
     rawClayReceivedKg: { value: number; prev: number; deltaPct: number | null };
     pressedPieces: { value: number; sqm: number; prev: number; deltaPct: number | null };
     qcPassedGood: { value: number; aPlus: number; sqm: number; passRatePct: number | null; prev: number; deltaPct: number | null };
-    finishedDelivered: { value: number; orderAllocated: number; stockDispatched: number; sqm: number; prev: number; deltaPct: number | null };
+    finishedDelivered: {
+      value: number;
+      orderAllocated: number;
+      stockDispatched: number;
+      shippingDispatched: number;
+      shippingBoxes: number;
+      directStockOut: number;
+      sqm: number;
+      prev: number;
+      deltaPct: number | null;
+    };
   };
   charts: ExecutiveChartsPayload;
   stages: {
@@ -247,6 +289,17 @@ export interface ExecutiveOverviewResponse {
     kiln: StageMetric<{ fromGlazing: number; fromBreeze: number; fromRepair: number; breezeWaiting: number; repairWaiting: number; kilnStatus: { idle: number; firing: number; paused: number; disabled: number } }>;
     qc: StageMetric<{ passedGood: number; aPlus: number; otherGrades: number; waste: number; underfired: number; touchup: number; toOrder: number; toStock: number; draftPieces: number; passRatePct: number | null; meshCompleted: number; meshWaiting: number }>;
     finishedStock: StageMetric<{ fromQc: number; opening: number; adjustNet: number; dispatched: number }>;
+    shipping: StageMetric<{
+      transferDocs: number;
+      receivedDocs: number;
+      pendingReceiveDocs: number;
+      totalBoxes: number;
+      fromOrderPieces: number;
+      fromStockPieces: number;
+      manualPieces: number;
+      directStockOutPieces: number;
+      shippingCostTotal: number;
+    }>;
   };
   drilldowns: {
     rawClay: RawClayDrillRow[];
@@ -255,6 +308,7 @@ export interface ExecutiveOverviewResponse {
     kiln: KilnDrillRow[];
     qc: QcDrillRow[];
     finishedStock: FinishedStockDrillRow[];
+    shipping: ShippingDrillRow[];
   };
   alerts: {
     wasteSummary: WasteSummaryItem[];
@@ -444,6 +498,7 @@ export interface ExecutiveOverviewInput {
     quantityDelta: number;
     occurredAt: string;
   }[];
+  shippingItems?: ExecutiveShippingItemInput[];
 }
 
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -2293,11 +2348,183 @@ export function computeExecutiveOverview(
     timeMode: range.timeMode,
   };
 
+function computeShippingWindow(
+  input: ExecutiveOverviewInput,
+  win: PeriodWindow,
+  clayFilter: ExecutiveClayFilter,
+  receivedReadyInWindow: number,
+) {
+  const allItems = input.shippingItems ?? [];
+  const linkedMovementIds = new Set<number>();
+  for (const item of allItems) {
+    if (item.finishedStockMovementId != null) {
+      linkedMovementIds.add(item.finishedStockMovementId);
+    }
+  }
+
+  const clayMatches = (rawClay: string | null) => {
+    if (clayFilter === 'all') return true;
+    return matchesClay(normalizeExecutiveClay(rawClay), clayFilter);
+  };
+
+  // Compute live ready-to-ship balance across customer orders (matching clay filter)
+  const orderById = new Map(input.pressingOrders.map((o) => [o.id, o]));
+  const readyByOrder = new Map<number, number>();
+  const readyBeforeWin = new Map<number, number>();
+  const readyUpToWin = new Map<number, number>();
+
+  const addOrderReady = (orderId: number, pieces: number, ts: string) => {
+    const order = orderById.get(orderId);
+    if (!order || order.purpose !== 'customer' || !clayMatches(order.clay)) return;
+    if (order.requiresMesh) return; // Mesh orders become ready only via meshEntries
+    const ms = parseMs(ts);
+    readyByOrder.set(orderId, (readyByOrder.get(orderId) ?? 0) + pieces);
+    if (Number.isFinite(ms) && ms < win.fromMs) readyBeforeWin.set(orderId, (readyBeforeWin.get(orderId) ?? 0) + pieces);
+    if (Number.isFinite(ms) && ms <= win.toMs) readyUpToWin.set(orderId, (readyUpToWin.get(orderId) ?? 0) + pieces);
+  };
+
+  const loadOrderIdById = new Map<number, number>();
+  for (const round of input.kilnState.rounds ?? []) {
+    for (const load of round.loads ?? []) {
+      const match = (load.sourceId ?? '').match(/^order:(\d+)$/);
+      if (match) loadOrderIdById.set(load.id, Number(match[1]));
+    }
+  }
+  const qcOrderIdById = new Map<number, number>();
+  for (const qc of input.kilnState.qcs ?? []) {
+    const orderId = loadOrderIdById.get(qc.loadId);
+    if (orderId) qcOrderIdById.set(qc.id, orderId);
+  }
+
+  for (const alloc of input.kilnState.allocations ?? []) {
+    if (alloc.destination !== 'order') continue;
+    const orderId = qcOrderIdById.get(alloc.qcId);
+    if (!orderId) continue;
+    addOrderReady(orderId, Number(alloc.pieces ?? 0), alloc.at ?? '');
+  }
+  for (const alloc of input.legacyFiringQcAllocations) {
+    addOrderReady(alloc.orderId, alloc.pieces, alloc.recordedAt);
+  }
+  for (const mesh of input.meshEntries) {
+    const order = orderById.get(mesh.orderId);
+    if (!order || order.purpose !== 'customer' || !order.requiresMesh || !clayMatches(order.clay)) continue;
+    const ms = parseMs(mesh.recordedAt);
+    readyByOrder.set(mesh.orderId, (readyByOrder.get(mesh.orderId) ?? 0) + mesh.pieces);
+    if (Number.isFinite(ms) && ms < win.fromMs) readyBeforeWin.set(mesh.orderId, (readyBeforeWin.get(mesh.orderId) ?? 0) + mesh.pieces);
+    if (Number.isFinite(ms) && ms <= win.toMs) readyUpToWin.set(mesh.orderId, (readyUpToWin.get(mesh.orderId) ?? 0) + mesh.pieces);
+  }
+
+  let orderShippedAll = 0;
+  let orderShippedBeforeWin = 0;
+  let orderShippedUpToWin = 0;
+
+  let dispatchedPieces = 0;
+  let dispatchedBoxes = 0;
+  let dispatchedSqm = 0;
+  let fromOrderPieces = 0;
+  let fromStockPieces = 0;
+  let manualPieces = 0;
+
+  const transferAgg = new Map<number, ShippingDrillRow>();
+
+  for (const item of allItems) {
+    if (!clayMatches(item.clay)) continue;
+    const ms = parseMs(item.dispatchedAt);
+    if (item.sourceKind === 'order' && item.orderId != null) {
+      orderShippedAll += item.pieces;
+      if (Number.isFinite(ms) && ms < win.fromMs) orderShippedBeforeWin += item.pieces;
+      if (Number.isFinite(ms) && ms <= win.toMs) orderShippedUpToWin += item.pieces;
+    }
+    if (Number.isFinite(ms) && ms >= win.fromMs && ms <= win.toMs) {
+      dispatchedPieces += item.pieces;
+      dispatchedBoxes += item.boxes;
+      if (item.piecesPerSqm && item.piecesPerSqm > 0) {
+        dispatchedSqm += item.pieces / item.piecesPerSqm;
+      }
+      if (item.sourceKind === 'order') fromOrderPieces += item.pieces;
+      else if (item.sourceKind === 'finished_stock') fromStockPieces += item.pieces;
+      else manualPieces += item.pieces;
+
+      const existing = transferAgg.get(item.transferId);
+      if (existing) {
+        existing.lineCount += 1;
+        existing.boxes += item.boxes;
+        existing.pieces += item.pieces;
+      } else {
+        transferAgg.set(item.transferId, {
+          transferId: item.transferId,
+          transferNo: item.transferNo,
+          status: item.status,
+          destinationName: item.destinationName,
+          carrierName: item.carrierName,
+          dispatchedAt: item.dispatchedAt,
+          lineCount: 1,
+          boxes: item.boxes,
+          pieces: item.pieces,
+          shippingCost: item.shippingCost,
+        });
+      }
+    }
+  }
+
+  let directStockOutPieces = 0;
+  for (const mov of input.finishedStockMovements) {
+    if (mov.movementType !== 'out') continue;
+    if (linkedMovementIds.has(mov.id)) continue;
+    if (!clayMatches(mov.clay)) continue;
+    const ms = parseMs(mov.occurredAt);
+    if (Number.isFinite(ms) && ms >= win.fromMs && ms <= win.toMs) {
+      directStockOutPieces += Math.abs(mov.piecesDelta);
+    }
+  }
+
+  const totalReadyAll = [...readyByOrder.values()].reduce((s, v) => s + v, 0);
+  const totalReadyBefore = [...readyBeforeWin.values()].reduce((s, v) => s + v, 0);
+  const totalReadyUpTo = [...readyUpToWin.values()].reduce((s, v) => s + v, 0);
+
+  const drilldown = [...transferAgg.values()].sort((a, b) => (b.dispatchedAt || '').localeCompare(a.dispatchedAt || '') || b.transferId - a.transferId);
+  const receivedDocs = drilldown.filter((d) => d.status === 'received').length;
+  const pendingReceiveDocs = drilldown.filter((d) => d.status === 'dispatched').length;
+  const shippingCostTotal = round2(drilldown.reduce((sum, d) => sum + (d.shippingCost ?? 0), 0));
+
+  return {
+    opening: Math.max(0, totalReadyBefore - orderShippedBeforeWin),
+    received: receivedReadyInWindow + fromStockPieces + manualPieces,
+    deducted: 0,
+    transferred: dispatchedPieces,
+    closing: Math.max(0, totalReadyUpTo - orderShippedUpToWin),
+    liveBalance: Math.max(0, totalReadyAll - orderShippedAll),
+    sqm: {
+      opening: 0,
+      received: 0,
+      deducted: 0,
+      transferred: round2(dispatchedSqm),
+      closing: 0,
+      liveBalance: 0,
+    },
+    breakdown: {
+      transferDocs: drilldown.length,
+      receivedDocs,
+      pendingReceiveDocs,
+      totalBoxes: dispatchedBoxes,
+      fromOrderPieces,
+      fromStockPieces,
+      manualPieces,
+      directStockOutPieces,
+      shippingCostTotal,
+    },
+    drilldown,
+  };
+}
+
   const currRaw = computeRawClayWindow(input, currWin, clayFilter, nowMs);
   const prevRaw = computeRawClayWindow(input, prevWin, clayFilter, nowMs);
 
   const currTiles = computeTileStagesWindow(input, currWin, clayFilter, nowDay);
   const prevTiles = computeTileStagesWindow(input, prevWin, clayFilter, nowDay);
+
+  const currShip = computeShippingWindow(input, currWin, clayFilter, currTiles.qc.breakdown.toOrder);
+  const prevShip = computeShippingWindow(input, prevWin, clayFilter, prevTiles.qc.breakdown.toOrder);
 
   const generalStock = computeGeneralStockSummary(input, currWin);
   const charts = computeChartsPayload(input, currWin, clayFilter, currTiles.qc.breakdown);
@@ -2348,6 +2575,9 @@ export function computeExecutiveOverview(
         value: deliveredCurr,
         orderAllocated: currTiles.qc.breakdown.toOrder,
         stockDispatched: currTiles.finishedStock.transferred,
+        shippingDispatched: currShip.transferred,
+        shippingBoxes: currShip.breakdown.totalBoxes,
+        directStockOut: currShip.breakdown.directStockOutPieces,
         sqm: deliveredSqm,
         prev: deliveredPrev,
         deltaPct: computeDeltaPct(deliveredCurr, deliveredPrev),
@@ -2458,6 +2688,23 @@ export function computeExecutiveOverview(
         },
         breakdown: currTiles.finishedStock.breakdown,
       },
+      shipping: {
+        unit: 'pieces',
+        opening: currShip.opening,
+        received: currShip.received,
+        deducted: currShip.deducted,
+        transferred: currShip.transferred,
+        closing: currShip.closing,
+        liveBalance: currShip.liveBalance,
+        sqm: currShip.sqm,
+        comparison: {
+          receivedPrev: prevShip.received,
+          receivedDeltaPct: computeDeltaPct(currShip.received, prevShip.received),
+          transferredPrev: prevShip.transferred,
+          transferredDeltaPct: computeDeltaPct(currShip.transferred, prevShip.transferred),
+        },
+        breakdown: currShip.breakdown,
+      },
     },
     drilldowns: {
       rawClay: currRaw.drilldown,
@@ -2466,6 +2713,7 @@ export function computeExecutiveOverview(
       kiln: currTiles.kiln.drilldown,
       qc: currTiles.qc.drilldown,
       finishedStock: currTiles.finishedStock.drilldown,
+      shipping: currShip.drilldown,
     },
     alerts: currTiles.alerts,
     generalStock,

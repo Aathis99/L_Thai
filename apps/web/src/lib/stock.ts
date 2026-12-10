@@ -134,6 +134,7 @@ export interface FinishedMovement {
   voided_by: number | null;
   voided_by_username: string | null;
   void_reason: string;
+  linked_transfer_no?: string | null;
 }
 
 export interface UnifiedStockMovement {

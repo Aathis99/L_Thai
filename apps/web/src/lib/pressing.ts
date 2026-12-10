@@ -31,6 +31,7 @@ export interface ProductionOrder {
   type_id: number;
   purpose: "customer" | "stock";
   customer_reference: string | null;
+  customer_name?: string | null;
   target_pieces: number;
   customer_pieces?: number | null;
   allowance_pieces?: number | null;
@@ -166,6 +167,7 @@ export interface ProductionOrderGroup {
   group_id: number | null;
   purpose: "customer" | "stock";
   customer_reference: string | null;
+  customer_name?: string | null;
   note: string | null;
   created_at: string | null;
   latest_order_id: number;

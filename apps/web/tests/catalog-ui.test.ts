@@ -137,6 +137,7 @@ test("product editing saves description and notes without resubmitting a stale b
     product_code: "T-01", name: "ศิลาแลง", shape: null, size_1: null, size_2: null,
     size_unit: "in", thickness_mm: null, mounting_type: null, active: true,
     description_raw: "รายละเอียดเพิ่มเติม", notes: "แก้หมายเหตุ",
+    box_type_id: null, pieces_per_box_domestic: null, pieces_per_box_export: null, packing_note: null,
   });
 });
 

@@ -103,6 +103,12 @@ function orderNoteText(value: unknown): string | null {
   return normalized || null;
 }
 
+function orderCustomerNameText(value: unknown): string | null {
+  const normalized = text(value ?? undefined, 'ชื่อลูกค้า', false, 160);
+  if (/[\u0000\uD800-\uDFFF]/u.test(normalized)) fail('กรุณาระบุชื่อลูกค้าให้ถูกต้อง');
+  return normalized || null;
+}
+
 const orderBaseCte = `totals AS (
     SELECT order_id, sum(effective_pieces)::double precision AS pieces FROM pressing_effective_entries GROUP BY order_id
   ),
@@ -111,6 +117,7 @@ const orderBaseCte = `totals AS (
   ),
   base AS (
     SELECT o.id,o.group_id,o.line_no,o.type_id,o.target_pieces,o.purpose,o.customer_reference,
+      coalesce(nullif(btrim(o.customer_name),''), nullif(btrim(g.customer_name),'')) AS customer_name,
       g.note AS group_note,g.created_at AS group_created_at,
       coalesce(gc.line_count,1) AS group_line_count,
       o.customer_pieces,o.allowance_percent,o.allowance_pieces,o.color_id,o.color_name,o.pieces_per_sqm,o.production_clay,
@@ -197,7 +204,7 @@ export async function listOrdersPaged(db: Db, query: Record<string, any>) {
   if (search) {
     values.push(`%${search}%`);
     const p = `$${values.length}`;
-    where.push(`(lower(coalesce(customer_reference,'')) LIKE ${p} OR lower(coalesce(group_note,'')) LIKE ${p} OR lower(coalesce(product_name,'')) LIKE ${p} OR lower(coalesce(product_code,'')) LIKE ${p} OR lower(coalesce(color_name,'')) LIKE ${p} OR lower(coalesce(production_clay,'')) LIKE ${p} OR id::text LIKE ${p} OR coalesce(group_id::text,'') LIKE ${p})`);
+    where.push(`(lower(coalesce(customer_reference,'')) LIKE ${p} OR lower(coalesce(customer_name,'')) LIKE ${p} OR lower(coalesce(group_note,'')) LIKE ${p} OR lower(coalesce(product_name,'')) LIKE ${p} OR lower(coalesce(product_code,'')) LIKE ${p} OR lower(coalesce(color_name,'')) LIKE ${p} OR lower(coalesce(production_clay,'')) LIKE ${p} OR id::text LIKE ${p} OR coalesce(group_id::text,'') LIKE ${p})`);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const offset = (page - 1) * pageSize;
@@ -258,6 +265,7 @@ export async function listOrderGroupsPaged(db: Db, query: Record<string, any>) {
       min(group_id) AS group_id,
       min(purpose) AS purpose,
       min(customer_reference) AS customer_reference,
+      max(customer_name) AS customer_name,
       max(group_note) AS note,
       max(group_created_at) AS created_at,
       max(id)::integer AS latest_order_id,
@@ -276,6 +284,7 @@ export async function listOrderGroupsPaged(db: Db, query: Record<string, any>) {
       lower(string_agg(
         concat_ws(' ',
           coalesce(customer_reference,''),
+          coalesce(customer_name,''),
           coalesce(group_note,''),
           coalesce(product_name,''),
           coalesce(product_code,''),
@@ -296,7 +305,7 @@ export async function listOrderGroupsPaged(db: Db, query: Record<string, any>) {
     all(
       db,
       `WITH ${groupedCte}
-       SELECT group_key, group_id, purpose, customer_reference, note, created_at, latest_order_id,
+       SELECT group_key, group_id, purpose, customer_reference, customer_name, note, created_at, latest_order_id,
          line_count, short_lines, complete_lines, over_lines,
          total_target_pieces, total_pressed_pieces, total_short_pieces, total_over_pieces, total_target_sqm,
          has_entries, has_issues, has_mesh
@@ -337,6 +346,7 @@ export async function listOrderGroupsPaged(db: Db, query: Record<string, any>) {
       group_id: row.group_id == null ? null : Number(row.group_id),
       purpose: row.purpose as 'customer' | 'stock',
       customer_reference: row.customer_reference as string | null,
+      customer_name: row.customer_name as string | null,
       note: row.note as string | null,
       created_at: row.created_at as string | null,
       latest_order_id: Number(row.latest_order_id),
@@ -378,6 +388,7 @@ export async function createOrder(db: Db, body: Body, groupMeta?: { groupId: num
   const reference = purpose === 'customer'
     ? pressingText(body.customer_reference, 'เลขอ้างอิงออเดอร์', true)
     : pressingText(body.customer_reference, 'เลขอ้างอิงออเดอร์', false);
+  const customerName = orderCustomerNameText(body.customer_name);
   const groupId = groupMeta?.groupId ?? null;
   const lineNo = groupMeta?.lineNo ?? null;
   const type = await one(db, 'SELECT active,destination,clay,pieces_per_sqm FROM pressing_types WHERE id=$1', [typeId]);
@@ -394,8 +405,8 @@ export async function createOrder(db: Db, body: Body, groupMeta?: { groupId: num
   const production = !!product || body.customer_pieces !== undefined || body.allowance_percent !== undefined || body.color_id !== undefined || requestedDestination !== undefined;
   if (!production) {
     const target = integer(body.target_pieces, 'ยอดสั่งปั๊ม');
-    const saved=(await one(db, `INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,group_id,line_no)
-      VALUES($1,$2,$3,$4,$5,$6) RETURNING id`, [typeId, target, purpose, reference, groupId, lineNo])).id;
+    const saved=(await one(db, `INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,customer_name,group_id,line_no)
+      VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id`, [typeId, target, purpose, reference, customerName, groupId, lineNo])).id;
     return snapshotOrder(db,saved,product);
   }
   if (purpose === 'stock') {
@@ -403,15 +414,15 @@ export async function createOrder(db: Db, body: Body, groupMeta?: { groupId: num
     const target=integer(body.target_pieces,'ยอดสั่งผลิตเก็บสต็อก');
     const color=effectiveDestination==='color' && (product || body.color_id != null) ? await one(db,'SELECT id,name FROM color_chart_entries WHERE id=$1',[integer(body.color_id,'สีเคลือบ')]) : null;
     if(effectiveDestination==='color'&&(product || body.color_id != null)&&!color)fail('ไม่พบสีเคลือบที่เลือก');
-    const saved=(await one(db,`INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,color_id,color_name,pieces_per_sqm,production_destination,production_clay,group_id,line_no)
-      VALUES($1,$2,'stock',$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id`,[typeId,target,reference,color?.id??null,color?.name??null,type.pieces_per_sqm,effectiveDestination,type.clay,groupId,lineNo])).id;
+    const saved=(await one(db,`INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,customer_name,color_id,color_name,pieces_per_sqm,production_destination,production_clay,group_id,line_no)
+      VALUES($1,$2,'stock',$3,$4,$5,$6,$7,$8,$9,$10,$11) RETURNING id`,[typeId,target,reference,customerName,color?.id??null,color?.name??null,type.pieces_per_sqm,effectiveDestination,type.clay,groupId,lineNo])).id;
     return snapshotOrder(db,saved,product);
   }
   const details = await orderProductionDetails(db, effectiveDestination, body);
-  const saved=(await one(db, `INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,
+  const saved=(await one(db, `INSERT INTO pressing_orders(type_id,target_pieces,purpose,customer_reference,customer_name,
     customer_pieces,allowance_percent,allowance_pieces,color_id,color_name,pieces_per_sqm,production_destination,production_clay,group_id,line_no)
-    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING id`,
-  [typeId, details.target, purpose, reference, details.customer, details.percent, details.allowance,
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) RETURNING id`,
+  [typeId, details.target, purpose, reference, customerName, details.customer, details.percent, details.allowance,
     details.color?.id ?? null, details.color?.name ?? null, type.pieces_per_sqm,effectiveDestination,type.clay,groupId,lineNo])).id;
   return snapshotOrder(db,saved,product);
 }
@@ -433,14 +444,15 @@ export async function createOrderGroup(db: Db, body: Body, actorId: number): Pro
   const reference = purpose === 'customer'
     ? pressingText(body.customer_reference, 'เลขอ้างอิงออเดอร์', true)
     : pressingText(body.customer_reference, 'เลขอ้างอิงออเดอร์', false);
+  const customerName = orderCustomerNameText(body.customer_name);
   const note = orderNoteText(body.note);
   const items = validateOrderItemsArray(body.items);
 
   const groupRow = await one(
     db,
-    `INSERT INTO pressing_order_groups(purpose,customer_reference,note,created_by)
-     VALUES($1,$2,$3,$4) RETURNING id`,
-    [purpose, reference, note, actorId],
+    `INSERT INTO pressing_order_groups(purpose,customer_reference,customer_name,note,created_by)
+     VALUES($1,$2,$3,$4,$5) RETURNING id`,
+    [purpose, reference, customerName, note, actorId],
   );
   const groupId = Number(groupRow.id);
   const orderIds: number[] = [];
@@ -448,7 +460,7 @@ export async function createOrderGroup(db: Db, body: Body, actorId: number): Pro
     try {
       const orderId = await createOrder(
         db,
-        { ...items[i], purpose, customer_reference: reference },
+        { ...items[i], purpose, customer_reference: reference, customer_name: customerName },
         { groupId, lineNo: i + 1 },
       );
       orderIds.push(orderId);
@@ -465,7 +477,7 @@ export async function createOrderGroup(db: Db, body: Body, actorId: number): Pro
 export async function addOrderGroupItems(db: Db, groupId: number, body: Body): Promise<{ groupId: number; orderIds: number[] }> {
   const group = await one(
     db,
-    'SELECT id, purpose, customer_reference FROM pressing_order_groups WHERE id=$1 FOR UPDATE',
+    'SELECT id, purpose, customer_reference, customer_name FROM pressing_order_groups WHERE id=$1 FOR UPDATE',
     [groupId],
   );
   if (!group) fail('ไม่พบใบสั่งผลิต', 404);
@@ -481,7 +493,7 @@ export async function addOrderGroupItems(db: Db, groupId: number, body: Body): P
     try {
       const orderId = await createOrder(
         db,
-        { ...items[i], purpose: group.purpose, customer_reference: group.customer_reference },
+        { ...items[i], purpose: group.purpose, customer_reference: group.customer_reference, customer_name: group.customer_name },
         { groupId, lineNo: startLine + i + 1 },
       );
       orderIds.push(orderId);
@@ -499,18 +511,23 @@ export async function updateOrderGroup(db: Db, groupId: number, body: Body): Pro
   groupId: number;
   previousReference: string | null;
   customerReference: string | null;
+  previousCustomerName: string | null;
+  customerName: string | null;
   previousNote: string | null;
   note: string | null;
 }> {
   const group = await one(
     db,
-    'SELECT id, purpose, customer_reference, note FROM pressing_order_groups WHERE id=$1 FOR UPDATE',
+    'SELECT id, purpose, customer_reference, customer_name, note FROM pressing_order_groups WHERE id=$1 FOR UPDATE',
     [groupId],
   );
   if (!group) fail('ไม่พบใบสั่งผลิต', 404);
   await all(db, 'SELECT id FROM pressing_orders WHERE group_id=$1 FOR UPDATE', [groupId]);
 
   const nextNote = body.note === undefined ? (group.note as string | null) : orderNoteText(body.note);
+  const nextCustomerName = body.customer_name === undefined
+    ? (group.customer_name as string | null)
+    : orderCustomerNameText(body.customer_name);
   const nextRef = body.customer_reference === undefined
     ? (group.customer_reference as string | null)
     : group.purpose === 'customer'
@@ -518,6 +535,7 @@ export async function updateOrderGroup(db: Db, groupId: number, body: Body): Pro
       : pressingText(body.customer_reference, 'เลขอ้างอิงออเดอร์', false);
 
   const refChanged = nextRef !== (group.customer_reference ?? null);
+  const customerNameChanged = nextCustomerName !== (group.customer_name ?? null);
   if (refChanged) {
     const usage = await one(
       db,
@@ -532,19 +550,21 @@ export async function updateOrderGroup(db: Db, groupId: number, body: Body): Pro
   }
 
   await db.query(
-    'UPDATE pressing_order_groups SET customer_reference=$1, note=$2 WHERE id=$3',
-    [nextRef, nextNote, groupId],
+    'UPDATE pressing_order_groups SET customer_reference=$1, customer_name=$2, note=$3 WHERE id=$4',
+    [nextRef, nextCustomerName, nextNote, groupId],
   );
-  if (refChanged) {
+  if (refChanged || customerNameChanged) {
     await db.query(
-      'UPDATE pressing_orders SET customer_reference=$1 WHERE group_id=$2',
-      [nextRef, groupId],
+      'UPDATE pressing_orders SET customer_reference=$1, customer_name=$2 WHERE group_id=$3',
+      [nextRef, nextCustomerName, groupId],
     );
   }
   return {
     groupId,
     previousReference: group.customer_reference as string | null,
     customerReference: nextRef,
+    previousCustomerName: group.customer_name as string | null,
+    customerName: nextCustomerName,
     previousNote: group.note as string | null,
     note: nextNote,
   };

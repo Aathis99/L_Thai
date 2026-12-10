@@ -229,7 +229,7 @@ export default function ExecutivePanel({ api }: { api: Api }) {
               </span>
             </div>
             <p className="exec-subtitle">
-              สรุปปริมาณงานผลิต 6 ขั้นตอน (ยกมา · ได้มา · หักเสีย · ส่งต่อ · คงเหลือ) พร้อมกราฟแนวโน้มและสัดส่วนจากข้อมูลหน้างานจริง
+              สรุปปริมาณงานผลิต 7 ขั้นตอน (ยกมา · ได้มา · หักเสีย · ส่งต่อ · คงเหลือ) พร้อมกราฟแนวโน้มและสัดส่วนจากข้อมูลหน้างานจริง
             </p>
           </div>
 
@@ -298,7 +298,7 @@ export default function ExecutivePanel({ api }: { api: Api }) {
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                 <polyline points="9 12 11 14 15 10" />
               </svg>
-              <span>สรุปยอด 6 ขั้นตอน (อ่านอย่างเดียว)</span>
+              <span>สรุปยอด 7 ขั้นตอน (อ่านอย่างเดียว)</span>
             </span>
             <span className="exec-trust-badge">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -383,7 +383,7 @@ export default function ExecutivePanel({ api }: { api: Api }) {
 
           {loading && !data ? (
             <div className="exec-glass-card exec-loading" role="status" aria-live="polite">
-              กำลังรวบรวมตัวเลขและกราฟจากสายการผลิตทั้ง 6 ขั้นตอน...
+              กำลังรวบรวมตัวเลขและกราฟจากสายการผลิตทั้ง 7 ขั้นตอน...
             </div>
           ) : data ? (
             <div className={loading ? "exec-content loading" : "exec-content"}>

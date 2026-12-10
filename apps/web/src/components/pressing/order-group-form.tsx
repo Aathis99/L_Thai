@@ -383,6 +383,7 @@ export default function OrderGroupForm({
 
   const [purpose, setPurpose] = useState<"customer" | "stock">(appendGroup?.purpose ?? "customer");
   const [reference, setReference] = useState(appendGroup?.customer_reference ?? "");
+  const [customerName, setCustomerName] = useState(appendGroup?.customer_name ?? "");
   const [note, setNote] = useState(appendGroup?.note ?? "");
   const [lines, setLines] = useState<OrderLineDraft[]>(() => [createEmptyLineDraft("line-1", "product")]);
   const [busy, setBusy] = useState(false);
@@ -587,6 +588,7 @@ export default function OrderGroupForm({
       : {
           purpose,
           customer_reference: reference.trim() || null,
+          customer_name: customerName.trim() || null,
           note: note.trim() || null,
           items: builtItems,
         };
@@ -680,11 +682,19 @@ export default function OrderGroupForm({
                     ]}
                   />
                   <Field
-                    label={purpose === "customer" ? "เลขอ้างอิงออเดอร์ลูกค้า / ชื่อลูกค้า" : "เลขอ้างอิงงานสั่งเก็บสต็อก (ไม่บังคับ)"}
+                    label={purpose === "customer" ? "เลขอ้างอิงออเดอร์ (JOB NO)" : "เลขอ้างอิงงานสั่งเก็บสต็อก (ไม่บังคับ)"}
                     name="customer_reference"
                     value={reference}
                     onChange={(event) => setReference(event.target.value)}
                     required={purpose === "customer"}
+                  />
+                  <Field
+                    label="ชื่อลูกค้า (ไม่บังคับ — ส่งต่อไปหน้างานจัดส่งอัตโนมัติ)"
+                    name="customer_name"
+                    maxLength={160}
+                    placeholder="เช่น บจ.กรณิศ ก่อสร้าง"
+                    value={customerName}
+                    onChange={(event) => setCustomerName(event.target.value)}
                   />
                 </div>
                 <label className="field">

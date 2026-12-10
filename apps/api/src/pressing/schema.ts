@@ -32,6 +32,8 @@ export async function migratePressing(db: Db): Promise<void> {
       customer_reference TEXT,
       CHECK (purpose <> 'customer' OR NULLIF(btrim(customer_reference), '') IS NOT NULL)
     );
+    ALTER TABLE pressing_order_groups ADD COLUMN IF NOT EXISTS customer_name TEXT;
+    ALTER TABLE pressing_orders ADD COLUMN IF NOT EXISTS customer_name TEXT;
     ALTER TABLE pressing_orders ADD COLUMN IF NOT EXISTS group_id INTEGER REFERENCES pressing_order_groups(id);
     ALTER TABLE pressing_orders ADD COLUMN IF NOT EXISTS line_no INTEGER CHECK (line_no > 0);
     CREATE INDEX IF NOT EXISTS pressing_orders_type_id_idx ON pressing_orders(type_id);

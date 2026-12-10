@@ -415,6 +415,11 @@ export default function Orders({
                               <StatusPill status={groupStatus} />
                             </div>
                             <div className="order-group-meta">
+                              {group.customer_name ? (
+                                <span>
+                                  ลูกค้า: <strong>{group.customer_name}</strong>
+                                </span>
+                              ) : null}
                               <span>
                                 ปั๊มครบ <strong>{count(group.completed_lines)}/{count(group.line_count)}</strong> รายการ
                               </span>
@@ -703,6 +708,7 @@ export default function Orders({
             <Facts
               values={{
                 ...(detailOrder.group_id != null ? { "ชุดใบสั่งผลิต": `#G${detailOrder.group_id}` } : {}),
+                ...(detailOrder.customer_name ? { "ชื่อลูกค้า": detailOrder.customer_name } : {}),
                 ...(detailOrder.group_note ? { "หมายเหตุใบสั่ง": detailOrder.group_note } : {}),
                 ...(detailOrder.group_created_at ? { "เปิดใบสั่งเมื่อ": timestamp(detailOrder.group_created_at) } : {}),
                 ...(detailOrder.product_name ? { "รายการสินค้า": `${detailOrder.product_code} · ${detailOrder.product_name}` } : {}),
@@ -818,6 +824,7 @@ export default function Orders({
             ...(editor.group.can_edit_reference
               ? { customer_reference: formText(form, "customer_reference") || null }
               : {}),
+            customer_name: formText(form, "customer_name") || null,
             note: formText(form, "note") || null,
           })}
         >
@@ -825,15 +832,22 @@ export default function Orders({
             {orderPurposes[editor.group.purpose]} · {count(editor.group.line_count)} รายการ
           </p>
           <Field
-            label={editor.group.purpose === "customer" ? "เลขอ้างอิงออเดอร์ลูกค้า" : "เลขอ้างอิงงานเก็บสต็อก (ไม่บังคับ)"}
+            label={editor.group.purpose === "customer" ? "เลขอ้างอิงออเดอร์ (JOB NO)" : "เลขอ้างอิงงานเก็บสต็อก (ไม่บังคับ)"}
             name="customer_reference"
             defaultValue={editor.group.customer_reference ?? ""}
             required={editor.group.purpose === "customer" && editor.group.can_edit_reference}
             disabled={!editor.group.can_edit_reference}
           />
+          <Field
+            label="ชื่อลูกค้า (ไม่บังคับ)"
+            name="customer_name"
+            maxLength={160}
+            defaultValue={editor.group.customer_name ?? ""}
+            placeholder="เช่น บจ.กรณิศ ก่อสร้าง"
+          />
           {!editor.group.can_edit_reference ? (
             <p className="helper">
-              ล็อกเลขอ้างอิงออเดอร์เนื่องจากมีรายการในใบสั่งนี้เริ่มปั๊มหรือเบิกแล้ว แต่ยังแก้ไขหมายเหตุได้ตลอด
+              ล็อกเลขอ้างอิงออเดอร์เนื่องจากมีรายการในใบสั่งนี้เริ่มปั๊มหรือเบิกแล้ว แต่ยังแก้ไขชื่อลูกค้าและหมายเหตุได้ตลอด
             </p>
           ) : null}
           <label className="field">
