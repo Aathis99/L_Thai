@@ -2,6 +2,15 @@
 
 อัปเดต: 10 ธันวาคม 2026
 
+## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ระบบจัดการ Session & Cookie (`เซสชันและนโยบาย`, `อุปกรณ์ของฉัน`, Sliding Idle/Absolute Timeout, Remember Me, เตะเซสชัน, แจ้งเตือนก่อนหมดเวลา, ซิงก์ข้ามแท็บ) และระบบจดจำสถานะพื้นที่ทำงาน 3 ชั้นทุกโมดูล
+
+- ผู้ใช้สั่ง commit/merge `new_feature` เข้า `main` (`เพิ่มงานงานจัดส่ง ตัวต้นแบบ`), deploy ขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) และเก็บกวาดชุด QA เมื่อ 10 ธันวาคม 2026:
+  - **สำรองฐานหลักสดก่อนขึ้นระบบ:** `data/backups/sessions-release-20261210-131516/lthai.dump` (`5,401,072` bytes, SHA-256 `073311C9AF3A78B70DE6AF844A275BF88D9C072C2AF67A5995A2A75A8495B8D2`, สำเนาไว้ทั้งใน `D:\LThai-ag-fortest\data\backups\` และ `D:\LThai\data\backups\` นอก Git ร่วมกับชุดสำรองก่อน QA `sessions-qa-20261210-111857`)
+  - **โค้ดและ deploy:** commit บน `new_feature` (`fa1c0cd`: `เพิ่มงานงานจัดส่ง ตัวต้นแบบ`) → merge แบบ `--no-ff` เข้า `main` (`7ae7fdf`) → ซิงก์ `new_feature` ตรงกับ `main` → rebuild และ deploy `lthai-docker` (`api`, `web`) จาก `main` บน `D:\LThai` ผ่านและ healthy ครบทั้ง 3 คอนเทนเนอร์ (`pg`, `api`, `web`) พร้อม migration อัตโนมัติสร้างตาราง `session_policies` (ค่าตั้งต้น Idle `120` นาที, Absolute `12` ชม., Remember Me เปิด `7` วัน / Idle `24` ชม., สูงสุด `3` อุปกรณ์/บัญชี, เตือนก่อนหมด `5` นาที), ขยายตาราง `sessions` และ auto-grant สิทธิ์ `sessions.manage` ให้ `ผู้ดูแลระบบ` (ไม่ restore ฐาน QA ทับ `lthai`)
+  - **ผลตรวจระบบหลักสด:** `GET http://127.0.0.1:3001/` ตอบ `200`, `/api/health` ตอบ `{"ok":true,"database":"postgresql"}`, `/api/setup` ตอบ `{"required":false,"remember_me_enabled":true,"remember_me_days":7}`, `/api/sessions`, `/api/sessions/policy`, `/api/sessions/mine`, `/api/shipping/overview` ปฏิเสธผู้ไม่เข้าสู่ระบบ `401` (`code: "session_missing"`); ฐาน `lthai` คงข้อมูลเดิมครบ 100% (`policy_tbl=session_policies`, `idle_min=120`, `abs_hr=12`, `rem_on=true`, `max_dev=3`, `admin_perm=true`, `employees=37`, `products=161`, `box_types=6`, `users=2`, `qa_users=0`)
+  - **เก็บกวาดชุด QA เรียบร้อย:** ลบ `lthai-session-qa-qa-{web,api,pg}-1`, volume `lthai-session-qa_session_qa_pgdata`, network `lthai-session-qa_default`, QA images และโฟลเดอร์ `.qa/session-management` เหลือเฉพาะ `lthai-docker` (`3001`/`5434`) เป็น stack เดียวของ LThai
+- **ขั้นถัดไป:** ใช้งานระบบจัดการ Session & Cookie (`อุปกรณ์ของฉัน`, `บุคลากรและระบบ → เซสชันและนโยบาย`, Remember Me, แจ้งเตือนก่อนหมดเวลา, ซิงก์ข้ามแท็บ) และการจดจำตำแหน่งหน้า/แท็บ/ตัวกรอง/Pagination 3 ชั้นได้ทันทีที่ **`http://127.0.0.1:3001`**; งานพัฒนาหรือแก้ไขรอบถัดไปทั้งหมดทำบน branch `new_feature` (ซิงก์ตรงกับ `main` แล้ว) ใน worktree `d:\LThai-ag-fortest`
+
 ## พัฒนาและทดสอบบน Docker QA แล้วบน branch `new_feature` — ระบบจัดการ Session & Cookie (`เซสชันและนโยบาย`, `อุปกรณ์ของฉัน`, Sliding Idle/Absolute Timeout, Remember Me, เตะเซสชัน, แจ้งเตือนก่อนหมดเวลา, ซิงก์ข้ามแท็บ) และระบบจดจำสถานะพื้นที่ทำงาน 3 ชั้นทุกโมดูล
 
 - ออกแบบและพัฒนาครบตามข้อยุติ Q1–Q10, [GLOSSARY.md](../GLOSSARY.md) และ [ADR 0020](adr/0020-session-policy-and-workspace-persistence.md) บน branch `new_feature` ใน `d:\LThai-ag-fortest` (ยังไม่แตะ `main` หรือระบบหลัก `lthai-docker` พอร์ต `3001`/`5434`):
