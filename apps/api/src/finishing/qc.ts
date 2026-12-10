@@ -4,6 +4,7 @@ import { calendarDate, integer, pressingText } from '../pressing/catalog.js';
 import { requireRound } from './firing.js';
 import { finishingRequest, type Body, type Recorder } from './requests.js';
 import { assertFinishedStockNonNegative } from '../stock/finished.js';
+import { assertShippingOrderBalances } from '../shipping/guards.js';
 
 export function listQc(db: Db) {
   return all(db, `SELECT q.*,to_char(q.sorted_on,'YYYY-MM-DD') AS sorted_on,
@@ -165,6 +166,7 @@ export function voidAllocation(db: Db, body: Body, actor: Recorder) {
     ) ORDER BY r.id LIMIT 1`, [allocation.order_id]);
     if (receipt) fail('กรุณาย้อนรายการรับเข้าสต็อก #' + receipt.id + ' ก่อนย้อนยอดจัดสรรใบนี้', 409);
     await db.query('UPDATE firing_qc_allocations SET voided_at=now() WHERE id=$1', [id]);
+    await assertShippingOrderBalances(db);
     await audit(db, actor.username, 'ย้อนยอดจัดสรรแผ่นดี', id + ' · ' + reason);
     return id;
   });

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState } from "react";
+import dynamic from "next/dynamic";
 import { InlineAlert } from "./alert/inline-alert";
 import { useAlert } from "./alert/provider";
 import Auth from "./auth";
@@ -16,6 +17,7 @@ import RecordTable from "./record-table";
 import StockPanel from "./stock/panel";
 import RawClayPanel from "./raw-clay/panel";
 import ExecutivePanel from "./executive/panel";
+const ShippingPanel = dynamic(() => import("./shipping/panel"), { ssr: false });
 import { PaginationBar, QuickRangeBar } from "./ui/pagination";
 import { visibleCategoryTabs, type CategoryTab } from "../lib/category";
 import {
@@ -54,12 +56,12 @@ import {
   type View,
 } from "../lib/types";
 
-type WorkspaceView = View | "executive" | "pressing" | "category" | "glazing" | "firing" | "qc" | "stock" | "raw-clay";
-const workspaceViews: WorkspaceView[] = ["executive", ...views, "category", "raw-clay", "stock", "pressing", "glazing", "firing", "qc"];
+type WorkspaceView = View | "executive" | "pressing" | "category" | "glazing" | "firing" | "qc" | "stock" | "shipping" | "raw-clay";
+const workspaceViews: WorkspaceView[] = ["executive", ...views, "category", "raw-clay", "stock", "shipping", "pressing", "glazing", "firing", "qc"];
 
 const navGroups: { id: NavGroupId; title: string; views: WorkspaceView[] }[] = [
   { id: "executive", title: "สำหรับผู้บริหาร", views: ["executive"] },
-  { id: "production", title: "สายการผลิต", views: ["raw-clay", "pressing", "glazing", "firing", "qc", "stock"] },
+  { id: "production", title: "สายการผลิต", views: ["raw-clay", "pressing", "glazing", "firing", "qc", "stock", "shipping"] },
   { id: "master", title: "ข้อมูลหลัก", views: ["category"] },
   { id: "people", title: "บุคลากรและระบบ", views: ["employees", "positions", "roles", "users", "audit"] },
 ];
@@ -88,6 +90,8 @@ function NavIcon({ name, size = 18 }: { name: WorkspaceView | "factory" | "logou
       return <svg {...props}><path d="M9 11l3 3L22 4" /><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" /></svg>;
     case "stock":
       return <svg {...props}><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z" /><path d="m3.3 7 8.7 5 8.7-5" /><path d="M12 22V12" /></svg>;
+    case "shipping":
+      return <svg {...props}><path d="M14 18V6a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v11a1 1 0 0 0 1 1h2" /><path d="M15 18H9" /><path d="M19 18h2a1 1 0 0 0 1-1v-3.65a1 1 0 0 0-.22-.624l-3.48-4.35A1 1 0 0 0 17.52 8H14" /><circle cx="17" cy="18" r="2" /><circle cx="7" cy="18" r="2" /></svg>;
     case "category":
       return <svg {...props}><path d="M12 2 2 7l10 5 10-5-10-5Z" /><path d="m2 17 10 5 10-5" /><path d="m2 12 10 5 10-5" /></svg>;
     case "employees":
@@ -124,6 +128,7 @@ function canOpenView(user: SessionUser, view: WorkspaceView) {
   if (view === "category") return visibleCategoryTabs(user.permissions).length > 0;
   if (view === "glazing" || view === "firing" || view === "qc") return user.permissions.includes("finishing.read");
   if (view === "stock") return visibleStockTabs(user.permissions).length > 0;
+  if (view === "shipping") return user.permissions.includes("shipping.read");
   return allowed(user, view);
 }
 
@@ -136,6 +141,7 @@ function workspaceLabel(view: WorkspaceView | null) {
   if (view === "firing") return "งานเตา";
   if (view === "qc") return "ตรวจสอบคุณภาพ(QC)";
   if (view === "stock") return "สต็อก";
+  if (view === "shipping") return "งานจัดส่ง";
   return view ? labels[view] : "พื้นที่ทำงาน";
 }
 
@@ -496,9 +502,10 @@ export default function Workspace() {
   const showCategory = canOpenView(user, "category");
   const showFinishing = canOpenView(user, "glazing");
   const showStock = canOpenView(user, "stock");
-  const showFactoryNav = showExecutive || showPressing || showCategory || showFinishing || showStock || canOpenView(user, "raw-clay");
+  const showShipping = canOpenView(user, "shipping");
+  const showFactoryNav = showExecutive || showPressing || showCategory || showFinishing || showStock || showShipping || canOpenView(user, "raw-clay");
   const recordView = view === "executive" || view === "pressing" || view === "category" || view === "glazing" ||
-    view === "firing" || view === "qc" || view === "stock" || view === "raw-clay" ? null : view;
+    view === "firing" || view === "qc" || view === "stock" || view === "shipping" || view === "raw-clay" ? null : view;
   const categoryTabs = showCategory ? visibleCategoryTabs(user.permissions) : [];
   const activeCategoryTab = categoryTabs.find((tab) => tab.id === categoryTab)?.id ?? categoryTabs[0]?.id;
   const viewportLocked = Boolean(
@@ -671,7 +678,7 @@ export default function Workspace() {
             <div className="page-head">
               <div>
                 <h1>{workspaceLabel(view)}</h1>
-                {view !== "stock" && view !== "glazing" && view !== "firing" && view !== "qc" && view !== "raw-clay" && <p>
+                {view !== "stock" && view !== "shipping" && view !== "glazing" && view !== "firing" && view !== "qc" && view !== "raw-clay" && <p>
                   {view === "pressing"
                     ? "ใบสั่งผลิตและยอดปั๊ม"
                     : view === "category"
@@ -741,6 +748,7 @@ export default function Workspace() {
               openQc={roundId=>void navigate('qc',{roundId})} openStock={()=>void navigate('stock',{stockTab:'finished'})}
               openFiringPlanner={()=>void navigate('firing',{kilnTab:'วางแผน'})}/>}
             {view === "stock" && showStock && <StockPanel api={api} user={user} initialTab={stockTab} />}
+            {view === "shipping" && showShipping && <ShippingPanel api={api} user={user} />}
             {view === "raw-clay" && canOpenView(user, "raw-clay") && <RawClayPanel api={api} user={user} />}
             {recordView && (
               <section className="panel people-panel">

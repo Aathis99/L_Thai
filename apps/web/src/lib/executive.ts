@@ -1,7 +1,7 @@
 export type ExecutivePreset = "today" | "week" | "month" | "quarter" | "year" | "custom";
 export type CanonicalClay = "แดง" | "ขาว" | "ศิลาแลง" | "สี";
 export type ExecutiveClayFilter = "all" | CanonicalClay;
-export type StageKey = "rawClay" | "pressing" | "glazing" | "kiln" | "qc" | "finishedStock";
+export type StageKey = "rawClay" | "pressing" | "glazing" | "kiln" | "qc" | "finishedStock" | "shipping";
 
 export interface Clock24hValue {
   date: string;
@@ -123,6 +123,19 @@ export interface FinishedStockDrillRow {
   liveBalance: number;
 }
 
+export interface ShippingDrillRow {
+  transferId: number;
+  transferNo: string;
+  status: "dispatched" | "received";
+  destinationName: string;
+  carrierName: string | null;
+  dispatchedAt: string;
+  lineCount: number;
+  boxes: number;
+  pieces: number;
+  shippingCost: number | null;
+}
+
 export interface WasteSummaryItem {
   stageKey: "pressing_in_glazing" | "glazing" | "qc_waste" | "qc_repair";
   label: string;
@@ -238,7 +251,17 @@ export interface ExecutiveOverviewResponse {
     rawClayReceivedKg: { value: number; prev: number; deltaPct: number | null };
     pressedPieces: { value: number; sqm: number; prev: number; deltaPct: number | null };
     qcPassedGood: { value: number; aPlus: number; sqm: number; passRatePct: number | null; prev: number; deltaPct: number | null };
-    finishedDelivered: { value: number; orderAllocated: number; stockDispatched: number; sqm: number; prev: number; deltaPct: number | null };
+    finishedDelivered: {
+      value: number;
+      orderAllocated: number;
+      stockDispatched: number;
+      shippingDispatched?: number;
+      shippingBoxes?: number;
+      directStockOut?: number;
+      sqm: number;
+      prev: number;
+      deltaPct: number | null;
+    };
   };
   charts: ExecutiveChartsPayload;
   stages: {
@@ -248,6 +271,17 @@ export interface ExecutiveOverviewResponse {
     kiln: StageMetric<{ fromGlazing: number; fromBreeze: number; fromRepair: number; breezeWaiting: number; repairWaiting: number; kilnStatus: { idle: number; firing: number; paused: number; disabled: number } }>;
     qc: StageMetric<{ passedGood: number; aPlus: number; otherGrades: number; waste: number; underfired: number; touchup: number; toOrder: number; toStock: number; draftPieces: number; passRatePct: number | null; meshCompleted: number; meshWaiting: number }>;
     finishedStock: StageMetric<{ fromQc: number; opening: number; adjustNet: number; dispatched: number }>;
+    shipping?: StageMetric<{
+      transferDocs: number;
+      receivedDocs: number;
+      pendingReceiveDocs: number;
+      totalBoxes: number;
+      fromOrderPieces: number;
+      fromStockPieces: number;
+      manualPieces: number;
+      directStockOutPieces: number;
+      shippingCostTotal: number;
+    }>;
   };
   drilldowns: {
     rawClay: RawClayDrillRow[];
@@ -256,6 +290,7 @@ export interface ExecutiveOverviewResponse {
     kiln: KilnDrillRow[];
     qc: QcDrillRow[];
     finishedStock: FinishedStockDrillRow[];
+    shipping?: ShippingDrillRow[];
   };
   alerts: {
     wasteSummary: WasteSummaryItem[];

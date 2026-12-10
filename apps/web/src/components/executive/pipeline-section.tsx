@@ -86,6 +86,16 @@ const STAGE_META: StageMeta[] = [
     transferredLabel: "− เบิกจ่ายออก",
     closingLabel: "= คงเหลือพร้อมขาย",
   },
+  {
+    key: "shipping",
+    step: 7,
+    title: "งานจัดส่ง",
+    subtitle: "ใบโอนจัดส่ง → ยอดส่งออกจริง",
+    receivedLabel: "+ พร้อมส่งรับเข้า",
+    deductedLabel: "—",
+    transferredLabel: "− จัดส่งออกจริง",
+    closingLabel: "= รอจัดส่งคงค้าง",
+  },
 ];
 
 function formatStageValue(
@@ -429,6 +439,63 @@ function StageDrilldownContent({
     );
   }
 
+  if (stageKey === "shipping") {
+    const rows = (data.drilldowns.shipping ?? []).filter(
+      (r) =>
+        !q ||
+        r.transferNo.toLowerCase().includes(q) ||
+        r.destinationName.toLowerCase().includes(q) ||
+        (r.carrierName ?? "").toLowerCase().includes(q),
+    );
+    if (!rows.length) return <p className="exec-empty">ไม่มีรายการใบโอนจัดส่งในช่วงเวลานี้</p>;
+    const paged = paginateSlice(rows, page, pageSize);
+    return (
+      <>
+        <div className="exec-table-wrap">
+          <table className="exec-table">
+            <thead>
+              <tr>
+                <th>เลขที่ใบโอน</th>
+                <th>ปลายทาง</th>
+                <th>ขนส่ง</th>
+                <th>วันเวลาจัดส่ง</th>
+                <th>สถานะ</th>
+                <th className="num">รายการ</th>
+                <th className="num">กล่อง</th>
+                <th className="num">ชิ้นรวม</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paged.items.map((r) => (
+                <tr key={r.transferId}>
+                  <td><strong>{r.transferNo}</strong></td>
+                  <td>{r.destinationName}</td>
+                  <td>{r.carrierName || "—"}</td>
+                  <td>{formatExecutiveDateTime24h(r.dispatchedAt)}</td>
+                  <td>{r.status === "received" ? "รับสินค้าแล้ว" : "จัดส่งแล้ว"}</td>
+                  <td className="num">{formatNumber(r.lineCount)}</td>
+                  <td className="num">{formatNumber(r.boxes)}</td>
+                  <td className="num strong">{formatNumber(r.pieces)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <PaginationBar
+          page={paged.page}
+          pageSize={pageSize}
+          total={paged.total}
+          pageSizeOptions={[25, 50, 100]}
+          onPageChange={setPage}
+          onPageSizeChange={(next) => {
+            setPageSize(next);
+            setPage(1);
+          }}
+        />
+      </>
+    );
+  }
+
   const rows = data.drilldowns.finishedStock.filter(
     (r) => !q || r.label.toLowerCase().includes(q) || r.colorName.toLowerCase().includes(q) || r.clay.toLowerCase().includes(q),
   );
@@ -498,6 +565,7 @@ export const PipelineSection = memo(function PipelineSection({
     const k = data.stages.kiln.breakdown;
     const q = data.stages.qc.breakdown;
     const f = data.stages.finishedStock.breakdown;
+    const sh = data.stages.shipping?.breakdown;
     return {
       rawClay: `ใบรับ ${formatNumber(data.stages.rawClay.breakdown.receiptDocs)} · ใบเบิกโม่ ${formatNumber(data.stages.rawClay.breakdown.issueDocs)}`,
       pressing: `ส่งชุบ ${formatNumber(p.toGlazing)} · บรีสเข้าเตา ${formatNumber(p.toKilnBreeze)} · ปัจจุบันพัก ${formatNumber(p.liveResting)} / พร้อมเบิก ${formatNumber(p.liveReady)}`,
@@ -505,6 +573,9 @@ export const PipelineSection = memo(function PipelineSection({
       kiln: `จากชุบ ${formatNumber(k.fromGlazing)} · บรีส ${formatNumber(k.fromBreeze)} · ซ่อมเผาซ้ำ ${formatNumber(k.fromRepair)} · เตาว่าง ${k.kilnStatus.idle} / เผา ${k.kilnStatus.firing} / พัก ${k.kilnStatus.paused} / ปิด ${k.kilnStatus.disabled}`,
       qc: `ผ่านดี ${formatNumber(q.passedGood)} (A+ ${formatNumber(q.aPlus)}${q.otherGrades > 0 ? `, อื่น ${formatNumber(q.otherGrades)}` : ""}) · ออเดอร์ ${formatNumber(q.toOrder)} · สต็อก ${formatNumber(q.toStock)}${q.draftPieces > 0 ? ` · ร่าง ${formatNumber(q.draftPieces)}` : ""}${q.meshWaiting > 0 ? ` · รอติดตาข่าย ${formatNumber(q.meshWaiting)}` : ""}`,
       finishedStock: `จาก QC ${formatNumber(f.fromQc)}${f.opening > 0 ? ` · ยกยอด ${formatNumber(f.opening)}` : ""} · เบิกออก ${formatNumber(f.dispatched)}`,
+      shipping: sh
+        ? `ใบโอน ${formatNumber(sh.transferDocs)} ใบ (รับแล้ว ${formatNumber(sh.receivedDocs)}) · ${formatNumber(sh.totalBoxes)} กล่อง · ออเดอร์ ${formatNumber(sh.fromOrderPieces)} / สต็อก ${formatNumber(sh.fromStockPieces)}${sh.manualPieces > 0 ? ` / อิสระ ${formatNumber(sh.manualPieces)}` : ""}${sh.directStockOutPieces > 0 ? ` · เบิกสต็อกตรง ${formatNumber(sh.directStockOutPieces)}` : ""}`
+        : "ยังไม่มีรายการจัดส่ง",
     } satisfies Record<StageKey, string>;
   }, [data]);
 
@@ -514,10 +585,10 @@ export const PipelineSection = memo(function PipelineSection({
   };
 
   return (
-    <section className="exec-pipeline-section" aria-label="สายพานบัญชีปริมาณ 6 ขั้นตอน">
+    <section className="exec-pipeline-section" aria-label="สายพานบัญชีปริมาณ 7 ขั้นตอน">
       <div className="exec-section-head">
         <div>
-          <h2>สายพานบัญชีปริมาณ 6 ขั้นตอน</h2>
+          <h2>สายพานบัญชีปริมาณ 7 ขั้นตอน</h2>
           <p className="exec-section-sub">
             สมการเดียวกันทุกขั้น: <strong>ยกมาต้นช่วง + ได้มา − เสีย/ปรับ − ส่งต่อ = คงเหลือปลายช่วง</strong> (คลิกแต่ละขั้นเพื่อเจาะดูรายละเอียด)
           </p>
@@ -544,6 +615,7 @@ export const PipelineSection = memo(function PipelineSection({
         <div className="exec-pipeline-list">
           {STAGE_META.map((meta) => {
             const stage = data.stages[meta.key];
+            if (!stage) return null;
             const isOpen = expanded === meta.key;
             const opening = formatStageValue(stage, "opening");
             const received = formatSignedFlow(stage, "received");

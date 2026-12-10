@@ -270,6 +270,24 @@ export default function ProductDetailModal({
         </div>
 
         <div className="form-section">
+          <h3 className="catalog-detail-heading">ข้อมูลการบรรจุสินค้า</h3>
+          {product.box_code || product.pieces_per_box_domestic || product.pieces_per_box_export || product.packing_note ? (
+            <Facts
+              values={{
+                "ขนาดกล่องบรรจุ": product.box_code
+                  ? `${product.box_code}${product.box_dimensions_label ? ` (${product.box_dimensions_label})` : ""}`
+                  : null,
+                "จำนวนแผ่น/กล่อง (ในประเทศ)": product.pieces_per_box_domestic != null ? `${count(product.pieces_per_box_domestic)} แผ่น` : null,
+                "จำนวนแผ่น/กล่อง (นอกประเทศ)": product.pieces_per_box_export != null ? `${count(product.pieces_per_box_export)} แผ่น` : null,
+                "หมายเหตุการบรรจุ": product.packing_note || null,
+              }}
+            />
+          ) : (
+            <p className="helper">ยังไม่ได้ระบุข้อมูลการบรรจุกล่องสำหรับสินค้ารายการนี้</p>
+          )}
+        </div>
+
+        <div className="form-section">
           <h3 className="catalog-detail-heading">ข้อมูลต้นทางและหมายเหตุ</h3>
           <Facts
             values={{

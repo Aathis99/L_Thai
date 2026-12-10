@@ -1,6 +1,46 @@
 # สถานะงานล่าสุด
 
-อัปเดต: 9 ธันวาคม 2026
+อัปเดต: 10 ธันวาคม 2026
+
+## สร้างชุด Test Case และแก้บั๊กสายการผลิตครบทั้ง 8 จุด (`BUG-01..08`, P1+P2) + ยืนยันผ่านบน Docker QA (`3194`/`5494`) แล้ว
+
+- จัดทำเอกสาร Test Case มาตรฐานครบ **91 เคส ใน 10 หมวด** ([docs/qa/production-line-test-cases.md](qa/production-line-test-cases.md)) และชุดทดสอบล่าบั๊กอัตโนมัติ ([apps/api/tests/production-line-bug-hunt.test.ts](../apps/api/tests/production-line-bug-hunt.test.ts)) จากนั้นแก้ไขบั๊กครบทั้ง **8 จุด (`3` P1 + `5` P2)** บน branch `new_feature` และ rebuild ชุด Docker QA (`lthai-shipping-qa`, พอร์ต `3194`/`5494`) เพื่อทดสอบยืนยันซ้ำ:
+  - **Backend (`apps/api/src/shipping/{schema,service}.ts`, `apps/api/src/kiln-workflow/store.ts`):**
+    - `BUG-01` (P1): ตรวจวันที่จริงบนปฏิทิน (`isValidCalendarDate`) ใน `parseOptionalDate` และ `parseTimestamp` คืน `400` แทน `500 (22008)` เมื่อส่งวันที่ไม่มีจริงเช่น `2026-02-31`
+    - `BUG-02` (P1): เพิ่มคอลัมน์ `shipping_transfers.request_payload_hash` (migration อัตโนมัติแบบ `ADD COLUMN IF NOT EXISTS`) และเทียบ SHA-256 hash ตอน replay `request_id` คืน `409` เมื่อข้อมูลต่างกัน
+    - `BUG-03` (P1): คงค่า `existing.packing_market` (`export`/`domestic`) เมื่อ `PUT /shipping/transfers/:id` ไม่ได้ส่งฟิลด์นี้มา
+    - `BUG-04` (P2): ตรวจลำดับเวลาระดับนาที `dispatched_at >= transfer_at` และ `received_at >= dispatched_at` (คืน `400` หากย้อนหลัง โดยไม่กระทบการกดปุ่มค่าเริ่มต้นใน UI)
+    - `BUG-08` (P2): เปลี่ยน `Promise.all` บน `PoolClient` ใน `kiln-workflow/store.ts` (`loadState`, `readLocked`) เป็น sequential `await` แก้ `pg@9` `DeprecationWarning` หาย 100%
+  - **Frontend (`apps/web/src/app/globals.css`, `apps/web/src/components/shipping/panel.tsx`):**
+    - `BUG-05` (P2): แก้สีข้อความบน `.auth-story` (`.brand > div > span` `FACTORY MANAGEMENT`, `.eyebrow`, `h1`, `p`, `.story-foot`, `.tile-art`) ให้ใช้สีสว่างคมชัดบนพื้นเขียวเข้มใน Light Mode
+    - `BUG-06` (P2): ปรับตัวเลขแท็บ `ทะเบียนใบโอนจัดส่ง (X)` ให้รวม `voidedCount` ตรงกับหัวตาราง `(Y ใบ)` และแสดงยอดใบยกเลิกในการ์ด KPI
+    - `BUG-07` (P2): ปรับ `.stock-pill-nav` บน Mobile (`375×812`) ให้พับบรรทัด (`flex-wrap: wrap`) ลด `maxRight` จาก `1261px` เหลือ `320.72px` (`0px` overflow)
+  - **ผลยืนยันซ้ำสด:** `npm run check` (`0 errors`), `npm run build` (`0 errors`), `test:legacy` (**14/14 PASS**), `@lthai/web` (**190/190 PASS**), `@lthai/api` (**20/20 PASS**: `production-line-bug-hunt.test.ts` 8/8 + `shipping.test.ts` 1/1 + `kiln-workflow.test.ts` 11/11, Suite X = `NONE`, **`0` `pg@9` DeprecationWarning**), Test Case Catalog **PASS 90 / FAIL 0 / N/A 1**, และ Live Browser QA บน `http://127.0.0.1:3194` (**`0` console error, `0` pageerror, `0` unexpected HTTP error**, ยืนยัน `BUG-04/05/06/07` ผ่านครบ)
+  - **สถานะความปลอดภัยฐานข้อมูล:** ลบข้อมูลทดสอบชั่วคราวออกจาก `lthai_shipping_qa` แล้ว (`box_types=6`, `packaged_products=161`, `transfers=2`, `has_payload_hash=true`); ฐานหลัก `lthai` (`5434`) คงเดิม 100% (`box_types=NULL`, `shipping_transfers=NULL`, `qa_users=0`, `products=161`)
+- **ขั้นถัดไป:** พร้อมให้ผู้ใช้ตรวจรับโมดูล `งานจัดส่ง`, `ขนาดกล่องบรรจุ`, และภาพรวมสายการผลิตต่อบนชุด Docker QA ที่ **`http://127.0.0.1:3194`** (จากเดิมตรวจแล้ว 10%) ก่อนสั่งสำรองฐานหลักอีกรอบ → commit/merge `new_feature` เข้า `main` → deploy `lthai-docker` (`3001`) + นำเข้าข้อมูลบรรจุ `161` สินค้าลง `lthai` → ลบชุด QA `lthai-shipping-qa`
+
+## พัฒนาและทดสอบบน Docker QA แล้วบน branch `new_feature` — โมดูล `งานจัดส่ง` (`ใบโอนจัดส่ง`), ทะเบียน `ขนาดกล่องบรรจุ` + นำเข้าข้อมูลบรรจุ `161/161` สินค้า, ช่อง `ชื่อลูกค้า` ในใบสั่งผลิต, และขั้นที่ 7 ใน `ภาพรวมผู้บริหาร`
+
+- ออกแบบและพัฒนาครบตามข้อยุติ Q1–Q12, [GLOSSARY.md](../GLOSSARY.md) และ [ADR 0019](adr/0019-shipping-transfer-and-packaging-master.md) บน branch `new_feature` ใน `d:\LThai-ag-fortest` (ยังไม่แตะ `main` หรือระบบหลัก `lthai-docker` พอร์ต `3001`/`5434`):
+  - **ข้อมูลหลักกล่องบรรจุ & นำเข้า (`apps/api/src/tile-catalog/{schema,boxes,catalog,routes,import-packaging,import-packaging-command}.ts`, `apps/web/src/{lib/category,lib/tile-catalog,components/category/boxes,components/category/panel,components/pressing/catalog,components/pressing/product-detail-modal}.ts*`):**
+    - เพิ่มตาราง `box_types` และคอลัมน์บรรจุรายสินค้าบน `tile_products` (`box_type_id`, `pieces_per_box_domestic`, `pieces_per_box_export`, `packing_note`)
+    - เพิ่มแท็บ **`ขนาดกล่องบรรจุ`** ใน `ข้อมูลหลัก → หมวดหมู่` ต่อจาก **`ชาร์ตสี`** (`ทะเบียนกระเบื้อง → ชาร์ตสี → ขนาดกล่องบรรจุ → ทะเบียนประเภทดิน → ช่วงอุณหภูมิ`) พร้อมส่วน `ข้อมูลการบรรจุสินค้า` ในฟอร์มและหน้าต่างรายละเอียดสินค้า
+    - เพิ่มคำสั่ง `npm run catalog:import-packaging` (`--dry-run` / `--apply --confirm-db <db>`) นำเข้าจาก `D:\excel_งาน\เชคข้อมูลกระเบื้อง\รายละเอียดการบรรจุสินค้า (ขนาดกล่อง).md` พร้อมปรับ `LT-SP32..34` เป็น `300` ทั้งในและนอกประเทศตามข้อยุติ และยืนยัน idempotent บน QA (`กล่องใหม่ 6`, `อัปเดตสินค้า 161/161`, รันซ้ำ `คงเดิม 161 / อัปเดต 0 / ติดขัด 0`)
+  - **ช่อง `ชื่อลูกค้า` บนใบสั่งผลิต (`apps/api/src/pressing/{schema,catalog}.ts`, `apps/web/src/{lib/pressing,components/pressing/order-group-form,components/pressing/orders}.ts*`):**
+    - เพิ่ม `customer_name` (ไม่บังคับ) บน `pressing_order_groups` และ `pressing_orders` เพื่อให้ไหลเข้าคิวรอจัดส่งอัตโนมัติและแก้ไขบนหัวใบสั่งได้ตลอด
+  - **โมดูล `งานจัดส่ง` & Integrity Guards (`apps/api/src/shipping/{schema,guards,service,routes}.ts`, `apps/api/src/{database,app,kiln-workflow/store,finishing/qc,tile-catalog/mesh,stock/finished}.ts`, `apps/web/src/{lib/shipping,components/shipping/*,components/workspace,components/stock/finished,app/globals}.*`):**
+    - เพิ่มเมนู **`งานจัดส่ง`** ต่อท้ายหมวด `สายการผลิต` พร้อมสิทธิ์ `shipping.{read,create,confirm,void}` (auto-grant ให้ `ผู้ดูแลระบบ`)
+    - รองรับใบโอน 3 แหล่งที่มา (`order` จากยอดพร้อมส่ง/ติดตาข่าย, `finished_stock` ผูก 1:1 กับ `finished_stock_movements`, และ `manual` สำหรับของค้างคลัง/ตัวอย่าง), เลขที่อัตโนมัติ `T-B1-YYMMNNN` (เปลี่ยน Prefix `T-L1`, `SAMPLE T-B1` ได้), โหมดบรรจุ `ในประเทศ/นอกประเทศ` คำนวณ `กล่อง/เศษชิ้น ↔ ชิ้นรวม` อัตโนมัติพร้อมแก้มือได้, 4 สถานะ (`draft → dispatched → received` และ `voided`), บันทึก `วันที่/เลขที่บิลขาย` และ `วันที่รับสินค้า` ย้อนหลัง, ข้อมูลขนส่งไม่บังคับ, คัดกรองรายชื่อพนักงานลงชื่อตัดตำแหน่ง `Dev` และ `ผู้บริหาร` ออก (ทดลอง), และแบบพิมพ์ใบโอนสินค้า **A4 แนวนอน (`landscape` ตั้งต้น)** ครบ 11 คอลัมน์ + 6 ช่องลงชื่อ
+    - ล็อกฝั่ง QC/ติดตาข่าย (`assertShippingOrderBalances`) ห้ามลดยอดต่ำกว่าที่ยืนยันจัดส่งแล้ว และล็อกรายการ `finished_stock_movements` ที่ผูกใบโอนห้ามยกเลิกเดี่ยวจากหน้าสต็อก
+  - **ภาพรวมผู้บริหาร ขั้นที่ 7 (`apps/api/src/executive/{store,metrics}.ts`, `apps/web/src/{lib/executive,components/executive/pipeline-section,components/executive/panel}.ts*`):**
+    - เพิ่มขั้นที่ 7 **`งานจัดส่ง`** (`stages.shipping` + `drilldowns.shipping`) และแยกไม่นับยอดซ้ำกับรายการเบิกสต็อกสินค้าสำเร็จที่ออกผ่านใบโอน
+- **ชุดสำรองและ Docker QA แยก (ไม่แตะฐานหลัก `lthai`):**
+  - **ไฟล์สำรองฐานหลัก:** `data/backups/shipping-qa-20261209-161719/lthai.dump` (`5,376,844` bytes, SHA-256 `A10AD5885DE0AFDE9A0B3169FA72E0B0C793CEA46103C763F311AB5525EB94EC`)
+  - **ชุด Docker QA แยก (`lthai-shipping-qa`):** `.qa/shipping-module/compose.qa.yaml` + `.env.qa` (พอร์ต **`3194`/`5494`**, ฐาน `lthai_shipping_qa`, บัญชี QA ชั่วคราวเก็บนอก Git ที่ `.qa/shipping-module/qa-account.txt`: `qa_shipping`)
+  - **ยืนยันฐานหลัก `lthai` (`5434`) คงเดิม 100%:** `box_table=NULL`, `ship_table=NULL`, `qa_users=0`, `products=161`
+- **ผลตรวจสด:** `npm run check` (`0 errors`), `npm run build` (`0 errors`), `npm run test:legacy` (**14/14 PASS**), `@lthai/web` (**190/190 PASS** รวม `shipping.test.ts` และ 24h static guard), `@lthai/api` (**`shipping.test.ts`, `tile-packaging-import.test.ts`, `color-chart.test.ts`, `pressing.test.ts` ผ่านทั้งหมด**), และทดสอบเบราว์เซอร์จริง E2E บน `http://127.0.0.1:3194` (**0 console errors, 0 uncaught page errors, 0 failed post-login requests**, ตรวจครบแท็บขนาดกล่อง 6 ขนาด, ข้อมูลบรรจุในทะเบียนกระเบื้อง, ชื่อลูกค้าในใบสั่งผลิต, คัดกรองพนักงานไม่มี `Dev`/`ผู้บริหาร`, สลับใน/นอกประเทศ, ยืนยันจัดส่ง + บันทึกบิลขาย/รับสินค้าครบ, พิมพ์ A4 แนวนอน 11 คอลัมน์ + 6 ช่องลงชื่อไม่ซ้อน/ไม่ล้นขอบ, ยกเลิกใบโอน, ภาพรวมผู้บริหาร 7 ขั้นตอน, Dark Mode และ Mobile `375×812`)
+- **สถานะการตรวจรับของผู้ใช้ (9 ธันวาคม 2026 เวลา 16:55 น.):** ตรวจรับบนชุด QA (`http://127.0.0.1:3194`) ไปแล้วประมาณ **10%** และพักไว้รอตรวจสอบเพิ่มเติมต่อในวันพรุ่งนี้ (**10 ธันวาคม 2026**) — คงชุด Docker QA `lthai-shipping-qa` (`3194`/`5494`) และ branch `new_feature` ไว้ตามเดิม ยังไม่ merge เข้า `main` หรือแตะระบบหลัก `lthai-docker` (`3001`/`5434`)
+- **ขั้นถัดไป:** รอผู้ใช้ตรวจสอบโมดูล `งานจัดส่ง`, `ขนาดกล่องบรรจุ` และข้อมูลบรรจุ `161` สินค้าต่อในวันพรุ่งนี้ที่ **`http://127.0.0.1:3194`** แล้วแจ้งจุดปรับเพิ่มเติมหรือยืนยันก่อนสำรองฐานหลักอีกรอบ → commit/merge `new_feature` เข้า `main` → rebuild `lthai-docker` (`3001`) + รัน `catalog:import-packaging --apply --confirm-db lthai` (ไม่ restore ฐาน QA ทับ) → ลบชุด QA `lthai-shipping-qa`
 
 ## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ล็อกกรอบหน้าหลัก `ทะเบียนกระเบื้อง` พอดีจอ Desktop (`100dvh`) ไม่ให้มีสกอเม้าส์หน้าหลัก
 

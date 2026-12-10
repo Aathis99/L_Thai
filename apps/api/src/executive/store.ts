@@ -96,6 +96,7 @@ export async function readExecutiveOverview(
     stockCategories,
     stockItems,
     stockMovements,
+    shippingItems,
   ] = await Promise.all([
     readLedger(db),
     all(db, 'SELECT id, code, name FROM clay_types ORDER BY id'),
@@ -337,6 +338,32 @@ export async function readExecutiveOverview(
        JOIN stock_items i ON i.id = m.item_id
        WHERE m.voided_at IS NULL
        ORDER BY m.id`,
+    ),
+    all(
+      db,
+      `SELECT
+         i.id,
+         t.id AS transfer_id,
+         t.transfer_no,
+         t.status,
+         t.destination_name,
+         t.carrier_name,
+         t.shipping_cost::double precision AS shipping_cost,
+         coalesce(t.dispatched_at, t.transfer_at) AS dispatched_at,
+         i.source_kind,
+         i.order_id,
+         i.finished_stock_movement_id,
+         coalesce(i.clay, o.production_clay, pt.clay) AS clay,
+         i.boxes::integer AS boxes,
+         i.loose_pieces::integer AS loose_pieces,
+         i.pieces::integer AS pieces,
+         coalesce(o.pieces_per_sqm, pt.pieces_per_sqm)::double precision AS pieces_per_sqm
+       FROM shipping_transfer_items i
+       JOIN shipping_transfers t ON t.id = i.transfer_id
+       LEFT JOIN pressing_orders o ON o.id = i.order_id
+       LEFT JOIN pressing_types pt ON pt.id = coalesce(i.type_id, o.type_id)
+       WHERE t.status IN ('dispatched', 'received')
+       ORDER BY t.id, i.line_no, i.id`,
     ),
   ]);
 
@@ -589,6 +616,24 @@ export async function readExecutiveOverview(
       movementType: r.movement_type as 'in' | 'out' | 'adjust',
       quantityDelta: Number(r.quantity_delta),
       occurredAt: isoString(r.occurred_at),
+    })),
+    shippingItems: shippingItems.map((r) => ({
+      id: Number(r.id),
+      transferId: Number(r.transfer_id),
+      transferNo: String(r.transfer_no),
+      status: r.status as 'dispatched' | 'received',
+      destinationName: String(r.destination_name ?? ''),
+      carrierName: r.carrier_name ? String(r.carrier_name) : null,
+      shippingCost: optionalNum(r.shipping_cost),
+      dispatchedAt: isoString(r.dispatched_at),
+      sourceKind: r.source_kind as 'order' | 'finished_stock' | 'manual',
+      orderId: optionalNum(r.order_id),
+      finishedStockMovementId: optionalNum(r.finished_stock_movement_id),
+      clay: r.clay ? String(r.clay) : null,
+      boxes: Number(r.boxes ?? 0),
+      loosePieces: Number(r.loose_pieces ?? 0),
+      pieces: Number(r.pieces ?? 0),
+      piecesPerSqm: optionalNum(r.pieces_per_sqm),
     })),
   };
 

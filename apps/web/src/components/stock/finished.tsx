@@ -423,9 +423,13 @@ export default function FinishedStock({
                       {canManage && onOpenVoid ? (
                         <td>
                           {!move.voided_at ? (
-                            <button type="button" className="button danger-soft" onClick={() => onOpenVoid(move)}>
-                              ยกเลิก
-                            </button>
+                            move.linked_transfer_no ? (
+                              <span className="subtext">ผูกใบโอน {move.linked_transfer_no}</span>
+                            ) : (
+                              <button type="button" className="button danger-soft" onClick={() => onOpenVoid(move)}>
+                                ยกเลิก
+                              </button>
+                            )
                           ) : (
                             <span className="helper">—</span>
                           )}

@@ -74,6 +74,24 @@ export async function migrateTileCatalog(db:Db){
    lines jsonb NOT NULL,recorded_by integer NOT NULL REFERENCES users(id),recorded_at timestamptz NOT NULL DEFAULT now(),
    voided_at timestamptz,voided_by integer REFERENCES users(id),reason text);
   CREATE INDEX IF NOT EXISTS tile_mesh_entries_order_idx ON tile_mesh_entries(order_id);
+  CREATE TABLE IF NOT EXISTS box_types(
+   id serial PRIMARY KEY,
+   code text NOT NULL CHECK(btrim(code)<>''),
+   name text NOT NULL CHECK(btrim(name)<>''),
+   width_cm double precision CHECK(width_cm>0 AND width_cm<'Infinity'),
+   length_cm double precision CHECK(length_cm>0 AND length_cm<'Infinity'),
+   height_cm double precision CHECK(height_cm>0 AND height_cm<'Infinity'),
+   note text,
+   active boolean NOT NULL DEFAULT true,
+   created_at timestamptz NOT NULL DEFAULT now(),
+   updated_at timestamptz NOT NULL DEFAULT now()
+  );
+  CREATE UNIQUE INDEX IF NOT EXISTS box_types_code_unique ON box_types(lower(btrim(code)));
+  ALTER TABLE tile_products ADD COLUMN IF NOT EXISTS box_type_id integer REFERENCES box_types(id);
+  ALTER TABLE tile_products ADD COLUMN IF NOT EXISTS pieces_per_box_domestic integer CHECK(pieces_per_box_domestic>0);
+  ALTER TABLE tile_products ADD COLUMN IF NOT EXISTS pieces_per_box_export integer CHECK(pieces_per_box_export>0);
+  ALTER TABLE tile_products ADD COLUMN IF NOT EXISTS packing_note text;
+  CREATE INDEX IF NOT EXISTS tile_products_box_type_idx ON tile_products(box_type_id);
   CREATE TABLE IF NOT EXISTS tile_product_images(
    product_id integer PRIMARY KEY REFERENCES tile_products(id) ON DELETE CASCADE,
    content_type text NOT NULL DEFAULT 'image/webp',

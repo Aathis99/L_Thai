@@ -3,6 +3,7 @@ import {all,one,type Db} from '../database.js';
 import {integer,pressingText} from '../pressing/catalog.js';
 import {clayRegistryState} from '../clay-registry/catalog.js';
 import {resolveClayIdentity} from '../clay-registry/identity.js';
+import {formatBoxDimensions,listBoxTypes} from './boxes.js';
 
 type Body=Record<string,unknown>;
 export const clays=['แดง','ขาว','ศิลาแลง','สี'] as const;
@@ -16,14 +17,28 @@ function dimensions(body:Body){
  if(!['in','mm','cm'].includes(unit))fail('หน่วยขนาดไม่ถูกต้อง');
  return [pressingText(body.shape,'รูปทรง',false),positive(body.size_1,'ขนาดมิติแรก',true),positive(body.size_2,'ขนาดมิติที่สอง',true),unit,positive(body.thickness_mm,'ความหนา',true)];
 }
-export async function catalogState(db:Db){return {
- ...await clayRegistryState(db),
- products:await all(db,`SELECT p.*,(i.product_id IS NOT NULL) AS has_image,i.updated_at AS image_updated_at
-  FROM tile_products p LEFT JOIN tile_product_images i ON i.product_id=p.id ORDER BY p.id`),
- bodies:await all(db,'SELECT * FROM tile_bodies ORDER BY id'),
- profiles:await all(db,`SELECT t.*,c.name clay_name,c.active clay_active,p.active clay_color_active
-  FROM pressing_types t LEFT JOIN clay_types c ON c.id=t.clay_type_id LEFT JOIN clay_colors p ON p.id=t.clay_color_id ORDER BY t.id`),
-};}
+export async function catalogState(db:Db){
+ const [clayState,products,bodies,profiles,boxes]=await Promise.all([
+  clayRegistryState(db),
+  all(db,`SELECT p.*,(i.product_id IS NOT NULL) AS has_image,i.updated_at AS image_updated_at,
+   b.code AS box_code,b.name AS box_name,b.width_cm AS box_width_cm,b.length_cm AS box_length_cm,b.height_cm AS box_height_cm
+   FROM tile_products p
+   LEFT JOIN tile_product_images i ON i.product_id=p.id
+   LEFT JOIN box_types b ON b.id=p.box_type_id
+   ORDER BY p.id`),
+  all(db,'SELECT * FROM tile_bodies ORDER BY id'),
+  all(db,`SELECT t.*,c.name clay_name,c.active clay_active,p.active clay_color_active
+   FROM pressing_types t LEFT JOIN clay_types c ON c.id=t.clay_type_id LEFT JOIN clay_colors p ON p.id=t.clay_color_id ORDER BY t.id`),
+  listBoxTypes(db),
+ ]);
+ return {
+  ...clayState,
+  products:products.map(p=>({...p,box_dimensions_label:formatBoxDimensions(p.box_width_cm,p.box_length_cm,p.box_height_cm)})),
+  bodies,
+  profiles,
+  boxes,
+ };
+}
 export async function saveBody(db:Db,body:Body,id?:number){
  const values=[pressingText(body.name,'ชื่อแบบดินปั๊ม',true),...dimensions(body)];
  if(id){
@@ -37,16 +52,21 @@ export async function saveBody(db:Db,body:Body,id?:number){
  return row.id as number;
 }
 export async function saveProduct(db:Db,body:Body,id?:number){
- const previous=id?await one(db,'SELECT description_raw,notes,body_id FROM tile_products WHERE id=$1',[id]):null;
+ const previous=id?await one(db,'SELECT description_raw,notes,body_id,box_type_id,pieces_per_box_domestic,pieces_per_box_export,packing_note FROM tile_products WHERE id=$1',[id]):null;
  const mounting=body.mounting_type??null;
  if(mounting!==null&&mounting!=='mesh')fail('รูปแบบการติดตาข่ายไม่ถูกต้อง');
  const bodyId=body.body_id===undefined?previous?.body_id??null:body.body_id===null?null:integer(body.body_id,'แบบดินปั๊ม');
  if(bodyId&&!await one(db,'SELECT id FROM tile_bodies WHERE id=$1',[bodyId]))fail('ไม่พบแบบดินปั๊ม');
+ const boxTypeId=body.box_type_id===undefined?(previous?.box_type_id??null):(body.box_type_id===null||body.box_type_id===''?null:integer(body.box_type_id,'ขนาดกล่องบรรจุ'));
+ if(boxTypeId&&!await one(db,'SELECT id FROM box_types WHERE id=$1',[boxTypeId]))fail('ไม่พบขนาดกล่องบรรจุ');
+ const piecesDomestic=body.pieces_per_box_domestic===undefined?(previous?.pieces_per_box_domestic??null):(body.pieces_per_box_domestic===null||body.pieces_per_box_domestic===''?null:integer(body.pieces_per_box_domestic,'จำนวนแผ่นต่อกล่อง (ในประเทศ)'));
+ const piecesExport=body.pieces_per_box_export===undefined?(previous?.pieces_per_box_export??null):(body.pieces_per_box_export===null||body.pieces_per_box_export===''?null:integer(body.pieces_per_box_export,'จำนวนแผ่นต่อกล่อง (นอกประเทศ)'));
+ const packingNote=body.packing_note===undefined?(previous?.packing_note??null):(text(body.packing_note,'หมายเหตุการบรรจุ',false,300)||null);
  if(body.active!==undefined&&typeof body.active!=='boolean')fail('สถานะสินค้าไม่ถูกต้อง');
  const description=body.description_raw===undefined?(previous?.description_raw??''):(pressingText(body.description_raw,'คำบรรยายต้นฉบับ',false)??'');
  const notes=body.notes===undefined?(previous?.notes??null):pressingText(body.notes,'หมายเหตุ',false);
- const values=[pressingText(body.product_code,'รหัสสินค้า',true),pressingText(body.name,'ชื่อสินค้า',true),...dimensions(body),mounting,bodyId,body.active??true,description,notes];
- const row=id?await one(db,`UPDATE tile_products SET product_code=$1,name=$2,shape=$3,size_1=$4,size_2=$5,size_unit=$6,thickness_mm=$7,mounting_type=$8,body_id=$9,active=$10,description_raw=$11,notes=$12 WHERE id=$13 RETURNING id`,[...values,id]):await one(db,`INSERT INTO tile_products(product_code,name,shape,size_1,size_2,size_unit,thickness_mm,mounting_type,body_id,active,description_raw,notes) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,values);
+ const values=[pressingText(body.product_code,'รหัสสินค้า',true),pressingText(body.name,'ชื่อสินค้า',true),...dimensions(body),mounting,bodyId,body.active??true,description,notes,boxTypeId,piecesDomestic,piecesExport,packingNote];
+ const row=id?await one(db,`UPDATE tile_products SET product_code=$1,name=$2,shape=$3,size_1=$4,size_2=$5,size_unit=$6,thickness_mm=$7,mounting_type=$8,body_id=$9,active=$10,description_raw=$11,notes=$12,box_type_id=$13,pieces_per_box_domestic=$14,pieces_per_box_export=$15,packing_note=$16 WHERE id=$17 RETURNING id`,[...values,id]):await one(db,`INSERT INTO tile_products(product_code,name,shape,size_1,size_2,size_unit,thickness_mm,mounting_type,body_id,active,description_raw,notes,box_type_id,pieces_per_box_domestic,pieces_per_box_export,packing_note) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16) RETURNING id`,values);
  if(!row)fail('ไม่พบสินค้า',404);return row.id as number;
 }
 export async function saveProfile(db:Db,body:Body,id?:number){

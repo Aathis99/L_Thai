@@ -2,6 +2,7 @@ import {fail} from '../auth.js';
 import {all,one,audit,type Db} from '../database.js';
 import {integer,pressingText} from '../pressing/catalog.js';
 import {finishingRequest} from '../finishing/requests.js';
+import {assertShippingOrderBalances} from '../shipping/guards.js';
 
 type Actor={id:number;username:string};
 type Body=Record<string,unknown>;
@@ -79,6 +80,7 @@ export async function voidMesh(db:Db,id:number,body:Body,actor:Actor){
   const entry=await one(db,'SELECT * FROM tile_mesh_entries WHERE id=$1',[id]);
   if(!entry)fail('ไม่พบรายการติดตาข่าย',404);if(entry.voided_at)fail('ย้อนรายการนี้แล้ว',409);
   await db.query('UPDATE tile_mesh_entries SET voided_at=now(),voided_by=$2,reason=$3 WHERE id=$1',[id,actor.id,reason]);
+  await assertShippingOrderBalances(db);
   await audit(db,actor.username,'ย้อนยอดติดตาข่าย',String(id));return id;
  });
 }

@@ -609,7 +609,7 @@ export default function Catalog({
       )}
 
       {manage && editor && (editor.mode === "create" || editingProduct) && (
-        <ProductForm {...dialog} product={editingProduct} />
+        <ProductForm {...dialog} product={editingProduct} boxes={data.boxes ?? []} />
       )}
 
       {manage && productionProduct && (
@@ -661,8 +661,9 @@ function GeometryFields({ item }: { item?: CatalogGeometry }) {
   );
 }
 
-export function ProductForm({ product, ...dialog }: DialogProps & { product?: CatalogProduct }) {
+export function ProductForm({ product, boxes = [], ...dialog }: DialogProps & { product?: CatalogProduct; boxes?: NonNullable<CatalogState["boxes"]> }) {
   const imageSelection: TileImageSelectionRef = { file: null, removeExisting: false };
+  const selectableBoxes = boxes.filter((b) => b.active || b.id === product?.box_type_id);
 
   return (
     <FormDialog
@@ -673,15 +674,24 @@ export function ProductForm({ product, ...dialog }: DialogProps & { product?: Ca
       path={product ? `/products/${product.id}` : "/products"}
       method={product ? "PUT" : "POST"}
       submitLabel="บันทึกรายการสินค้า"
-      build={(form) => ({
-        ...geometryValues(form),
-        product_code: formText(form, "product_code"),
-        name: formText(form, "name"),
-        description_raw: formText(form, "description_raw"),
-        notes: formText(form, "notes") || null,
-        mounting_type: formText(form, "mounting_type") || null,
-        active: formText(form, "active") === "true",
-      })}
+      build={(form) => {
+        const boxIdRaw = formText(form, "box_type_id");
+        const domRaw = formText(form, "pieces_per_box_domestic");
+        const expRaw = formText(form, "pieces_per_box_export");
+        return {
+          ...geometryValues(form),
+          product_code: formText(form, "product_code"),
+          name: formText(form, "name"),
+          description_raw: formText(form, "description_raw"),
+          notes: formText(form, "notes") || null,
+          mounting_type: formText(form, "mounting_type") || null,
+          active: formText(form, "active") === "true",
+          box_type_id: boxIdRaw ? Number(boxIdRaw) : null,
+          pieces_per_box_domestic: domRaw ? positiveNumber(form, "pieces_per_box_domestic", "จำนวนแผ่นต่อกล่อง (ในประเทศ)") : null,
+          pieces_per_box_export: expRaw ? positiveNumber(form, "pieces_per_box_export", "จำนวนแผ่นต่อกล่อง (นอกประเทศ)") : null,
+          packing_note: formText(form, "packing_note") || null,
+        };
+      }}
       afterSave={async (savedId) => {
         if (imageSelection.file) {
           const prepared = await prepareTileImageForUpload(imageSelection.file);
@@ -713,6 +723,37 @@ export function ProductForm({ product, ...dialog }: DialogProps & { product?: Ca
             { value: "true", label: "ใช้งาน" },
             { value: "false", label: "หยุดใช้" },
           ]}
+        />
+        <Choice
+          label="ขนาดกล่องบรรจุ (ไม่บังคับ)"
+          name="box_type_id"
+          empty="ยังไม่ระบุขนาดกล่อง"
+          defaultValue={product?.box_type_id != null ? String(product.box_type_id) : ""}
+          options={selectableBoxes.map((b) => ({
+            value: String(b.id),
+            label: `${b.code}${b.dimensions_label ? ` (${b.dimensions_label})` : ""}`,
+          }))}
+        />
+        <Field
+          label="จำนวนแผ่น/กล่อง (ในประเทศ)"
+          name="pieces_per_box_domestic"
+          type="number"
+          min={1}
+          step={1}
+          defaultValue={product?.pieces_per_box_domestic ?? ""}
+        />
+        <Field
+          label="จำนวนแผ่น/กล่อง (นอกประเทศ)"
+          name="pieces_per_box_export"
+          type="number"
+          min={1}
+          step={1}
+          defaultValue={product?.pieces_per_box_export ?? ""}
+        />
+        <Field
+          label="หมายเหตุการบรรจุ (ไม่บังคับ)"
+          name="packing_note"
+          defaultValue={product?.packing_note ?? ""}
         />
         <label className="field">
           <span>รายละเอียดต้นฉบับ</span>

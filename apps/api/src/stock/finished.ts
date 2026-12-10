@@ -2,6 +2,7 @@ import { fail, text } from '../auth.js';
 import { all, audit, one, type Db } from '../database.js';
 import { integer } from '../pressing/catalog.js';
 import { formatEmployeeName } from '../employee-names.js';
+import { assertFinishedMovementNotLinkedToShipping } from '../shipping/guards.js';
 
 type Body = Record<string, unknown>;
 type Actor = { id: number; username: string };
@@ -227,13 +228,16 @@ export async function listFinishedMovements(db: Db, limit = 300) {
        e.prefix AS emp_prefix,
        e.first_name AS emp_first_name,
        e.last_name AS emp_last_name,
-       e.code AS emp_code
+       e.code AS emp_code,
+       st.transfer_no AS linked_transfer_no
      FROM finished_stock_movements m
      JOIN pressing_types pt ON pt.id = m.type_id
      JOIN users u ON u.id = m.recorded_by
      LEFT JOIN tile_products tp ON tp.id = m.product_id
      LEFT JOIN users vu ON vu.id = m.voided_by
      LEFT JOIN employees e ON e.id = m.employee_id
+     LEFT JOIN shipping_transfer_items sti ON sti.finished_stock_movement_id = m.id
+     LEFT JOIN shipping_transfers st ON st.id = sti.transfer_id AND st.status IN ('dispatched', 'received')
      ORDER BY m.occurred_at DESC, m.id DESC
      LIMIT $1`,
     [limit],
@@ -270,6 +274,7 @@ export async function listFinishedMovements(db: Db, limit = 300) {
     voided_by: row.voided_by,
     voided_by_username: row.voided_by_username ?? null,
     void_reason: row.void_reason,
+    linked_transfer_no: row.linked_transfer_no ?? null,
   }));
 }
 
@@ -378,6 +383,7 @@ export async function voidFinishedMovement(
   const movement = await one(db, 'SELECT * FROM finished_stock_movements WHERE id = $1 FOR UPDATE', [id]);
   if (!movement) fail('ไม่พบรายการเคลื่อนไหวสต็อกกระเบื้อง', 404);
   if (movement.voided_at) fail('รายการนี้ถูกยกเลิกไปแล้ว', 409);
+  await assertFinishedMovementNotLinkedToShipping(db, id);
 
   const sku = {
     product_id: movement.product_id ?? null,

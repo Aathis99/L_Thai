@@ -8,6 +8,7 @@ import {differences} from '../kiln-prototype/store.js';
 import {encodeImage} from '../raw-clay/images.js';
 import {assertMeshSources,meshState} from '../tile-catalog/mesh.js';
 import {assertFinishedStockNonNegative} from '../stock/finished.js';
+import {assertShippingOrderBalances} from '../shipping/guards.js';
 import {documentCandidates,documentReport,historicalQcGroup,synchronizeDocuments,transitionDocument} from '../qc-documents/model.js';
 import {formatEmployeeName} from '../employee-names.js';
 import type {QcWorker} from '../qc-documents/types.js';
@@ -137,10 +138,8 @@ function bkkDateOf(iso:string|undefined|null){
  return Number.isFinite(ms)?new Date(ms+25_200_000).toISOString().slice(0,10):'';
 }
 async function loadState(db:Db){
- const [row,items]=await Promise.all([
-  one(db,'SELECT revision,state FROM kiln_workflow_state WHERE id=1'),
-  catalog(db),
- ]);
+ const row=await one(db,'SELECT revision,state FROM kiln_workflow_state WHERE id=1');
+ const items=await catalog(db);
  const state:Model=normalizeKilnState({...row.state,items});
  const idx=buildStateIndex(state);
  return {revision:row.revision as number,state,idx};
@@ -168,14 +167,12 @@ function computeQcKpi(state:Model,idx:ReturnType<typeof buildStateIndex>,candida
 async function readLocked(db:Db,options?:{view?:string}){
  const {revision,state,idx}=await loadState(db);
  const isSlim=options?.view==='active';
- const [events,mesh,meshAllocated,workers]=await Promise.all([
-  isSlim
-   ? Promise.resolve([])
-   : all(db,`SELECT id,revision,actor,recorded_at,payload->'command' command,coalesce(changes,'[]'::jsonb) changes FROM kiln_workflow_events ORDER BY id DESC LIMIT 100`),
-  meshState(db),
-  one(db,`SELECT coalesce(sum(a.pieces),0)::integer pieces FROM kiln_workflow_allocations a JOIN pressing_orders o ON o.id=a.order_id WHERE o.requires_mesh AND a.destination='order'`),
-  qcWorkers(db),
- ]);
+ const events=isSlim
+  ? []
+  : await all(db,`SELECT id,revision,actor,recorded_at,payload->'command' command,coalesce(changes,'[]'::jsonb) changes FROM kiln_workflow_events ORDER BY id DESC LIMIT 100`);
+ const mesh=await meshState(db);
+ const meshAllocated=await one(db,`SELECT coalesce(sum(a.pieces),0)::integer pieces FROM kiln_workflow_allocations a JOIN pressing_orders o ON o.id=a.order_id WHERE o.requires_mesh AND a.destination='order'`);
+ const workers=await qcWorkers(db);
  const summary=summarize(state);
  const meshOrders=new Set(mesh.orders.map(o=>o.id));
  const completedWorkflow=mesh.entries.filter(e=>!e.voided_at&&meshOrders.has(e.order_id)).flatMap(e=>e.lines).filter(l=>l.key.startsWith('workflow:')).reduce((n,l)=>n+l.pieces,0);
@@ -532,6 +529,7 @@ export async function saveWorkflow(db:Db,body:any,actor:Recorder){
  await projectAllocations(db,state,actor);
  await assertFinishedStockNonNegative(db);
  await assertMeshSources(db);
+ await assertShippingOrderBalances(db);
  if(await one(db,`SELECT 1 FROM finished_stock_receipts r WHERE r.voided_at IS NULL AND EXISTS (
   SELECT 1 FROM firing_qc_loads x JOIN firing_loads l ON l.id=x.load_id JOIN finishing_order_balances b ON b.id=l.order_id
   WHERE x.qc_id=r.qc_id AND b.missing_pieces>0) LIMIT 1`))fail('ต้องปรับรายการรับสต็อกเดิมก่อนลดจำนวนที่กันให้ออเดอร์',409);

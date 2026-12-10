@@ -3,6 +3,7 @@ import type { SessionRouteAccess } from '../app.js';
 import { audit } from '../database.js';
 import { fail } from '../auth.js';
 import { catalogState, saveBody, saveProduct, saveProfile, saveProductProduction } from './catalog.js';
+import { deleteBoxType, listBoxTypes, saveBoxType } from './boxes.js';
 import {
   deleteTileProductImage,
   encodeTileProductImage,
@@ -123,6 +124,43 @@ export async function handleCatalogRoute(req: Request, res: Response, access: Se
     access.require('pressing.read');
     res.json(await catalogState(access.db));
     return true;
+  }
+  if (req.method === 'GET' && req.path === '/catalog/boxes') {
+    access.require('pressing.read');
+    res.json({ items: await listBoxTypes(access.db) });
+    return true;
+  }
+  const boxMatch = req.path.match(/^\/catalog\/boxes(?:\/([1-9]\d*))?$/);
+  if (boxMatch) {
+    const boxId = boxMatch[1] ? routeId(boxMatch[1]) : undefined;
+    if (req.method === 'POST' && !boxId) {
+      const id = await access.mutate('pressing.manage', async (db, actor) => {
+        const saved = await saveBoxType(db, req.body ?? {});
+        await audit(db, actor.username, 'เพิ่มขนาดกล่องบรรจุ', String(saved));
+        return saved;
+      });
+      res.status(201).json({ id });
+      return true;
+    }
+    if (req.method === 'PUT' && boxId) {
+      const id = await access.mutate('pressing.manage', async (db, actor) => {
+        const saved = await saveBoxType(db, req.body ?? {}, boxId);
+        await audit(db, actor.username, 'แก้ไขขนาดกล่องบรรจุ', String(saved));
+        return saved;
+      });
+      res.json({ id });
+      return true;
+    }
+    if (req.method === 'DELETE' && boxId) {
+      const result = await access.mutate('pressing.manage', async (db, actor) => {
+        const removed = await deleteBoxType(db, boxId);
+        await audit(db, actor.username, removed.deactivated ? 'ปิดใช้งานขนาดกล่องบรรจุ' : 'ลบขนาดกล่องบรรจุ', String(boxId));
+        return removed;
+      });
+      res.json(result);
+      return true;
+    }
+    return false;
   }
   const match = req.path.match(/^\/catalog\/(products|bodies|profiles)(?:\/([1-9]\d*))?$/);
   if (!match) return false;

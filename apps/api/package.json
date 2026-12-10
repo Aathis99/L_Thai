@@ -8,7 +8,8 @@
     "employees:import": "tsx src/commands.ts employees",
     "color-chart:seed": "tsx src/color-chart/seed-command.ts",
     "catalog:import-images": "tsx src/tile-catalog/import-images-command.ts",
-    "catalog:import-production-settings": "tsx src/tile-catalog/import-production-settings-command.ts"
+    "catalog:import-production-settings": "tsx src/tile-catalog/import-production-settings-command.ts",
+    "catalog:import-packaging": "tsx src/tile-catalog/import-packaging-command.ts"
   },
   "dependencies": { "express": "^5.1.0", "pg": "^8.16.0", "dotenv": "^17.2.0", "sharp": "0.35.5" },
   "devDependencies": { "typescript": "^5.9.0", "tsx": "^4.20.0", "@types/node": "^24.0.0", "@types/express": "^5.0.0", "@types/pg": "^8.15.0" }
