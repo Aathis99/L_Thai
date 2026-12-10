@@ -27,16 +27,25 @@ export default function KilnPanel({
   api,
   user,
   initialTab = 'ภาพรวม',
+  onTabChange,
   openQc,
 }: {
   api: Api;
   user: SessionUser;
   initialTab?: KilnTab;
+  onTabChange?: (tab: KilnTab) => void;
   openQc?: (roundId: number) => void;
 }) {
   const { toast } = useAlert();
   const [data, setData] = useState<Data>();
   const [tab, setTab] = useState<KilnTab>(initialTab);
+  const selectTab = useCallback(
+    (next: KilnTab) => {
+      setTab(next);
+      onTabChange?.(next);
+    },
+    [onTabChange],
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [staleNotice, setStaleNotice] = useState(false);
@@ -229,7 +238,7 @@ export default function KilnPanel({
               role="tab"
               aria-selected={tab === name}
               className={`kiln-tab-btn${tab === name ? ' is-active' : ''}`}
-              onClick={() => setTab(name)}
+              onClick={() => selectTab(name)}
             >
               {name}
             </button>
@@ -278,9 +287,9 @@ export default function KilnPanel({
           onOpenUnload={(kiln, round) => setUnloadTarget({ kiln, round })}
           onOpenPlannerCell={(kilnId, rail, date) => {
             setPlannerCell({ kilnId, rail, date });
-            setTab('วางแผน');
+            selectTab('วางแผน');
           }}
-          onOpenSettings={() => setTab('ตั้งค่า')}
+          onOpenSettings={() => selectTab('ตั้งค่า')}
         />
       ) : null}
 

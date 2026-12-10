@@ -25,6 +25,8 @@ import {
 } from "../../lib/tile-catalog-view";
 import { Field } from "../fields";
 import { PaginationBar } from "../ui/pagination";
+import { RestoredFilterBanner } from "../ui/restored-filter-banner";
+import { usePersistedPageSize, usePersistedScopeState } from "../../lib/workspace-state";
 import ProductDetailModal from "./product-detail-modal";
 import ProductionSettings from "./production-settings";
 import { Choice, FormDialog, Section, type PressingActions } from "./shared";
@@ -152,9 +154,18 @@ export default function Catalog({
   const [detailId, setDetailId] = useState<number | null>(null);
   const [previewId, setPreviewId] = useState<number | null>(null);
   const [productionId, setProductionId] = useState<number | null>(null);
-  const [filters, setFilters] = useState<CatalogFilterState>(DEFAULT_CATALOG_FILTERS);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<number>(12);
+  const {
+    state: persisted,
+    setState: setPersisted,
+    restored: filtersRestored,
+    clear: clearPersisted,
+  } = usePersistedScopeState<CatalogFilterState & { page: number }>("category.tiles", {
+    ...DEFAULT_CATALOG_FILTERS,
+    page: 1,
+  });
+  const { page, ...filters } = persisted;
+  const setPage = (nextPage: number) => setPersisted((current) => ({ ...current, page: nextPage }));
+  const [pageSize, setPageSize] = usePersistedPageSize("category.tiles", 12, CATALOG_PAGE_SIZES);
 
   const manage = actions.can("pressing.manage");
   const deferredSearch = useDeferredValue(filters.search);
@@ -214,13 +225,11 @@ export default function Catalog({
     !filters.status && !filters.mounting && !filters.setup && !filters.shape && !filters.image && !filters.search.trim();
 
   function updateFilter<K extends keyof CatalogFilterState>(key: K, value: CatalogFilterState[K]) {
-    setFilters((current) => ({ ...current, [key]: value }));
-    setPage(1);
+    setPersisted((current) => ({ ...current, [key]: value, page: 1 }));
   }
 
   function resetFilters() {
-    setFilters(DEFAULT_CATALOG_FILTERS);
-    setPage(1);
+    clearPersisted();
   }
 
   const headerActions = (refresh || manage) ? (
@@ -408,6 +417,10 @@ export default function Catalog({
             </button>
           )}
         </div>
+        <RestoredFilterBanner
+          visible={filtersRestored && (isFiltered || page > 1)}
+          onClear={resetFilters}
+        />
 
         {paged.items.length > 0 ? (
           <>

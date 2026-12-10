@@ -7,6 +7,7 @@ import {
 import { paginateSlice, resolveQuickRange, type QuickRangePreset } from "../../lib/pagination";
 import { Field } from "../fields";
 import { PaginationBar, QuickRangeBar } from "../ui/pagination";
+import { usePersistedPageSize, usePersistedScopeState } from "../../lib/workspace-state";
 import { Card, Check, Choice, Facts, FormDialog, HistoryDialog, Section, type PressingActions } from "./shared";
 
 type Editor =
@@ -36,27 +37,41 @@ function availability(source: StockSource, orderId: number, canTransfer: boolean
 
 export default function Inventory({ data, actions, reloadNonce = 0 }: { data: PressingData; actions: PressingActions; reloadNonce?: number }) {
   const [editor, setEditor] = useState<Editor | null>(null);
-  const [filter, setFilter] = useState("");
-  const [stockPage, setStockPage] = useState(1);
-  const [stockPageSize, setStockPageSize] = useState(20);
-  const initRange = resolveQuickRange("30d");
-  const [issuePreset, setIssuePreset] = useState<QuickRangePreset>("30d");
-  const [issueFrom, setIssueFrom] = useState(initRange.from);
-  const [issueTo, setIssueTo] = useState(initRange.to);
-  const [issuePage, setIssuePage] = useState(1);
-  const [issuePageSize, setIssuePageSize] = useState(20);
+  const [defaultInvState] = useState(() => {
+    const initRange = resolveQuickRange("30d");
+    return {
+      filter: "",
+      stockPage: 1,
+      issuePreset: "30d" as QuickRangePreset,
+      issueFrom: initRange.from,
+      issueTo: initRange.to,
+      issuePage: 1,
+    };
+  });
+  const { state: invState, setState: setInvState } = usePersistedScopeState(
+    "pressing.inventory",
+    defaultInvState,
+  );
+  const { filter, stockPage, issuePreset, issueFrom, issueTo, issuePage } = invState;
+  const setFilter = (next: string) => setInvState((prev) => ({ ...prev, filter: next, stockPage: 1, issuePage: 1 }));
+  const setStockPage = (next: number) => setInvState((prev) => ({ ...prev, stockPage: next }));
+  const setIssuePreset = (next: QuickRangePreset) => setInvState((prev) => ({ ...prev, issuePreset: next, issuePage: 1 }));
+  const setIssueFrom = (next: string) => setInvState((prev) => ({ ...prev, issueFrom: next, issuePage: 1 }));
+  const setIssueTo = (next: string) => setInvState((prev) => ({ ...prev, issueTo: next, issuePage: 1 }));
+  const setIssuePage = (next: number) => setInvState((prev) => ({ ...prev, issuePage: next }));
+  const [stockPageSize, setStockPageSizeRaw] = usePersistedPageSize("pressing.inventory.stock", 20, [20, 50, 100]);
+  const setStockPageSize = (next: number) => {
+    setStockPageSizeRaw(next);
+    setInvState((prev) => ({ ...prev, stockPage: 1 }));
+  };
+  const [issuePageSize, setIssuePageSizeRaw] = usePersistedPageSize("pressing.inventory.issues", 20, [20, 50, 100]);
+  const setIssuePageSize = (next: number) => {
+    setIssuePageSizeRaw(next);
+    setInvState((prev) => ({ ...prev, issuePage: 1 }));
+  };
   const [issues, setIssues] = useState<StockIssue[]>([]);
   const [issuesTotal, setIssuesTotal] = useState(0);
   const [loadingIssues, setLoadingIssues] = useState(false);
-
-  useEffect(() => {
-    setStockPage(1);
-    setIssuePage(1);
-  }, [filter]);
-
-  useEffect(() => {
-    setIssuePage(1);
-  }, [issueFrom, issueTo, issuePageSize]);
 
   useEffect(() => {
     let active = true;

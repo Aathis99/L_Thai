@@ -18,8 +18,62 @@ import StockPanel from "./stock/panel";
 import RawClayPanel from "./raw-clay/panel";
 import ExecutivePanel from "./executive/panel";
 const ShippingPanel = dynamic(() => import("./shipping/panel"), { ssr: false });
+const SessionsPanel = dynamic(() => import("./sessions/panel"), { ssr: false });
+import type { SessionsTab } from "./sessions/panel";
+import SessionWarningDialog from "./sessions/session-warning-dialog";
+import MySessionsDialog from "./sessions/my-sessions-dialog";
 import { PaginationBar, QuickRangeBar } from "./ui/pagination";
+import { RestoredFilterBanner } from "./ui/restored-filter-banner";
 import { visibleCategoryTabs, type CategoryTab } from "../lib/category";
+import {
+  authNoticeFromCode,
+  type AuthNotice,
+  type LoginConfig,
+  type SessionMeta,
+} from "../lib/sessions";
+import {
+  broadcastAuthEvent,
+  clearReturnTo,
+  consumeAuthNotice,
+  consumeReturnTo,
+  saveAuthNotice,
+  saveReturnTo,
+  subscribeAuthEvents,
+} from "../lib/session-sync";
+import {
+  clearAllTransientStates,
+  clearScopedState,
+  DEFAULT_STATE_TTL_MS,
+  readPageSizePref,
+  readScopedState,
+  readSidebarPref,
+  readUrlWorkspaceLocation,
+  WorkspaceStateProvider,
+  writePageSizePref,
+  writeScopedState,
+  writeSidebarPref,
+  writeUrlWorkspaceLocation,
+} from "../lib/workspace-state";
+import {
+  decodeKilnTabSlug,
+  decodeQcTabSlug,
+  encodeKilnTabSlug,
+  encodeQcTabSlug,
+  parseCategoryTab,
+  parseExecutiveTab,
+  parseGlazingTab,
+  parsePressingTab,
+  parseRawClayTab,
+  parseSessionsTab,
+  parseShippingTab,
+  parseStockTab,
+  type ExecutiveTab,
+  type GlazingTab,
+  type PressingTab,
+  type QcTabName,
+  type RawClayTab,
+  type ShippingTab,
+} from "../lib/workspace-tabs";
 import {
   paginateSlice,
   resolveQuickRange,
@@ -56,17 +110,56 @@ import {
   type View,
 } from "../lib/types";
 
-type WorkspaceView = View | "executive" | "pressing" | "category" | "glazing" | "firing" | "qc" | "stock" | "shipping" | "raw-clay";
-const workspaceViews: WorkspaceView[] = ["executive", ...views, "category", "raw-clay", "stock", "shipping", "pressing", "glazing", "firing", "qc"];
+type WorkspaceView = View | "executive" | "pressing" | "category" | "glazing" | "firing" | "qc" | "stock" | "shipping" | "raw-clay" | "sessions";
+const workspaceViews: WorkspaceView[] = ["executive", ...views, "sessions", "category", "raw-clay", "stock", "shipping", "pressing", "glazing", "firing", "qc"];
 
 const navGroups: { id: NavGroupId; title: string; views: WorkspaceView[] }[] = [
   { id: "executive", title: "สำหรับผู้บริหาร", views: ["executive"] },
   { id: "production", title: "สายการผลิต", views: ["raw-clay", "pressing", "glazing", "firing", "qc", "stock", "shipping"] },
   { id: "master", title: "ข้อมูลหลัก", views: ["category"] },
-  { id: "people", title: "บุคลากรและระบบ", views: ["employees", "positions", "roles", "users", "audit"] },
+  { id: "people", title: "บุคลากรและระบบ", views: ["employees", "positions", "roles", "users", "sessions", "audit"] },
 ];
 
 const sidebarStorageKey = "lthai.sidebar.collapsed.v1";
+
+interface EmployeesFilterState {
+  query: string;
+  filter: EmployeeStatusFilter;
+  departmentFilter: string;
+  positionFilter: string;
+  page: number;
+}
+
+interface AuditFilterState {
+  query: string;
+  preset: QuickRangePreset;
+  from: string;
+  to: string;
+  page: number;
+}
+
+const DEFAULT_EMPLOYEES_STATE: EmployeesFilterState = {
+  query: "",
+  filter: "current",
+  departmentFilter: "",
+  positionFilter: "",
+  page: 1,
+};
+
+function defaultAuditState(): AuditFilterState {
+  const initialRange = resolveQuickRange("30d");
+  return {
+    query: "",
+    preset: "30d",
+    from: initialRange.from,
+    to: initialRange.to,
+    page: 1,
+  };
+}
+
+function isWorkspaceView(value: string | null | undefined): value is WorkspaceView {
+  return Boolean(value && (workspaceViews as readonly string[]).includes(value));
+}
 
 function groupForView(target: WorkspaceView | null): NavGroupId | null {
   if (!target) return null;
@@ -102,6 +195,8 @@ function NavIcon({ name, size = 18 }: { name: WorkspaceView | "factory" | "logou
       return <svg {...props}><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" /></svg>;
     case "users":
       return <svg {...props}><circle cx="12" cy="8" r="4" /><path d="M20 21a8 8 0 0 0-16 0" /></svg>;
+    case "sessions":
+      return <svg {...props}><rect x="2" y="4" width="14" height="10" rx="2" /><path d="M8 18h4" /><path d="M6 14v4" /><rect x="17" y="9" width="5" height="9" rx="1" /></svg>;
     case "audit":
       return <svg {...props}><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>;
     case "factory":
@@ -129,6 +224,7 @@ function canOpenView(user: SessionUser, view: WorkspaceView) {
   if (view === "glazing" || view === "firing" || view === "qc") return user.permissions.includes("finishing.read");
   if (view === "stock") return visibleStockTabs(user.permissions).length > 0;
   if (view === "shipping") return user.permissions.includes("shipping.read");
+  if (view === "sessions") return user.permissions.includes("sessions.manage");
   return allowed(user, view);
 }
 
@@ -142,6 +238,7 @@ function workspaceLabel(view: WorkspaceView | null) {
   if (view === "qc") return "ตรวจสอบคุณภาพ(QC)";
   if (view === "stock") return "สต็อก";
   if (view === "shipping") return "งานจัดส่ง";
+  if (view === "sessions") return "เซสชันและนโยบาย";
   return view ? labels[view] : "พื้นที่ทำงาน";
 }
 
@@ -149,6 +246,7 @@ class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly code?: string,
   ) {
     super(message);
   }
@@ -159,14 +257,30 @@ export default function Workspace() {
     "loading",
   );
   const [setup, setSetup] = useState(false);
+  const [loginConfig, setLoginConfig] = useState<Pick<LoginConfig, "remember_me_enabled" | "remember_me_days">>({
+    remember_me_enabled: true,
+    remember_me_days: 7,
+  });
+  const [authNotice, setAuthNotice] = useState<AuthNotice | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
+  const [session, setSession] = useState<SessionMeta | null>(null);
+  const [mySessionsOpen, setMySessionsOpen] = useState(false);
+  const [extendingSession, setExtendingSession] = useState(false);
   const [permissions, setPermissions] = useState<Record<string, string>>({});
   const [records, setRecords] = useState<Records>(emptyRecords);
   const [view, setView] = useState<WorkspaceView | null>("employees");
   const [stockTab, setStockTab] = useState<StockTab>();
   const [categoryTab, setCategoryTab] = useState<CategoryTab>();
+  const [pressingTab, setPressingTab] = useState<PressingTab>();
+  const [glazingTab, setGlazingTab] = useState<GlazingTab>();
+  const [shippingTab, setShippingTab] = useState<ShippingTab>();
+  const [rawClayTab, setRawClayTab] = useState<RawClayTab>();
+  const [executiveTab, setExecutiveTab] = useState<ExecutiveTab>();
+  const [sessionsTab, setSessionsTab] = useState<SessionsTab>();
+  const [qcTab, setQcTab] = useState<QcTabName>();
   const [qcRound, setQcRound] = useState<number>();
   const [kilnTab, setKilnTab] = useState<KilnTab>();
+
   const [query, setQuery] = useState("");
   const deferredQuery = useDeferredValue(query);
   const debouncedQuery = useDebouncedValue(query, 250);
@@ -175,16 +289,17 @@ export default function Workspace() {
   const [positionFilter, setPositionFilter] = useState("");
   const [employeePage, setEmployeePage] = useState(1);
   const [employeePageSize, setEmployeePageSize] = useState(25);
+  const [recordRestored, setRecordRestored] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
-  const initialAuditRange = resolveQuickRange("30d");
+  const [initialAuditDefaults] = useState<AuditFilterState>(() => defaultAuditState());
   const [auditItems, setAuditItems] = useState<Records["audit"]>([]);
   const [auditTotal, setAuditTotal] = useState(0);
   const [auditPage, setAuditPage] = useState(1);
   const [auditPageSize, setAuditPageSize] = useState(50);
   const [auditLoading, setAuditLoading] = useState(false);
-  const [auditRangePreset, setAuditRangePreset] = useState<QuickRangePreset>("30d");
-  const [auditFrom, setAuditFrom] = useState(initialAuditRange.from);
-  const [auditTo, setAuditTo] = useState(initialAuditRange.to);
+  const [auditRangePreset, setAuditRangePreset] = useState<QuickRangePreset>(initialAuditDefaults.preset);
+  const [auditFrom, setAuditFrom] = useState(initialAuditDefaults.from);
+  const [auditTo, setAuditTo] = useState(initialAuditDefaults.to);
   const auditTicketRef = useRef(0);
   const { toast, clearToasts } = useAlert();
   const [dialog, setDialog] = useState<DialogState | null>(null);
@@ -196,6 +311,14 @@ export default function Workspace() {
     people: false,
   });
   const [sidebarReady, setSidebarReady] = useState(false);
+  const lastFocusRefreshRef = useRef(0);
+  const userRef = useRef<SessionUser | null>(null);
+  userRef.current = user;
+  const sessionRef = useRef<SessionMeta | null>(null);
+  sessionRef.current = session;
+  const locationRef = useRef<{ view: WorkspaceView | null; tab?: string }>({ view: null });
+
+  const stateTtlMs = (session?.idle_timeout_minutes ?? 120) * 60_000;
 
   const employeeStats = useMemo(
     () => employeeSummaryStats(records.employees),
@@ -238,17 +361,143 @@ export default function Workspace() {
     setDepartmentFilter("");
     setPositionFilter("");
     setEmployeePage(1);
+    setRecordRestored(false);
+    clearScopedState(userRef.current?.id ?? null, "record.employees");
   }, []);
 
-  const clearSession = useCallback(() => {
-    clearToasts();
-    setUser(null);
-    setRecords(emptyRecords());
-    setPermissions({});
-    setDialog(null);
-    setSetup(false);
-    setMode("auth");
-  }, [clearToasts]);
+  const resetAuditFilters = useCallback(() => {
+    const def = defaultAuditState();
+    setQuery("");
+    setAuditRangePreset(def.preset);
+    setAuditFrom(def.from);
+    setAuditTo(def.to);
+    setAuditPage(1);
+    setRecordRestored(false);
+    clearScopedState(userRef.current?.id ?? null, "record.audit");
+  }, []);
+
+  const getCurrentTabSlug = useCallback(
+    (targetView: WorkspaceView | null): string | undefined => {
+      if (targetView === "category") return categoryTab;
+      if (targetView === "pressing") return pressingTab;
+      if (targetView === "glazing") return glazingTab;
+      if (targetView === "firing") return kilnTab ? encodeKilnTabSlug(kilnTab) : undefined;
+      if (targetView === "qc") return qcTab ? encodeQcTabSlug(qcTab) : undefined;
+      if (targetView === "stock") return stockTab;
+      if (targetView === "shipping") return shippingTab;
+      if (targetView === "raw-clay") return rawClayTab;
+      if (targetView === "executive") return executiveTab;
+      if (targetView === "sessions") return sessionsTab;
+      return undefined;
+    },
+    [categoryTab, executiveTab, glazingTab, kilnTab, pressingTab, qcTab, rawClayTab, sessionsTab, shippingTab, stockTab],
+  );
+
+  const applyTabSlugForView = useCallback((targetView: WorkspaceView | null, tabSlug?: string | null) => {
+    if (!targetView || !tabSlug) return;
+    if (targetView === "category") {
+      const parsed = parseCategoryTab(tabSlug);
+      if (parsed) setCategoryTab(parsed);
+    } else if (targetView === "pressing") {
+      const parsed = parsePressingTab(tabSlug);
+      if (parsed) setPressingTab(parsed);
+    } else if (targetView === "glazing") {
+      const parsed = parseGlazingTab(tabSlug);
+      if (parsed) setGlazingTab(parsed);
+    } else if (targetView === "firing") {
+      const parsed = decodeKilnTabSlug(tabSlug);
+      if (parsed) setKilnTab(parsed);
+    } else if (targetView === "qc") {
+      const parsed = decodeQcTabSlug(tabSlug);
+      if (parsed) setQcTab(parsed);
+    } else if (targetView === "stock") {
+      const parsed = parseStockTab(tabSlug);
+      if (parsed) setStockTab(parsed);
+    } else if (targetView === "shipping") {
+      const parsed = parseShippingTab(tabSlug);
+      if (parsed) setShippingTab(parsed);
+    } else if (targetView === "raw-clay") {
+      const parsed = parseRawClayTab(tabSlug);
+      if (parsed) setRawClayTab(parsed);
+    } else if (targetView === "executive") {
+      const parsed = parseExecutiveTab(tabSlug);
+      if (parsed) setExecutiveTab(parsed);
+    } else if (targetView === "sessions") {
+      const parsed = parseSessionsTab(tabSlug);
+      if (parsed) setSessionsTab(parsed);
+    }
+  }, []);
+
+  const restoreRecordViewFilters = useCallback(
+    (targetView: WorkspaceView | null, targetUserId: number | null, ttlMs: number) => {
+      if (targetView === "employees") {
+        const loaded = readScopedState<EmployeesFilterState>(
+          targetUserId,
+          "record.employees",
+          DEFAULT_EMPLOYEES_STATE,
+          ttlMs,
+        );
+        setQuery(loaded.value.query);
+        setFilter(loaded.value.filter);
+        setDepartmentFilter(loaded.value.departmentFilter);
+        setPositionFilter(loaded.value.positionFilter);
+        setEmployeePage(loaded.value.page);
+        setEmployeePageSize(readPageSizePref(targetUserId, "record.employees", 25, [12, 25, 50, 100]));
+        setRecordRestored(loaded.restored);
+      } else if (targetView === "audit") {
+        const def = defaultAuditState();
+        const loaded = readScopedState<AuditFilterState>(targetUserId, "record.audit", def, ttlMs);
+        setQuery(loaded.value.query);
+        setAuditRangePreset(loaded.value.preset);
+        setAuditFrom(loaded.value.from);
+        setAuditTo(loaded.value.to);
+        setAuditPage(loaded.value.page);
+        setAuditPageSize(readPageSizePref(targetUserId, "record.audit", 50, [25, 50, 100]));
+        setRecordRestored(loaded.restored);
+      } else if (targetView === "positions" || targetView === "roles" || targetView === "users") {
+        const loaded = readScopedState<{ query: string }>(
+          targetUserId,
+          `record.${targetView}`,
+          { query: "" },
+          ttlMs,
+        );
+        setQuery(loaded.value.query);
+        setRecordRestored(loaded.restored);
+      } else {
+        setRecordRestored(false);
+      }
+    },
+    [],
+  );
+
+  const clearSession = useCallback(
+    (options?: { notice?: AuthNotice | null; preserveReturnTo?: boolean; clearTransient?: boolean }) => {
+      const currentUser = userRef.current;
+      if (currentUser && options?.preserveReturnTo && locationRef.current.view) {
+        saveReturnTo(currentUser.id, locationRef.current.view, locationRef.current.tab);
+      }
+      if (currentUser && options?.clearTransient) {
+        clearAllTransientStates(currentUser.id);
+      }
+      if (options?.notice) {
+        setAuthNotice(options.notice);
+        saveAuthNotice(options.notice);
+      } else if (options?.notice === null) {
+        setAuthNotice(null);
+      }
+      clearToasts();
+      setUser(null);
+      setSession(null);
+      setMySessionsOpen(false);
+      setSidebarReady(false);
+      setRecords(emptyRecords());
+      setPermissions({});
+      setDialog(null);
+      setSetup(false);
+      setMode("auth");
+    },
+    [clearToasts],
+  );
 
   const api: Api = useCallback(
     async <T,>(path: string, method = "GET", data?: unknown): Promise<T> => {
@@ -264,10 +513,26 @@ export default function Workspace() {
         .json()
         .catch(() => ({ error: "เซิร์ฟเวอร์ตอบกลับไม่ถูกต้อง กรุณาลองใหม่" }));
       if (!response.ok) {
-        if (response.status === 401) clearSession();
+        if (response.status === 401 && path !== "/login") {
+          const hadUser = Boolean(userRef.current);
+          const notice = hadUser ? authNoticeFromCode(body.code, body.error) : null;
+          clearSession({
+            notice,
+            preserveReturnTo: hadUser && body.code !== "logout",
+          });
+          if (hadUser && body.code && body.code !== "logout") {
+            broadcastAuthEvent({
+              type: "session-expired",
+              userId: userRef.current?.id,
+              code: body.code,
+              detail: body.error,
+            });
+          }
+        }
         throw new ApiError(
           body.error || "ไม่สามารถทำรายการได้",
           response.status,
+          body.code,
         );
       }
       return body as T;
@@ -275,39 +540,76 @@ export default function Workspace() {
     [clearSession],
   );
 
-  const refresh = useCallback(async () => {
-    const me = await api<{
-      user: SessionUser;
-      permissions: Record<string, string>;
-    }>("/me");
-    // Refresh identity before selecting endpoints: role edits apply to this session immediately.
-    setUser(me.user);
-    setPermissions(me.permissions);
-    setView((previous) =>
-      previous && canOpenView(me.user, previous)
-        ? previous
-        : (workspaceViews.find((candidate) => canOpenView(me.user, candidate)) ?? null),
-    );
-    const can = (permission: string) =>
-      me.user.permissions.includes(permission);
-    const next = emptyRecords();
-    const endpoints: (keyof Records)[] = [];
-    if (can("employees.read")) endpoints.push("employees");
-    if (can("employees.read") || can("positions.manage"))
-      endpoints.push("positions");
-    if (can("users.manage")) endpoints.push("users");
-    if (can("users.manage") || can("roles.manage")) endpoints.push("roles");
-    await Promise.all(
-      endpoints.map(async (key) => {
-        const result = await api<{ items: Records[typeof key] }>(`/${key}`);
-        // Each endpoint has its corresponding array; keep the mapping in one place.
-        Object.assign(next, { [key]: result.items });
-      }),
-    );
-    setRecords(next);
-    setError("");
-    setMode("workspace");
-  }, [api]);
+  const refresh = useCallback(
+    async (options?: { preferUrl?: boolean; preferReturnTo?: boolean }) => {
+      const me = await api<{
+        user: SessionUser;
+        permissions: Record<string, string>;
+        session?: SessionMeta;
+      }>("/me");
+      // Refresh identity before selecting endpoints: role edits apply to this session immediately.
+      const prevUserId = userRef.current?.id ?? null;
+      const nextSession = me.session ?? null;
+      const nextTtlMs = (nextSession?.idle_timeout_minutes ?? 120) * 60_000;
+      setUser(me.user);
+      setSession(nextSession);
+      setPermissions(me.permissions);
+      setAuthNotice(null);
+
+      let resolvedView: WorkspaceView | null = null;
+      let resolvedTab: string | undefined;
+
+      if (options?.preferReturnTo) {
+        const returned = consumeReturnTo(me.user.id);
+        if (returned && isWorkspaceView(returned.view) && canOpenView(me.user, returned.view)) {
+          resolvedView = returned.view;
+          resolvedTab = returned.tab;
+        }
+      }
+      if (!resolvedView && (options?.preferUrl || prevUserId === null)) {
+        const fromUrl = readUrlWorkspaceLocation();
+        if (isWorkspaceView(fromUrl.view) && canOpenView(me.user, fromUrl.view)) {
+          resolvedView = fromUrl.view;
+          resolvedTab = fromUrl.tab ?? undefined;
+        }
+      }
+
+      setView((previous) => {
+        const chosen =
+          resolvedView ??
+          (previous && canOpenView(me.user, previous)
+            ? previous
+            : (workspaceViews.find((candidate) => canOpenView(me.user, candidate)) ?? null));
+        if (resolvedTab) applyTabSlugForView(chosen, resolvedTab);
+        if (prevUserId !== me.user.id) {
+          restoreRecordViewFilters(chosen, me.user.id, nextTtlMs);
+        }
+        writeUrlWorkspaceLocation(chosen, resolvedTab ?? getCurrentTabSlug(chosen), "replace");
+        return chosen;
+      });
+
+      const can = (permission: string) =>
+        me.user.permissions.includes(permission);
+      const next = emptyRecords();
+      const endpoints: (keyof Records)[] = [];
+      if (can("employees.read")) endpoints.push("employees");
+      if (can("employees.read") || can("positions.manage"))
+        endpoints.push("positions");
+      if (can("users.manage")) endpoints.push("users");
+      if (can("users.manage") || can("roles.manage")) endpoints.push("roles");
+      await Promise.all(
+        endpoints.map(async (key) => {
+          const result = await api<{ items: Records[typeof key] }>(`/${key}`);
+          // Each endpoint has its corresponding array; keep the mapping in one place.
+          Object.assign(next, { [key]: result.items });
+        }),
+      );
+      setRecords(next);
+      setError("");
+      setMode("workspace");
+    },
+    [api, applyTabSlugForView, getCurrentTabSlug, restoreRecordViewFilters],
+  );
 
   const loadAudit = useCallback(async () => {
     if (view !== "audit" || !user || !user.permissions.includes("audit.read")) return;
@@ -346,14 +648,20 @@ export default function Workspace() {
   const boot = useCallback(async () => {
     setMode("loading");
     setError("");
+    const savedNotice = consumeAuthNotice();
+    if (savedNotice) setAuthNotice(savedNotice);
     try {
-      const result = await api<{ required: boolean }>("/setup");
+      const result = await api<LoginConfig>("/setup");
       setSetup(result.required);
+      setLoginConfig({
+        remember_me_enabled: result.remember_me_enabled ?? true,
+        remember_me_days: result.remember_me_days ?? 7,
+      });
       if (result.required) {
         setMode("auth");
         return;
       }
-      await refresh();
+      await refresh({ preferUrl: true });
     } catch (cause) {
       if (cause instanceof ApiError && cause.status === 401) return;
       setError(cause instanceof Error ? cause.message : "ไม่สามารถเปิดระบบได้");
@@ -364,6 +672,98 @@ export default function Workspace() {
   useEffect(() => {
     void boot();
   }, [boot]);
+
+  useEffect(() => {
+    const activeTabSlug = getCurrentTabSlug(view);
+    locationRef.current = { view, tab: activeTabSlug };
+    if (mode === "workspace" && view) {
+      writeUrlWorkspaceLocation(view, activeTabSlug, "replace");
+    }
+  }, [mode, view, getCurrentTabSlug]);
+
+  useEffect(() => {
+    if (mode !== "workspace" || !user) return;
+    if (view === "employees") {
+      writeScopedState<EmployeesFilterState>(
+        user.id,
+        "record.employees",
+        { query, filter, departmentFilter, positionFilter, page: employeePage },
+        DEFAULT_EMPLOYEES_STATE,
+      );
+    } else if (view === "audit") {
+      writeScopedState<AuditFilterState>(
+        user.id,
+        "record.audit",
+        { query, preset: auditRangePreset, from: auditFrom, to: auditTo, page: auditPage },
+        initialAuditDefaults,
+      );
+    } else if (view === "positions" || view === "roles" || view === "users") {
+      writeScopedState(user.id, `record.${view}`, { query }, { query: "" });
+    }
+  }, [
+    mode,
+    user,
+    view,
+    query,
+    filter,
+    departmentFilter,
+    positionFilter,
+    employeePage,
+    auditRangePreset,
+    auditFrom,
+    auditTo,
+    auditPage,
+    initialAuditDefaults,
+  ]);
+
+  useEffect(() => {
+    if (mode !== "workspace" || !user) return;
+    const onPopState = () => {
+      const fromUrl = readUrlWorkspaceLocation();
+      if (isWorkspaceView(fromUrl.view) && canOpenView(user, fromUrl.view)) {
+        setView(fromUrl.view);
+        if (fromUrl.tab) applyTabSlugForView(fromUrl.view, fromUrl.tab);
+        restoreRecordViewFilters(fromUrl.view, user.id, stateTtlMs);
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, [mode, user, applyTabSlugForView, restoreRecordViewFilters, stateTtlMs]);
+
+  useEffect(() => {
+    return subscribeAuthEvents((event) => {
+      if (event.type === "logout") {
+        if (userRef.current) {
+          clearSession({
+            notice: authNoticeFromCode("cross_tab_logout"),
+            clearTransient: true,
+          });
+        }
+      } else if (event.type === "session-expired") {
+        if (userRef.current) {
+          clearSession({
+            notice: authNoticeFromCode(event.code, event.detail),
+            preserveReturnTo: true,
+          });
+        }
+      } else if (event.type === "session-extended") {
+        setSession((current) =>
+          current && userRef.current?.id === event.userId
+            ? {
+                ...current,
+                expires_at: event.expiresAt,
+                absolute_expires_at: event.absoluteExpiresAt,
+              }
+            : current,
+        );
+      } else if (event.type === "login") {
+        if (!userRef.current) {
+          void refresh({ preferUrl: true }).catch(() => {});
+        }
+      }
+    });
+  }, [clearSession, refresh]);
+
   useEffect(() => {
     if (typeof document === "undefined") return;
     document.title = view ? `LThai Factory · ${workspaceLabel(view)}` : "LThai Factory";
@@ -373,11 +773,14 @@ export default function Workspace() {
     const prodGroup = navGroups.find((g) => g.id === "production");
     const hasProduction = prodGroup ? prodGroup.views.some((candidate) => canOpenView(user, candidate)) : false;
     const fallback = defaultCollapsedNavGroups(groupForView(view), hasProduction);
-    let stored: string | null = null;
-    try {
-      stored = window.localStorage.getItem(sidebarStorageKey);
-    } catch {
-      stored = null;
+    const userPref = readSidebarPref(user.id);
+    let stored: string | null = userPref ? JSON.stringify(userPref) : null;
+    if (!stored) {
+      try {
+        stored = window.localStorage.getItem(sidebarStorageKey);
+      } catch {
+        stored = null;
+      }
     }
     setCollapsedGroups(ensureGroupExpanded(readCollapsedNavGroups(stored, fallback), groupForView(view)));
     setSidebarReady(true);
@@ -385,6 +788,9 @@ export default function Workspace() {
   useEffect(() => {
     if (mode !== "workspace") return;
     const onFocus = () => {
+      const now = Date.now();
+      if (now - lastFocusRefreshRef.current < 15_000) return;
+      lastFocusRefreshRef.current = now;
       void refresh().catch((cause) => {
         if (!(cause instanceof ApiError && cause.status === 401))
           setError(
@@ -396,25 +802,31 @@ export default function Workspace() {
     return () => window.removeEventListener("focus", onFocus);
   }, [mode, refresh]);
 
-  async function navigate(next: WorkspaceView, options?: { stockTab?: StockTab; roundId?: number; kilnTab?: KilnTab }) {
+  async function navigate(
+    next: WorkspaceView,
+    options?: { stockTab?: StockTab; roundId?: number; kilnTab?: KilnTab; tab?: string },
+  ) {
     clearToasts();
-    if (next === "stock") setStockTab(options?.stockTab);
+    if (next === "stock" && options?.stockTab) setStockTab(options.stockTab);
     if (next === "qc") setQcRound(options?.roundId);
-    if (next === "firing") setKilnTab(options?.kilnTab);
+    if (next === "firing" && options?.kilnTab) setKilnTab(options.kilnTab);
+    if (options?.tab) applyTabSlugForView(next, options.tab);
     setView(next);
+    const nextTabSlug =
+      options?.tab ??
+      (next === "stock" ? options?.stockTab : undefined) ??
+      (next === "firing" && options?.kilnTab ? encodeKilnTabSlug(options.kilnTab) : undefined) ??
+      getCurrentTabSlug(next);
+    writeUrlWorkspaceLocation(next, nextTabSlug, "push");
     setCollapsedGroups((current) => {
       const updated = ensureGroupExpanded(current, groupForView(next));
       if (updated !== current) {
+        writeSidebarPref(userRef.current?.id ?? null, updated);
         try { window.localStorage.setItem(sidebarStorageKey, JSON.stringify(updated)); } catch { /* ignore storage errors */ }
       }
       return updated;
     });
-    setQuery("");
-    setAuditPage(1);
-    setFilter("current");
-    setDepartmentFilter("");
-    setPositionFilter("");
-    setEmployeePage(1);
+    restoreRecordViewFilters(next, userRef.current?.id ?? null, stateTtlMs);
     setDialog(null);
     try {
       await refresh();
@@ -426,9 +838,12 @@ export default function Workspace() {
     }
   }
   async function logout() {
+    const currentUserId = userRef.current?.id;
     try {
       await api("/logout", "POST", {});
-      clearSession();
+      clearReturnTo();
+      clearSession({ notice: null, clearTransient: true });
+      broadcastAuthEvent({ type: "logout", userId: currentUserId });
       setQuery("");
       setFilter("current");
       setDepartmentFilter("");
@@ -441,6 +856,38 @@ export default function Workspace() {
       );
     }
   }
+  const extendSession = useCallback(async () => {
+    setExtendingSession(true);
+    try {
+      const res = await api<{ ok: boolean; session: SessionMeta }>("/sessions/extend", "POST", {});
+      setSession(res.session);
+      if (userRef.current) {
+        broadcastAuthEvent({
+          type: "session-extended",
+          userId: userRef.current.id,
+          expiresAt: res.session.expires_at,
+          absoluteExpiresAt: res.session.absolute_expires_at,
+        });
+      }
+      toast.success("ต่อเวลาใช้งานแล้ว");
+    } catch (cause) {
+      if (!(cause instanceof ApiError && cause.status === 401)) {
+        toast.error("ต่อเวลาใช้งานไม่สำเร็จ", cause instanceof Error ? cause.message : undefined);
+      }
+    } finally {
+      setExtendingSession(false);
+    }
+  }, [api, toast]);
+
+  const handleTimerExpired = useCallback(
+    (code: "session_idle_expired" | "session_absolute_expired") => {
+      const currentUserId = userRef.current?.id;
+      const notice = authNoticeFromCode(code);
+      clearSession({ notice, preserveReturnTo: true });
+      broadcastAuthEvent({ type: "session-expired", userId: currentUserId, code });
+    },
+    [clearSession],
+  );
   async function saved(text: string) {
     // The write has succeeded; close its form before refreshing so a read failure cannot resubmit it.
     setDialog(null);
@@ -485,9 +932,14 @@ export default function Workspace() {
     return (
       <Auth
         setup={setup}
+        rememberMeEnabled={loginConfig.remember_me_enabled}
+        rememberMeDays={loginConfig.remember_me_days}
+        notice={authNotice}
         api={api}
         onLogin={async (created) => {
-          await refresh();
+          setAuthNotice(null);
+          await refresh({ preferReturnTo: true, preferUrl: true });
+          broadcastAuthEvent({ type: "login", userId: userRef.current?.id });
           if (created)
             toast.success(
               "สร้างผู้ดูแลระบบแล้ว",
@@ -503,9 +955,10 @@ export default function Workspace() {
   const showFinishing = canOpenView(user, "glazing");
   const showStock = canOpenView(user, "stock");
   const showShipping = canOpenView(user, "shipping");
+  const showSessions = canOpenView(user, "sessions");
   const showFactoryNav = showExecutive || showPressing || showCategory || showFinishing || showStock || showShipping || canOpenView(user, "raw-clay");
   const recordView = view === "executive" || view === "pressing" || view === "category" || view === "glazing" ||
-    view === "firing" || view === "qc" || view === "stock" || view === "shipping" || view === "raw-clay" ? null : view;
+    view === "firing" || view === "qc" || view === "stock" || view === "shipping" || view === "raw-clay" || view === "sessions" ? null : view;
   const categoryTabs = showCategory ? visibleCategoryTabs(user.permissions) : [];
   const activeCategoryTab = categoryTabs.find((tab) => tab.id === categoryTab)?.id ?? categoryTabs[0]?.id;
   const viewportLocked = Boolean(
@@ -532,7 +985,7 @@ export default function Workspace() {
     }
   };
   return (
-    <>
+    <WorkspaceStateProvider userId={user.id} ttlMs={stateTtlMs || DEFAULT_STATE_TTL_MS}>
       <div className={viewportLocked ? "min-h-dvh people-viewport-shell" : "min-h-dvh"}>
         <aside className="sidebar">
           <Brand />
@@ -565,6 +1018,7 @@ export default function Workspace() {
                     onClick={() => {
                       setCollapsedGroups((current) => {
                         const nextState = toggleNavGroup(current, group.id);
+                        writeSidebarPref(user.id, nextState);
                         try { window.localStorage.setItem(sidebarStorageKey, JSON.stringify(nextState)); } catch { /* ignore storage errors */ }
                         return nextState;
                       });
@@ -660,6 +1114,12 @@ export default function Workspace() {
               </span>
               <button
                 className="quiet"
+                onClick={() => setMySessionsOpen(true)}
+              >
+                อุปกรณ์ของฉัน
+              </button>
+              <button
+                className="quiet"
                 onClick={() => setDialog({ kind: "password" })}
               >
                 เปลี่ยนรหัสผ่าน
@@ -683,9 +1143,11 @@ export default function Workspace() {
                     ? "ใบสั่งผลิตและยอดปั๊ม"
                     : view === "category"
                       ? "ข้อมูลอ้างอิงสำหรับการผลิต"
-                      : view
-                        ? subtitles[view]
-                        : "บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าถึงเมนู กรุณาติดต่อผู้ดูแลระบบ"}
+                      : view === "sessions"
+                        ? "ตรวจสอบอุปกรณ์ที่กำลังใช้งานและตั้งค่านโยบายอายุเซสชัน"
+                        : view
+                          ? subtitles[view]
+                          : "บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าถึงเมนู กรุณาติดต่อผู้ดูแลระบบ"}
                 </p>}
               </div>
               {recordView && (
@@ -730,26 +1192,107 @@ export default function Workspace() {
                 }
               />
             )}
-            {view === "executive" && showExecutive && <ExecutivePanel api={api} />}
+            {view === "executive" && showExecutive && (
+              <ExecutivePanel
+                api={api}
+                activeTab={executiveTab}
+                onTabChange={(next) => {
+                  setExecutiveTab(next);
+                  writeUrlWorkspaceLocation("executive", next, "replace");
+                }}
+              />
+            )}
             {view === "pressing" && showPressing && (
-              <PressingPanel api={api} user={user} />
+              <PressingPanel
+                api={api}
+                user={user}
+                activeTab={pressingTab}
+                onTabChange={(next) => {
+                  setPressingTab(next);
+                  writeUrlWorkspaceLocation("pressing", next, "replace");
+                }}
+              />
             )}
             {view === "category" && showCategory && (
               <CategoryPanel
                 api={api}
                 user={user}
                 activeTab={activeCategoryTab}
-                onTabChange={setCategoryTab}
+                onTabChange={(next) => {
+                  setCategoryTab(next);
+                  writeUrlWorkspaceLocation("category", next, "replace");
+                }}
               />
             )}
-            {view === "glazing" && showFinishing && <GlazingPage api={api} user={user} />}
+            {view === "glazing" && showFinishing && (
+              <GlazingPage
+                api={api}
+                user={user}
+                activeTab={glazingTab}
+                onTabChange={(next) => {
+                  setGlazingTab(next);
+                  writeUrlWorkspaceLocation("glazing", next, "replace");
+                }}
+              />
+            )}
             {(view==='firing'||view==='qc')&&showFinishing&&<KilnArea api={api} user={user} qc={view==='qc'} qa={process.env.NEXT_PUBLIC_KILN_QA==='true'}
               initialRoundId={view==='qc'?qcRound:undefined} initialKilnTab={view==='firing'?kilnTab:undefined}
+              initialQcTab={view==='qc'?qcTab:undefined}
+              onKilnTabChange={(next)=>{setKilnTab(next);writeUrlWorkspaceLocation('firing',encodeKilnTabSlug(next),'replace');}}
+              onQcTabChange={(next)=>{setQcTab(next);writeUrlWorkspaceLocation('qc',encodeQcTabSlug(next),'replace');}}
               openQc={roundId=>void navigate('qc',{roundId})} openStock={()=>void navigate('stock',{stockTab:'finished'})}
               openFiringPlanner={()=>void navigate('firing',{kilnTab:'วางแผน'})}/>}
-            {view === "stock" && showStock && <StockPanel api={api} user={user} initialTab={stockTab} />}
-            {view === "shipping" && showShipping && <ShippingPanel api={api} user={user} />}
-            {view === "raw-clay" && canOpenView(user, "raw-clay") && <RawClayPanel api={api} user={user} />}
+            {view === "stock" && showStock && (
+              <StockPanel
+                api={api}
+                user={user}
+                initialTab={stockTab}
+                onTabChange={(next) => {
+                  setStockTab(next);
+                  writeUrlWorkspaceLocation("stock", next, "replace");
+                }}
+              />
+            )}
+            {view === "shipping" && showShipping && (
+              <ShippingPanel
+                api={api}
+                user={user}
+                activeTab={shippingTab}
+                onTabChange={(next) => {
+                  setShippingTab(next);
+                  writeUrlWorkspaceLocation("shipping", next, "replace");
+                }}
+              />
+            )}
+            {view === "raw-clay" && canOpenView(user, "raw-clay") && (
+              <RawClayPanel
+                api={api}
+                user={user}
+                activeTab={rawClayTab}
+                onTabChange={(next) => {
+                  setRawClayTab(next);
+                  writeUrlWorkspaceLocation("raw-clay", next, "replace");
+                }}
+              />
+            )}
+            {view === "sessions" && showSessions && (
+              <SessionsPanel
+                api={api}
+                user={user}
+                activeTab={sessionsTab}
+                onTabChange={(next) => {
+                  setSessionsTab(next);
+                  writeUrlWorkspaceLocation("sessions", next, "replace");
+                }}
+                onPolicySaved={async () => {
+                  await refresh();
+                }}
+                onCurrentRevoked={() => {
+                  clearReturnTo();
+                  clearSession({ notice: authNoticeFromCode("admin_revoked"), clearTransient: true });
+                }}
+              />
+            )}
             {recordView && (
               <section className="panel people-panel">
                 {recordView === "employees" && (
@@ -904,6 +1447,29 @@ export default function Workspace() {
                     />
                   </div>
                 )}
+                <RestoredFilterBanner
+                  visible={
+                    recordRestored &&
+                    (recordView === "employees"
+                      ? hasEmployeeFilters || employeePage > 1
+                      : recordView === "audit"
+                        ? Boolean(query.trim()) ||
+                          auditRangePreset !== initialAuditDefaults.preset ||
+                          auditPage > 1
+                        : Boolean(query.trim()))
+                  }
+                  onClear={
+                    recordView === "employees"
+                      ? resetEmployeeFilters
+                      : recordView === "audit"
+                        ? resetAuditFilters
+                        : () => {
+                            setQuery("");
+                            setRecordRestored(false);
+                            clearScopedState(user.id, `record.${recordView}`);
+                          }
+                  }
+                />
                 <RecordTable
                   view={recordView}
                   records={
@@ -929,10 +1495,13 @@ export default function Workspace() {
                   onClearFilters={
                     recordView === "employees"
                       ? resetEmployeeFilters
-                      : () => {
-                          setQuery("");
-                          if (recordView === "audit") setAuditPage(1);
-                        }
+                      : recordView === "audit"
+                        ? resetAuditFilters
+                        : () => {
+                            setQuery("");
+                            setRecordRestored(false);
+                            clearScopedState(user.id, `record.${recordView}`);
+                          }
                   }
                   onCreate={create}
                   onEdit={(item) => {
@@ -954,6 +1523,7 @@ export default function Workspace() {
                       onPageChange={setEmployeePage}
                       onPageSizeChange={(next) => {
                         setEmployeePageSize(next);
+                        writePageSizePref(user.id, "record.employees", next);
                         setEmployeePage(1);
                       }}
                     />
@@ -970,6 +1540,7 @@ export default function Workspace() {
                       onPageChange={setAuditPage}
                       onPageSizeChange={(next) => {
                         setAuditPageSize(next);
+                        writePageSizePref(user.id, "record.audit", next);
                         setAuditPage(1);
                       }}
                     />
@@ -990,11 +1561,31 @@ export default function Workspace() {
           onClose={() => setDialog(null)}
           onSaved={saved}
           onPasswordChanged={() => {
-            clearSession();
+            clearReturnTo();
+            clearSession({ notice: authNoticeFromCode("password_changed"), clearTransient: true });
+            broadcastAuthEvent({ type: "logout", userId: user.id });
             toast.success("เปลี่ยนรหัสผ่านแล้ว", "กรุณาเข้าสู่ระบบใหม่");
           }}
         />
       )}
-    </>
+      {mySessionsOpen && (
+        <MySessionsDialog
+          api={api}
+          onClose={() => setMySessionsOpen(false)}
+          onCurrentRevoked={() => {
+            clearReturnTo();
+            clearSession({ notice: authNoticeFromCode("user_revoked"), clearTransient: true });
+            broadcastAuthEvent({ type: "logout", userId: user.id });
+          }}
+        />
+      )}
+      <SessionWarningDialog
+        session={session}
+        extending={extendingSession}
+        onExtend={extendSession}
+        onLogout={logout}
+        onExpired={handleTimerExpired}
+      />
+    </WorkspaceStateProvider>
   );
 }

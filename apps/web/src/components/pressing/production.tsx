@@ -23,6 +23,7 @@ import { resolveQuickRange, useDebouncedValue, type QuickRangePreset } from "../
 import type { Api } from "../../lib/types";
 import { Field } from "../fields";
 import { PaginationBar, QuickRangeBar } from "../ui/pagination";
+import { usePersistedPageSize, usePersistedScopeState } from "../../lib/workspace-state";
 import { Choice, Facts, FormDialog, Modal, Section, type PressingActions } from "./shared";
 
 type PagedPressingEntry = PressingEntry & {
@@ -62,22 +63,37 @@ export default function Production({
 }) {
   const [editor, setEditor] = useState<Editor | null>(null);
   const [detailId, setDetailId] = useState<number | null>(null);
-  const [search, setSearch] = useState("");
+  const [defaultProdState] = useState(() => {
+    const initRange = resolveQuickRange("30d");
+    return {
+      search: "",
+      orderFilter: "",
+      rangePreset: "30d" as QuickRangePreset,
+      fromDate: initRange.from,
+      toDate: initRange.to,
+      page: 1,
+    };
+  });
+  const { state: prodFilter, setState: setProdFilter } = usePersistedScopeState(
+    "pressing.production",
+    defaultProdState,
+  );
+  const { search, orderFilter, rangePreset, fromDate, toDate, page } = prodFilter;
+  const setSearch = (next: string) => setProdFilter((prev) => ({ ...prev, search: next, page: 1 }));
+  const setOrderFilter = (next: string) => setProdFilter((prev) => ({ ...prev, orderFilter: next, page: 1 }));
+  const setRangePreset = (next: QuickRangePreset) => setProdFilter((prev) => ({ ...prev, rangePreset: next, page: 1 }));
+  const setFromDate = (next: string) => setProdFilter((prev) => ({ ...prev, fromDate: next, page: 1 }));
+  const setToDate = (next: string) => setProdFilter((prev) => ({ ...prev, toDate: next, page: 1 }));
+  const setPage = (next: number) => setProdFilter((prev) => ({ ...prev, page: next }));
   const debouncedSearch = useDebouncedValue(search, 250);
-  const [orderFilter, setOrderFilter] = useState("");
-  const initRange = resolveQuickRange("30d");
-  const [rangePreset, setRangePreset] = useState<QuickRangePreset>("30d");
-  const [fromDate, setFromDate] = useState(initRange.from);
-  const [toDate, setToDate] = useState(initRange.to);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSizeRaw] = usePersistedPageSize("pressing.production", 50, [25, 50, 100]);
+  const setPageSize = (next: number) => {
+    setPageSizeRaw(next);
+    setProdFilter((prev) => ({ ...prev, page: 1 }));
+  };
   const [rows, setRows] = useState<PagedPressingEntry[]>([]);
   const [total, setTotal] = useState(0);
   const [loadingPage, setLoadingPage] = useState(true);
-
-  useEffect(() => {
-    setPage(1);
-  }, [debouncedSearch, orderFilter, fromDate, toDate, pageSize]);
 
   useEffect(() => {
     let active = true;

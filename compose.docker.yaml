@@ -26,6 +26,7 @@ services:
       API_HOST: 0.0.0.0
       API_PORT: 4000
       API_INTERNAL_HOSTS: api
+      TRUST_PROXY: "true"
       APP_ORIGINS: http://127.0.0.1:3001,http://localhost:3001
     depends_on:
       pg:

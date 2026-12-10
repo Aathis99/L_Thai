@@ -21,6 +21,8 @@ import type { Api, SessionUser } from "../../lib/types";
 import { InlineAlert } from "../alert/inline-alert";
 import { useAlert } from "../alert/provider";
 import { PaginationBar } from "../ui/pagination";
+import { RestoredFilterBanner } from "../ui/restored-filter-banner";
+import { usePersistedPageSize, usePersistedScopeState } from "../../lib/workspace-state";
 import { Section } from "../pressing/shared";
 import ShippingPrintSheet from "./print-sheet";
 import ShippingQueueTab from "./queue-tab";
@@ -28,6 +30,18 @@ import TransferDetailModal from "./transfer-detail-modal";
 import TransferFormModal from "./transfer-form-modal";
 
 type ShippingTab = "transfers" | "queue";
+
+interface ShippingTransfersFilter {
+  statusFilter: "" | ShippingStatus;
+  search: string;
+  page: number;
+}
+
+const DEFAULT_SHIPPING_FILTER: ShippingTransfersFilter = {
+  statusFilter: "",
+  search: "",
+  page: 1,
+};
 
 interface TransfersPageResponse {
   items: ShippingTransferSummary[];
@@ -37,23 +51,42 @@ interface TransfersPageResponse {
   totalPages: number;
 }
 
-export default function ShippingPanel({ api, user }: { api: Api; user: SessionUser }) {
+export default function ShippingPanel({
+  api,
+  user,
+  activeTab,
+  onTabChange,
+}: {
+  api: Api;
+  user: SessionUser;
+  activeTab?: ShippingTab;
+  onTabChange?: (tab: ShippingTab) => void;
+}) {
   const { toast } = useAlert();
   const canCreate = user.permissions.includes("shipping.create");
   const canConfirm = user.permissions.includes("shipping.confirm");
   const canVoid = user.permissions.includes("shipping.void");
 
-  const [tab, setTab] = useState<ShippingTab>("transfers");
+  const [localTab, setLocalTab] = useState<ShippingTab>(activeTab ?? "transfers");
+  const tab = activeTab ?? localTab;
+  const selectTab = (next: ShippingTab) => {
+    setLocalTab(next);
+    onTabChange?.(next);
+  };
   const [overview, setOverview] = useState<ShippingOverviewResponse | null>(null);
   const [transfersPage, setTransfersPage] = useState<TransfersPageResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const [statusFilter, setStatusFilter] = useState<"" | ShippingStatus>("");
-  const [search, setSearch] = useState("");
-  const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const {
+    state: filterState,
+    setState: setFilterState,
+    restored: filtersRestored,
+    clear: clearFilters,
+  } = usePersistedScopeState<ShippingTransfersFilter>("shipping.transfers", DEFAULT_SHIPPING_FILTER);
+  const { statusFilter, search, page } = filterState;
+  const [debouncedSearch, setDebouncedSearch] = useState(search);
+  const [pageSize, setPageSize] = usePersistedPageSize("shipping.transfers", 20, [20, 25, 50, 100]);
 
   const [formState, setFormState] = useState<{
     editing?: ShippingTransferDetail | null;
@@ -66,10 +99,6 @@ export default function ShippingPanel({ api, user }: { api: Api; user: SessionUs
     const timer = window.setTimeout(() => setDebouncedSearch(search), 250);
     return () => window.clearTimeout(timer);
   }, [search]);
-
-  useEffect(() => {
-    setPage(1);
-  }, [statusFilter, debouncedSearch, pageSize]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -141,7 +170,7 @@ export default function ShippingPanel({ api, user }: { api: Api; user: SessionUs
             type="button"
             className={`button ${tab === "transfers" ? "tab-selected" : "secondary"}`}
             aria-pressed={tab === "transfers"}
-            onClick={() => setTab("transfers")}
+            onClick={() => selectTab("transfers")}
           >
             ทะเบียนใบโอนจัดส่ง
             {summary
@@ -152,7 +181,7 @@ export default function ShippingPanel({ api, user }: { api: Api; user: SessionUs
             type="button"
             className={`button ${tab === "queue" ? "tab-selected" : "secondary"}`}
             aria-pressed={tab === "queue"}
-            onClick={() => setTab("queue")}
+            onClick={() => selectTab("queue")}
           >
             คิวรอจัดส่ง
             {summary ? ` (${count(summary.readyOrderCount + summary.readyStockSkuCount)})` : ""}
@@ -221,13 +250,15 @@ export default function ShippingPanel({ api, user }: { api: Api; user: SessionUs
                 type="search"
                 placeholder="ค้นเลขใบโอน, JOB NO, ลูกค้า, ขนส่ง, หรือเลขบิลขาย…"
                 value={search}
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => setFilterState((prev) => ({ ...prev, search: e.target.value, page: 1 }))}
               />
             </label>
             <select
               aria-label="กรองสถานะใบโอน"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as "" | ShippingStatus)}
+              onChange={(e) =>
+                setFilterState((prev) => ({ ...prev, statusFilter: e.target.value as "" | ShippingStatus, page: 1 }))
+              }
             >
               <option value="">ทุกสถานะ</option>
               <option value="draft">ร่าง</option>
@@ -235,7 +266,26 @@ export default function ShippingPanel({ api, user }: { api: Api; user: SessionUs
               <option value="received">รับสินค้าแล้ว</option>
               <option value="voided">ยกเลิก</option>
             </select>
+            {(search.trim() || statusFilter || page > 1) && (
+              <button
+                type="button"
+                className="button secondary catalog-clear-btn"
+                onClick={() => {
+                  clearFilters();
+                  setDebouncedSearch("");
+                }}
+              >
+                ล้างค่า
+              </button>
+            )}
           </div>
+          <RestoredFilterBanner
+            visible={filtersRestored && (Boolean(search.trim()) || Boolean(statusFilter) || page > 1)}
+            onClear={() => {
+              clearFilters();
+              setDebouncedSearch("");
+            }}
+          />
 
           {loading && !transfersPage ? (
             <p className="helper">กำลังโหลดทะเบียนใบโอนจัดส่ง…</p>
@@ -321,8 +371,12 @@ export default function ShippingPanel({ api, user }: { api: Api; user: SessionUs
                 page={transfersPage.page}
                 pageSize={transfersPage.pageSize}
                 total={transfersPage.total}
-                onPageChange={setPage}
-                onPageSizeChange={setPageSize}
+                pageSizeOptions={[20, 25, 50, 100]}
+                onPageChange={(nextPage) => setFilterState((prev) => ({ ...prev, page: nextPage }))}
+                onPageSizeChange={(nextSize) => {
+                  setPageSize(nextSize);
+                  setFilterState((prev) => ({ ...prev, page: 1 }));
+                }}
               />
             </>
           )}

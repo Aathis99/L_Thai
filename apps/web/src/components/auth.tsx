@@ -4,19 +4,27 @@ import { useState, type FormEvent } from "react";
 import { InlineAlert } from "./alert/inline-alert";
 import ThemeToggle from "./theme-toggle";
 import { Brand, Field } from "./fields";
+import type { AuthNotice } from "../lib/sessions";
 import type { Api } from "../lib/types";
 
 export default function Auth({
   setup,
+  rememberMeEnabled = false,
+  rememberMeDays = 7,
+  notice = null,
   api,
   onLogin,
 }: {
   setup: boolean;
+  rememberMeEnabled?: boolean;
+  rememberMeDays?: number;
+  notice?: AuthNotice | null;
   api: Api;
   onLogin: (created: boolean) => Promise<void>;
 }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [rememberMe, setRememberMe] = useState(false);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget));
@@ -36,6 +44,7 @@ export default function Auth({
       await api("/login", "POST", {
         username: data.username,
         password: data.password,
+        remember_me: !setup && rememberMeEnabled ? rememberMe : false,
       });
       await onLogin(setup);
     } catch (cause) {
@@ -83,6 +92,13 @@ export default function Auth({
               ? "สร้างบัญชีผู้ดูแลคนแรก เพื่อเริ่มจัดการข้อมูลโรงงาน"
               : "เข้าสู่ระบบเพื่อจัดการข้อมูลและทำงานต่อ"}
           </p>
+          {!setup && notice && !error && (
+            <InlineAlert
+              tone={notice.tone}
+              title={notice.title}
+              detail={notice.detail}
+            />
+          )}
           <form onSubmit={submit}>
             {setup && (
               <Field
@@ -119,6 +135,20 @@ export default function Auth({
                 minLength={10}
                 autoComplete="new-password"
               />
+            )}
+            {!setup && rememberMeEnabled && (
+              <label className="auth-remember-row">
+                <input
+                  type="checkbox"
+                  name="remember_me"
+                  checked={rememberMe}
+                  onChange={(event) => setRememberMe(event.target.checked)}
+                />
+                <span>
+                  <strong>จดจำอุปกรณ์นี้ (สูงสุด {rememberMeDays} วัน)</strong>
+                  <small>เหมาะสำหรับเครื่องส่วนตัว ไม่แนะนำสำหรับคอมพิวเตอร์ส่วนกลาง</small>
+                </span>
+              </label>
             )}
             {error && (
               <InlineAlert

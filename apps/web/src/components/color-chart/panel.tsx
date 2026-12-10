@@ -3,6 +3,8 @@
 import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { splitAlertCopy } from "../../lib/alerts";
 import { InlineAlert } from "../alert/inline-alert";
+import { RestoredFilterBanner } from "../ui/restored-filter-banner";
+import { usePersistedPageSize, usePersistedScopeState } from "../../lib/workspace-state";
 import { useAlert } from "../alert/provider";
 import {
   buildPaginationSlots,
@@ -401,10 +403,25 @@ function ChartDialog({ api, item, canManage, canSetTemperature, reload, version,
 export default function ColorChartPanel({ api, user }: { api: Api; user: SessionUser }) {
   const canManage = canManageColorChart(user.permissions);
   const [items, setItems] = useState<ColorChartItem[]>([]);
-  const [query, setQuery] = useState("");
-  const [atmosphere, setAtmosphere] = useState<ColorAtmosphereFilter>("all");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState<ColorChartPageSize>(DEFAULT_COLOR_CHART_PAGE_SIZE);
+  const {
+    state: chartState,
+    setState: setChartState,
+    restored: chartRestored,
+    clear: clearChartFilters,
+  } = usePersistedScopeState<{ query: string; atmosphere: ColorAtmosphereFilter; page: number }>(
+    "category.colors",
+    { query: "", atmosphere: "all", page: 1 },
+  );
+  const { query, atmosphere, page } = chartState;
+  const setQuery = (next: string) => setChartState((current) => ({ ...current, query: next, page: 1 }));
+  const setAtmosphere = (next: ColorAtmosphereFilter) =>
+    setChartState((current) => ({ ...current, atmosphere: next, page: 1 }));
+  const setPage = (next: number) => setChartState((current) => ({ ...current, page: next }));
+  const [pageSize, setPageSize] = usePersistedPageSize<ColorChartPageSize>(
+    "category.colors",
+    DEFAULT_COLOR_CHART_PAGE_SIZE,
+    COLOR_CHART_PAGE_SIZES,
+  );
   const [selection, setSelection] = useState<number | "new" | null>(null);
   const [imageVersions, setImageVersions] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(true);
@@ -527,6 +544,11 @@ export default function ColorChartPanel({ api, user }: { api: Api; user: Session
             R รีดักชัน <span className="chart-filter-count">{countR}</span>
           </button>
         </div>
+        {(query.trim() || atmosphere !== "all" || page > 1) && (
+          <button type="button" className="button secondary catalog-clear-btn" onClick={clearChartFilters}>
+            ล้างค่า
+          </button>
+        )}
         {canManage && (
           <button
             type="button"
@@ -538,6 +560,10 @@ export default function ColorChartPanel({ api, user }: { api: Api; user: Session
           </button>
         )}
       </div>
+      <RestoredFilterBanner
+        visible={chartRestored && (Boolean(query.trim()) || atmosphere !== "all" || page > 1)}
+        onClear={clearChartFilters}
+      />
 
       {error && (
         <InlineAlert

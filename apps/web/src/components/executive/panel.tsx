@@ -47,9 +47,22 @@ function KpiDelta({ deltaPct }: { deltaPct: number | null }) {
   );
 }
 
-export default function ExecutivePanel({ api }: { api: Api }) {
+export default function ExecutivePanel({
+  api,
+  activeTab,
+  onTabChange,
+}: {
+  api: Api;
+  activeTab?: ExecutiveTab;
+  onTabChange?: (tab: ExecutiveTab) => void;
+}) {
   const { toast } = useAlert();
-  const [tab, setTab] = useState<ExecutiveTab>("quantity");
+  const [localTab, setLocalTab] = useState<ExecutiveTab>(activeTab ?? "quantity");
+  const tab = activeTab ?? localTab;
+  const selectTab = (next: ExecutiveTab) => {
+    setLocalTab(next);
+    onTabChange?.(next);
+  };
   const [preset, setPreset] = useState<ExecutivePreset>("today");
   const [anchorDate, setAnchorDate] = useState<string>(() => todayBangkokYmd());
   const [clay, setClay] = useState<ExecutiveClayFilter>("all");
@@ -335,7 +348,7 @@ export default function ExecutivePanel({ api }: { api: Api }) {
           type="button"
           className={tab === "quantity" ? "exec-tab active" : "exec-tab"}
           aria-pressed={tab === "quantity"}
-          onClick={() => setTab("quantity")}
+          onClick={() => selectTab("quantity")}
         >
           ภาพรวมปริมาณและกราฟ
         </button>
@@ -343,7 +356,7 @@ export default function ExecutivePanel({ api }: { api: Api }) {
           type="button"
           className={tab === "finance" ? "exec-tab active locked" : "exec-tab locked"}
           aria-pressed={tab === "finance"}
-          onClick={() => setTab("finance")}
+          onClick={() => selectTab("finance")}
         >
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />

@@ -23,6 +23,7 @@ import {
 } from '../kiln-prototype/types';
 import { Card, Choice, Facts, Modal, Section } from '../pressing/shared';
 import { PaginationBar } from '../ui/pagination';
+import { usePersistedPageSize, usePersistedScopeState } from '../../lib/workspace-state';
 
 const sum = (ns: number[]) => ns.reduce((a, b) => a + b, 0);
 
@@ -58,18 +59,30 @@ export function QcAllocationsTab({
   canCorrect: boolean;
   onMutate: (command: Command) => Promise<Data | undefined>;
 }) {
-  const [query, setQuery] = useState('');
+  const { state: allocState, setState: setAllocState } = usePersistedScopeState<{
+    query: string;
+    onlyPending: boolean;
+    page: number;
+  }>('qc.allocations', {
+    query: '',
+    onlyPending: true,
+    page: 1,
+  });
+  const { query, onlyPending, page } = allocState;
+  const setQuery = (next: string) => setAllocState((prev) => ({ ...prev, query: next, page: 1 }));
+  const setOnlyPending = (next: boolean) => setAllocState((prev) => ({ ...prev, onlyPending: next, page: 1 }));
+  const setPage = (next: number) => setAllocState((prev) => ({ ...prev, page: next }));
   const debouncedQuery = useDebouncedValue(query, 250);
-  const [onlyPending, setOnlyPending] = useState(true);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSizeRaw] = usePersistedPageSize('qc.allocations', 20, [20, 50, 100]);
+  const setPageSize = (next: number) => {
+    setPageSizeRaw(next);
+    setAllocState((prev) => ({ ...prev, page: 1 }));
+  };
   const [rows, setRows] = useState<PagedAllocationRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [allocateTarget, setAllocateTarget] = useState<PagedAllocationRow | null>(null);
   const [correctTarget, setCorrectTarget] = useState<{ allocation: Allocation; qc: Qc } | null>(null);
-
-  useEffect(() => { setPage(1); }, [debouncedQuery, onlyPending, pageSize]);
 
   useEffect(() => {
     let active = true;

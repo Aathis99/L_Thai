@@ -1,8 +1,8 @@
 import { randomBytes,scrypt,timingSafeEqual,createHash } from 'node:crypto';
 import { promisify } from 'node:util';
 const derive=promisify(scrypt);
-export class ApiError extends Error { constructor(message:string,public status=400){super(message);} }
-export function fail(message:string,status=400):never{throw new ApiError(message,status);}
+export class ApiError extends Error { constructor(message:string,public status=400,public code?:string){super(message);} }
+export function fail(message:string,status=400,code?:string):never{throw new ApiError(message,status,code);}
 export function text(value:unknown,label:string,required=true,max=120):string{
   if(value===undefined&&!required)return '';
   if(typeof value!=='string'||value.trim().length>max||(required&&!value.trim()))return fail(`กรุณาระบุ${label}ให้ถูกต้อง (ไม่เกิน ${max} ตัวอักษร)`);

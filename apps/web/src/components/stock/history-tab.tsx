@@ -13,6 +13,7 @@ import type { Api } from "../../lib/types";
 import { InlineAlert } from "../alert/inline-alert";
 import { Section } from "../pressing/shared";
 import { PaginationBar, QuickRangeBar } from "../ui/pagination";
+import { usePersistedPageSize, usePersistedScopeState } from "../../lib/workspace-state";
 
 const MOVE_TYPE_LABELS = {
   in: "รับเข้า",
@@ -34,18 +35,36 @@ export default function StockHistoryTab({
   canManage: boolean;
   onVoid: (movement: UnifiedStockMovement) => void;
 }) {
-  const initialRange = resolveQuickRange("30d");
-  const [scope, setScope] = useState<"all" | "general" | "finished">("all");
-  const [typeFilter, setTypeFilter] = useState("");
-  const [categoryId, setCategoryId] = useState("");
-  const [query, setQuery] = useState("");
+  const [defaultHistState] = useState(() => {
+    const initialRange = resolveQuickRange("30d");
+    return {
+      scope: "all" as "all" | "general" | "finished",
+      typeFilter: "",
+      categoryId: "",
+      query: "",
+      includeVoided: false,
+      rangePreset: "30d" as QuickRangePreset,
+      from: initialRange.from,
+      to: initialRange.to,
+      page: 1,
+    };
+  });
+  const { state: histState, setState: setHistState } = usePersistedScopeState(
+    "stock.history",
+    defaultHistState,
+  );
+  const { scope, typeFilter, categoryId, query, includeVoided, rangePreset, from, to, page } = histState;
+  const setScope = (next: "all" | "general" | "finished") => setHistState((prev) => ({ ...prev, scope: next, page: 1 }));
+  const setTypeFilter = (next: string) => setHistState((prev) => ({ ...prev, typeFilter: next, page: 1 }));
+  const setCategoryId = (next: string) => setHistState((prev) => ({ ...prev, categoryId: next, page: 1 }));
+  const setQuery = (next: string) => setHistState((prev) => ({ ...prev, query: next, page: 1 }));
+  const setIncludeVoided = (next: boolean) => setHistState((prev) => ({ ...prev, includeVoided: next, page: 1 }));
+  const setRangePreset = (next: QuickRangePreset) => setHistState((prev) => ({ ...prev, rangePreset: next, page: 1 }));
+  const setFrom = (next: string) => setHistState((prev) => ({ ...prev, from: next, page: 1 }));
+  const setTo = (next: string) => setHistState((prev) => ({ ...prev, to: next, page: 1 }));
+  const setPage = (next: number) => setHistState((prev) => ({ ...prev, page: next }));
   const debouncedQuery = useDebouncedValue(query, 250);
-  const [includeVoided, setIncludeVoided] = useState(false);
-  const [rangePreset, setRangePreset] = useState<QuickRangePreset>("30d");
-  const [from, setFrom] = useState(initialRange.from);
-  const [to, setTo] = useState(initialRange.to);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(50);
+  const [pageSize, setPageSize] = usePersistedPageSize("stock.history", 50, [25, 50, 100]);
 
   const [items, setItems] = useState<UnifiedStockMovement[]>([]);
   const [total, setTotal] = useState(0);

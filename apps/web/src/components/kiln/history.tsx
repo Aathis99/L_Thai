@@ -19,6 +19,7 @@ import {
 } from '../kiln-prototype/types';
 import { Card, Modal, Section } from '../pressing/shared';
 import { PaginationBar, QuickRangeBar } from '../ui/pagination';
+import { usePersistedPageSize, usePersistedScopeState } from '../../lib/workspace-state';
 import { UnloadSummaryCard } from './summary-card';
 
 type RoundItemMeta = { reference: string; name: string; clay: string; color: string; rate: number; purpose: string };
@@ -40,30 +41,53 @@ export function KilnHistory({
   onMutate: (command: Command, successText: string) => Promise<boolean>;
   onOpenQc?: (roundId: number) => void;
 }) {
-  const [subView, setSubView] = useState<'rounds' | 'audit'>('rounds');
-  const [kilnFilter, setKilnFilter] = useState(0);
-  const [search, setSearch] = useState('');
+  const [defaultHistoryState] = useState(() => {
+    const initRange = resolveQuickRange('30d');
+    return {
+      subView: 'rounds' as 'rounds' | 'audit',
+      kilnFilter: 0,
+      search: '',
+      rangePreset: '30d' as QuickRangePreset,
+      fromDate: initRange.from,
+      toDate: initRange.to,
+      roundPage: 1,
+      eventPage: 1,
+    };
+  });
+  const { state: histState, setState: setHistState } = usePersistedScopeState(
+    'kiln.history',
+    defaultHistoryState,
+  );
+  const { subView, kilnFilter, search, rangePreset, fromDate, toDate, roundPage, eventPage } = histState;
+  const setSubView = (next: 'rounds' | 'audit') => setHistState((prev) => ({ ...prev, subView: next }));
+  const setKilnFilter = (next: number) => setHistState((prev) => ({ ...prev, kilnFilter: next, roundPage: 1 }));
+  const setSearch = (next: string) => setHistState((prev) => ({ ...prev, search: next, roundPage: 1 }));
+  const setRangePreset = (next: QuickRangePreset) => setHistState((prev) => ({ ...prev, rangePreset: next, roundPage: 1 }));
+  const setFromDate = (next: string) => setHistState((prev) => ({ ...prev, fromDate: next, roundPage: 1 }));
+  const setToDate = (next: string) => setHistState((prev) => ({ ...prev, toDate: next, roundPage: 1 }));
+  const setRoundPage = (next: number) => setHistState((prev) => ({ ...prev, roundPage: next }));
+  const setEventPage = (next: number) => setHistState((prev) => ({ ...prev, eventPage: next }));
   const debouncedSearch = useDebouncedValue(search, 250);
-  const initRange = resolveQuickRange('30d');
-  const [rangePreset, setRangePreset] = useState<QuickRangePreset>('30d');
-  const [fromDate, setFromDate] = useState(initRange.from);
-  const [toDate, setToDate] = useState(initRange.to);
-  const [roundPage, setRoundPage] = useState(1);
-  const [roundPageSize, setRoundPageSize] = useState(15);
+  const [roundPageSize, setRoundPageSizeRaw] = usePersistedPageSize('kiln.history.rounds', 15, [15, 25, 50]);
+  const setRoundPageSize = (next: number) => {
+    setRoundPageSizeRaw(next);
+    setHistState((prev) => ({ ...prev, roundPage: 1 }));
+  };
   const [rounds, setRounds] = useState<Round[]>([]);
   const [roundsTotal, setRoundsTotal] = useState(data.qcKpi?.totalCompletedRounds ?? 0);
   const [itemMeta, setItemMeta] = useState<Record<string, RoundItemMeta>>({});
   const [loadingRounds, setLoadingRounds] = useState(true);
 
-  const [eventPage, setEventPage] = useState(1);
-  const [eventPageSize, setEventPageSize] = useState(25);
+  const [eventPageSize, setEventPageSizeRaw] = usePersistedPageSize('kiln.history.events', 25, [25, 50, 100]);
+  const setEventPageSize = (next: number) => {
+    setEventPageSizeRaw(next);
+    setHistState((prev) => ({ ...prev, eventPage: 1 }));
+  };
   const [events, setEvents] = useState<Data['history']>([]);
   const [eventsTotal, setEventsTotal] = useState(0);
   const [loadingEvents, setLoadingEvents] = useState(false);
 
   const [correctTarget, setCorrectTarget] = useState<{ round: Round; load: Load } | null>(null);
-
-  useEffect(() => { setRoundPage(1); }, [kilnFilter, debouncedSearch, fromDate, toDate, roundPageSize]);
 
   useEffect(() => {
     if (subView !== 'rounds') return;

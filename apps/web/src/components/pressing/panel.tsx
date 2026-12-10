@@ -109,9 +109,26 @@ function PressingKpiStrip({
   );
 }
 
-export default function PressingPanel({ api, user, stockOnly = false }: { api: Api; user: SessionUser; stockOnly?: boolean }) {
+export default function PressingPanel({
+  api,
+  user,
+  stockOnly = false,
+  activeTab,
+  onTabChange,
+}: {
+  api: Api;
+  user: SessionUser;
+  stockOnly?: boolean;
+  activeTab?: (typeof sections)[number]["id"];
+  onTabChange?: (tab: (typeof sections)[number]["id"]) => void;
+}) {
   const { toast } = useAlert();
-  const [section, setSection] = useState<(typeof sections)[number]["id"]>("orders");
+  const [localSection, setLocalSection] = useState<(typeof sections)[number]["id"]>(activeTab ?? "orders");
+  const section = activeTab ?? localSection;
+  const selectSection = (next: (typeof sections)[number]["id"]) => {
+    setLocalSection(next);
+    onTabChange?.(next);
+  };
   const [data, setData] = useState<PressingData | null>(null);
   const [ordersSummary, setOrdersSummary] = useState<OrdersSummary | null>(null);
   const [entriesSummary, setEntriesSummary] = useState<EntriesSummary | null>(null);
@@ -197,7 +214,7 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
                 key={item.id}
                 className={`button ${section === item.id ? "tab-selected" : "secondary"}`}
                 aria-pressed={section === item.id}
-                onClick={() => setSection(item.id)}
+                onClick={() => selectSection(item.id)}
               >
                 {item.label}
               </button>
@@ -232,7 +249,7 @@ export default function PressingPanel({ api, user, stockOnly = false }: { api: A
             actions={actions}
             reloadNonce={reloadNonce}
             totalOrdersHint={ordersSummary?.totalOrders ?? data.orders.length}
-            onGoOrders={() => setSection("orders")}
+            onGoOrders={() => selectSection("orders")}
           />
         )
       )}

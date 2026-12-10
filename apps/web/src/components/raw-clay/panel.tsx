@@ -10,6 +10,8 @@ import {useAlert} from '../alert/provider';
 import {Field} from '../fields';
 import {Facts,Modal,Section} from '../pressing/shared';
 import {PaginationBar,QuickRangeBar} from '../ui/pagination';
+import {RestoredFilterBanner} from '../ui/restored-filter-banner';
+import {clearScopedState,getActiveWorkspaceContext,readPageSizePref,readScopedState,writePageSizePref,writeScopedState} from '../../lib/workspace-state';
 import ClayForm from './form';
 import SupplierManager from './supplier-manager';
 import {clayName,MovementTable,StockGroups,StockPreviewStatus,supplierName,supplierStatus} from './stock';
@@ -88,11 +90,48 @@ function StockKpiStrip({state,tab}:{state:ClayState;tab:ClayKind|'stock'}){
  </section>;
 }
 
-export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
+export default function RawClayPanel({
+ api,
+ user,
+ activeTab,
+ onTabChange,
+}:{
+ api:Api;
+ user:SessionUser;
+ activeTab?:ClayKind|'stock';
+ onTabChange?:(tab:ClayKind|'stock')=>void;
+}){
  const {toast,clearToasts}=useAlert();
- const [tab,setTab]=useState<ClayKind|'stock'>('stock'),[state,setState]=useState<ClayState|null>(null),[error,setError]=useState(''),[loadError,setLoadError]=useState(''),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
- const [filters,setFilters]=useState({search:'',status:'',clayTypeId:'',supplierId:'',from:'',to:''}),[page,setPage]=useState(1),[pageSize,setPageSize]=useState(25),[rangePreset,setRangePreset]=useState<QuickRangePreset>('all');
- const [debouncedSearch,setDebouncedSearch]=useState('');
+ const [localTab,setLocalTab]=useState<ClayKind|'stock'>(activeTab??'stock');
+ const tab=activeTab??localTab;
+ const setTab=(next:ClayKind|'stock')=>{setLocalTab(next);onTabChange?.(next);};
+ const [state,setState]=useState<ClayState|null>(null),[error,setError]=useState(''),[loadError,setLoadError]=useState(''),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
+ const wsCtx=getActiveWorkspaceContext();
+ const defaultRawClayPersisted={search:'',status:'',clayTypeId:'',supplierId:'',from:'',to:'',page:1,rangePreset:'all' as QuickRangePreset};
+ const initialPersisted=readScopedState(wsCtx.userId,'raw-clay.list',defaultRawClayPersisted,wsCtx.ttlMs);
+ const [persisted,setPersistedRaw]=useState(initialPersisted.value);
+ const [filtersRestored,setFiltersRestored]=useState(initialPersisted.restored);
+ const setPersisted=(updater:(prev:typeof defaultRawClayPersisted)=>typeof defaultRawClayPersisted)=>{
+  setPersistedRaw(prev=>{
+   const next=updater(prev);
+   writeScopedState(getActiveWorkspaceContext().userId,'raw-clay.list',next,defaultRawClayPersisted);
+   return next;
+  });
+ };
+ const clearRawClayFilters=()=>{
+  clearScopedState(getActiveWorkspaceContext().userId,'raw-clay.list');
+  setPersistedRaw(defaultRawClayPersisted);
+  setFiltersRestored(false);
+ };
+ const filters={search:persisted.search,status:persisted.status,clayTypeId:persisted.clayTypeId,supplierId:persisted.supplierId,from:persisted.from,to:persisted.to};
+ const page=persisted.page;
+ const rangePreset=persisted.rangePreset;
+ const setFilters=(updater:(prev:typeof filters)=>typeof filters)=>setPersisted(prev=>{const next=updater({search:prev.search,status:prev.status,clayTypeId:prev.clayTypeId,supplierId:prev.supplierId,from:prev.from,to:prev.to});return {...prev,...next};});
+ const setPage=(next:number)=>setPersisted(prev=>({...prev,page:next}));
+ const setRangePreset=(next:QuickRangePreset)=>setPersisted(prev=>({...prev,rangePreset:next}));
+ const [pageSize,setPageSizeRaw]=useState(readPageSizePref(wsCtx.userId,'raw-clay.list',25,[25,50,100]));
+ const setPageSize=(next:number)=>{setPageSizeRaw(next);writePageSizePref(getActiveWorkspaceContext().userId,'raw-clay.list',next);};
+ const [debouncedSearch,setDebouncedSearch]=useState(filters.search);
  useEffect(()=>{if(debouncedSearch===filters.search)return;const timer=setTimeout(()=>setDebouncedSearch(filters.search),220);return()=>clearTimeout(timer);},[debouncedSearch,filters.search]);
  const [editor,setEditor]=useState<Editor|null>(null),[detail,setDetail]=useState<ClayDetail|null>(null),[cancelling,setCancelling]=useState(false);
  const [stockScope,setStockScope]=useState<{stock:ClayStock[];clayTypeId:number;supplierId:number}|null>(null);
@@ -216,6 +255,10 @@ export default function RawClayPanel({api,user}:{api:Api;user:SessionUser}){
     to={filters.to}
     showDateInputs={false}
     onChange={next=>{setRangePreset(next.preset);setPage(1);setFilters(f=>({...f,from:next.from,to:next.to}));}}
+   />
+   <RestoredFilterBanner
+    visible={filtersRestored&&(Boolean(filters.search.trim())||Boolean(filters.status)||Boolean(filters.clayTypeId)||Boolean(filters.supplierId)||rangePreset!=='all'||page>1)}
+    onClear={()=>{clearRawClayFilters();setDebouncedSearch('');}}
    />
    <div className="clay-filters">
     {tab!=='stock'&&<div className="clay-filter-search"><Field label="ผู้ขาย / เลขบิล / ทะเบียน / เลขรายการ" value={filters.search} onChange={e=>filterChange('search',e.target.value)}/></div>}
