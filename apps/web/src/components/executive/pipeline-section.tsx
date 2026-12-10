@@ -13,6 +13,7 @@ import {
   type StageMetric,
 } from "../../lib/executive";
 import { PaginationBar } from "../ui/pagination";
+import { usePersistedPageSize } from "../../lib/workspace-state";
 
 interface StageMeta {
   key: StageKey;
@@ -157,7 +158,7 @@ function StageDrilldownContent({
   query: string;
 }) {
   const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const [pageSize, setPageSize] = usePersistedPageSize("executive.drilldown", 25, [25, 50, 100]);
   const q = query.trim().toLowerCase();
 
   useEffect(() => {

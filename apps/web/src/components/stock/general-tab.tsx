@@ -12,6 +12,7 @@ import {
 } from "../../lib/stock";
 import { Section } from "../pressing/shared";
 import { PaginationBar } from "../ui/pagination";
+import { usePersistedPageSize, usePersistedScopeState } from "../../lib/workspace-state";
 import type { ImagePreviewTarget } from "./modals";
 
 const STATUS_LABELS = {
@@ -38,19 +39,26 @@ export default function GeneralStockTab({
   onMoveItem: (item: StockItem, mode: "in" | "out" | "adjust") => void;
   onPreviewImage: (target: ImagePreviewTarget) => void;
 }) {
-  const [query, setQuery] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"all" | "low" | "out" | "inactive">("all");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(25);
+  const { state: genState, setState: setGenState } = usePersistedScopeState<{
+    query: string;
+    statusFilter: "all" | "low" | "out" | "inactive";
+    page: number;
+  }>(`stock.general.${category.id}`, {
+    query: "",
+    statusFilter: "all",
+    page: 1,
+  });
+  const { query, statusFilter, page } = genState;
+  const setQuery = (next: string) => setGenState((prev) => ({ ...prev, query: next, page: 1 }));
+  const setStatusFilter = (next: "all" | "low" | "out" | "inactive") =>
+    setGenState((prev) => ({ ...prev, statusFilter: next, page: 1 }));
+  const setPage = (next: number) => setGenState((prev) => ({ ...prev, page: next }));
+  const [pageSize, setPageSize] = usePersistedPageSize("stock.general", 25, [25, 50, 100]);
 
   const filtered = useMemo(
     () => filterStockItems(items, { categoryId: category.id, query, status: statusFilter }),
     [category.id, items, query, statusFilter],
   );
-
-  useEffect(() => {
-    setPage(1);
-  }, [category.id, query, statusFilter]);
 
   const paged = useMemo(() => paginateSlice(filtered, page, pageSize), [filtered, page, pageSize]);
 

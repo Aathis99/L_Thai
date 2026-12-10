@@ -22,6 +22,7 @@ import type { Api } from "../../lib/types";
 import { InlineAlert } from "../alert/inline-alert";
 import { Section } from "../pressing/shared";
 import { PaginationBar } from "../ui/pagination";
+import { usePersistedPageSize, usePersistedScopeState } from "../../lib/workspace-state";
 import type { ImagePreviewTarget } from "./modals";
 
 function tileDisplayName(
@@ -79,17 +80,37 @@ export default function FinishedStock({
   const [error, setError] = useState("");
   const latest = useRef(0);
 
-  const [query, setQuery] = useState("");
-  const [clayFilter, setClayFilter] = useState("");
-  const [colorFilter, setColorFilter] = useState("");
-  const [gradeFilter, setGradeFilter] = useState("");
-  const [historyTab, setHistoryTab] = useState<"movements" | "receipts">("movements");
-  const [balPage, setBalPage] = useState(1);
-  const [balPageSize, setBalPageSize] = useState(25);
-  const [movePage, setMovePage] = useState(1);
-  const [movePageSize, setMovePageSize] = useState(50);
-  const [receiptPage, setReceiptPage] = useState(1);
-  const [receiptPageSize, setReceiptPageSize] = useState(50);
+  const { state: finState, setState: setFinState } = usePersistedScopeState<{
+    query: string;
+    clayFilter: string;
+    colorFilter: string;
+    gradeFilter: string;
+    historyTab: "movements" | "receipts";
+    balPage: number;
+    movePage: number;
+    receiptPage: number;
+  }>("stock.finished", {
+    query: "",
+    clayFilter: "",
+    colorFilter: "",
+    gradeFilter: "",
+    historyTab: "movements",
+    balPage: 1,
+    movePage: 1,
+    receiptPage: 1,
+  });
+  const { query, clayFilter, colorFilter, gradeFilter, historyTab, balPage, movePage, receiptPage } = finState;
+  const setQuery = (next: string) => setFinState((prev) => ({ ...prev, query: next, balPage: 1 }));
+  const setClayFilter = (next: string) => setFinState((prev) => ({ ...prev, clayFilter: next, balPage: 1 }));
+  const setColorFilter = (next: string) => setFinState((prev) => ({ ...prev, colorFilter: next, balPage: 1 }));
+  const setGradeFilter = (next: string) => setFinState((prev) => ({ ...prev, gradeFilter: next, balPage: 1 }));
+  const setHistoryTab = (next: "movements" | "receipts") => setFinState((prev) => ({ ...prev, historyTab: next }));
+  const setBalPage = (next: number) => setFinState((prev) => ({ ...prev, balPage: next }));
+  const setMovePage = (next: number) => setFinState((prev) => ({ ...prev, movePage: next }));
+  const setReceiptPage = (next: number) => setFinState((prev) => ({ ...prev, receiptPage: next }));
+  const [balPageSize, setBalPageSize] = usePersistedPageSize("stock.finished.bal", 25, [25, 50, 100]);
+  const [movePageSize, setMovePageSize] = usePersistedPageSize("stock.finished.moves", 50, [25, 50, 100]);
+  const [receiptPageSize, setReceiptPageSize] = usePersistedPageSize("stock.finished.receipts", 50, [25, 50, 100]);
 
   const refreshStandalone = useCallback(async () => {
     const version = ++latest.current;

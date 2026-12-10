@@ -30,9 +30,34 @@ import {
   qcErrorMessage,
 } from './helpers';
 import './print.css';
+import { RestoredFilterBanner } from '../ui/restored-filter-banner';
+import { usePersistedPageSize, usePersistedScopeState } from '../../lib/workspace-state';
 
 const QC_TABS = ['ใบตรวจสอบคุณภาพ (LT-PD-S-01)', 'จัดสรรออเดอร์ / รับสต็อก', 'ซ่อม / เผาซ้ำ'] as const;
 type QcTab = (typeof QC_TABS)[number];
+
+interface QcDocsFilterState {
+  query: string;
+  kiln: string;
+  status: string;
+  rangePreset: QuickRangePreset;
+  from: string;
+  to: string;
+  docPage: number;
+}
+
+function defaultQcDocsFilterState(): QcDocsFilterState {
+  const initRange = resolveQuickRange('30d');
+  return {
+    query: '',
+    kiln: '',
+    status: '',
+    rangePreset: '30d',
+    from: initRange.from,
+    to: initRange.to,
+    docPage: 1,
+  };
+}
 
 function isConcurrentConflict(status: number | undefined, message: string) {
   return status === 409 && /(ฉบับ|แก้ไข|เปลี่ยน|อัปเดต|โหลดล่าสุด|stale|revision|version)/i.test(message);
@@ -41,27 +66,49 @@ function isConcurrentConflict(status: number | undefined, message: string) {
 export default function QcDocumentsPage({
   api,
   user,
+  initialTab,
+  onTabChange,
   openFiringPlanner,
 }: {
   api: Api;
   user: SessionUser;
+  initialTab?: QcTab;
+  onTabChange?: (tab: QcTab) => void;
   openFiringPlanner?: () => void;
 }) {
   const { toast } = useAlert();
-  const [activeTab, setActiveTab] = useState<QcTab>('ใบตรวจสอบคุณภาพ (LT-PD-S-01)');
+  const [activeTab, setActiveTab] = useState<QcTab>(initialTab ?? 'ใบตรวจสอบคุณภาพ (LT-PD-S-01)');
+  useEffect(() => {
+    if (initialTab) setActiveTab(initialTab);
+  }, [initialTab]);
+  const selectTab = (next: QcTab) => {
+    setActiveTab(next);
+    onTabChange?.(next);
+  };
   const [data, setData] = useState<Data>();
   const [selected, setSelected] = useState<number>();
   const [selectedDetail, setSelectedDetail] = useState<{ document: QcDocument; report: QcReport } | null>(null);
-  const [query, setQuery] = useState('');
+  const [defaultQcFilter] = useState<QcDocsFilterState>(() => defaultQcDocsFilterState());
+  const {
+    state: qcFilter,
+    setState: setQcFilter,
+    restored: qcRestored,
+    clear: clearQcFilters,
+  } = usePersistedScopeState<QcDocsFilterState>('qc.documents', defaultQcFilter);
+  const { query, kiln, status, rangePreset, from, to, docPage } = qcFilter;
+  const setQuery = (next: string) => setQcFilter((prev) => ({ ...prev, query: next, docPage: 1 }));
+  const setKiln = (next: string) => setQcFilter((prev) => ({ ...prev, kiln: next, docPage: 1 }));
+  const setStatus = (next: string) => setQcFilter((prev) => ({ ...prev, status: next, docPage: 1 }));
+  const setRangePreset = (next: QuickRangePreset) => setQcFilter((prev) => ({ ...prev, rangePreset: next, docPage: 1 }));
+  const setFrom = (next: string) => setQcFilter((prev) => ({ ...prev, from: next, docPage: 1 }));
+  const setTo = (next: string) => setQcFilter((prev) => ({ ...prev, to: next, docPage: 1 }));
+  const setDocPage = (next: number) => setQcFilter((prev) => ({ ...prev, docPage: next }));
   const debouncedQuery = useDebouncedValue(query, 250);
-  const [kiln, setKiln] = useState('');
-  const [status, setStatus] = useState('');
-  const initRange = resolveQuickRange('30d');
-  const [rangePreset, setRangePreset] = useState<QuickRangePreset>('30d');
-  const [from, setFrom] = useState(initRange.from);
-  const [to, setTo] = useState(initRange.to);
-  const [docPage, setDocPage] = useState(1);
-  const [docPageSize, setDocPageSize] = useState(25);
+  const [docPageSize, setDocPageSizeRaw] = usePersistedPageSize('qc.documents', 25, [25, 50, 100]);
+  const setDocPageSize = (next: number) => {
+    setDocPageSizeRaw(next);
+    setQcFilter((prev) => ({ ...prev, docPage: 1 }));
+  };
   const [pagedDocs, setPagedDocs] = useState<QcDocument[]>([]);
   const [pagedReports, setPagedReports] = useState<Record<number, QcReport>>({});
   const [docsTotal, setDocsTotal] = useState(0);
@@ -94,7 +141,7 @@ export default function QcDocumentsPage({
     };
   }, [refresh]);
 
-  useEffect(() => { setDocPage(1); }, [debouncedQuery, kiln, status, from, to, docPageSize]);
+  // Page reset on filter change is handled inside change setters so restored pages survive reload.
 
   useEffect(() => {
     if (activeTab !== 'ใบตรวจสอบคุณภาพ (LT-PD-S-01)' || selected !== undefined) return;
@@ -333,7 +380,7 @@ export default function QcDocumentsPage({
                 aria-selected={activeTab === tab}
                 className={`kiln-tab-btn${activeTab === tab ? ' is-active' : ''}`}
                 onClick={() => {
-                  setActiveTab(tab);
+                  selectTab(tab);
                   setError('');
                 }}
               >
@@ -359,6 +406,20 @@ export default function QcDocumentsPage({
               โหลดล่าสุดและตรวจทาน
             </button>
           }
+        />
+      ) : null}
+
+      {activeTab === 'ใบตรวจสอบคุณภาพ (LT-PD-S-01)' && selected === undefined ? (
+        <RestoredFilterBanner
+          visible={
+            qcRestored &&
+            (Boolean(query.trim()) ||
+              Boolean(kiln) ||
+              Boolean(status) ||
+              rangePreset !== defaultQcFilter.rangePreset ||
+              docPage > 1)
+          }
+          onClear={clearQcFilters}
         />
       ) : null}
 

@@ -5,7 +5,6 @@ import express, {
   type NextFunction,
 } from "express";
 import { createServer } from "node:http";
-import { randomBytes } from "node:crypto";
 import type pg from "pg";
 import {
   all,
@@ -18,6 +17,16 @@ import {
 import { COLOR_CHART_IMAGE_PATH, handleColorChartRoute } from "./color-chart/routes.js";
 import { STOCK_ITEM_IMAGE_PATH, handleStockRoute } from "./stock/routes.js";
 import { handleShippingRoute } from "./shipping/routes.js";
+import { handleSessionRoute } from "./sessions/routes.js";
+import { parseDeviceLabel, resolveClientIp } from "./sessions/client-info.js";
+import {
+  createUserSession,
+  getSessionPolicy,
+  resolveSessionState,
+  revokeAllUserSessions,
+  revokeEmployeeUserSessions,
+  revokeSessionByTokenHash,
+} from "./sessions/service.js";
 import { handleExecutiveRoute } from "./executive/routes.js";
 import { handlePressingRoute } from "./pressing/routes.js";
 import { handleFinishingRoute } from "./finishing/routes.js";
@@ -33,7 +42,6 @@ import {
   username,
   hashPassword,
   verifyPassword,
-  digest,
   DUMMY_HASH,
 } from "./auth.js";
 
@@ -42,6 +50,8 @@ type Options = {
   origins?: string[];
   secureCookies?: boolean;
   internalHosts?: string[];
+  trustProxy?: boolean;
+  cookieSameSite?: 'strict' | 'lax';
 };
 export interface SessionRouteAccess {
   db: Db;
@@ -79,10 +89,11 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
   app.disable("x-powered-by");
   const cookieOptions = {
     httpOnly: true,
-    sameSite: "strict" as const,
+    sameSite: (options.cookieSameSite ?? "strict") as "strict" | "lax",
     path: "/",
     secure: options.secureCookies || false,
   };
+  const trustProxy = options.trustProxy ?? false;
   const parseJson = express.json({ limit: "32kb", strict: true });
   const parseShippingJson = express.json({ limit: "128kb", strict: true });
   const parseRawClay = express.json({limit: '34mb', strict: true});
@@ -129,15 +140,8 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
     return value as number;
   }
   async function actor(db: Db, token: string | undefined) {
-    if (!token) return null;
-    const user = await one(
-      db,
-      `SELECT u.id,u.username,u.name,u.role_id,u.employee_id,r.name AS role_name,r.permissions FROM sessions s
-      JOIN users u ON u.id=s.user_id JOIN roles r ON r.id=u.role_id
-      WHERE s.token_hash=$1 AND s.expires>$2 AND u.active=1 AND u.deleted=0`,
-      [digest(token), Date.now()],
-    );
-    return user ? { ...user, permissions: permissions(user) } : null;
+    const resolved = await resolveSessionState(db, token, { touch: false });
+    return resolved.ok ? resolved.user : null;
   }
   async function protectLastAdmin(
     db: Db,
@@ -171,8 +175,17 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
       await pool.query("SELECT 1");
       return void res.json({ ok: true, database: "postgresql" });
     }
-    if (path === "/setup" && method === "GET")
-      return void res.json({ required: await setupRequired(pool) });
+    if (path === "/setup" && method === "GET") {
+      const [required, policy] = await Promise.all([
+        setupRequired(pool),
+        getSessionPolicy(pool),
+      ]);
+      return void res.json({
+        required,
+        remember_me_enabled: policy.remember_me_enabled,
+        remember_me_days: policy.remember_me_days,
+      });
+    }
     if (path === "/setup" && method === "POST") {
       if (!(await setupRequired(pool))) fail("ตั้งผู้ดูแลระบบแล้ว", 409);
       const login = username(body.username),
@@ -195,7 +208,9 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
         typeof body.username === "string"
           ? body.username.trim().toLowerCase()
           : "";
-      const key = (req.socket.remoteAddress || "") + ":" + login;
+      const clientIp = resolveClientIp(req, trustProxy);
+      const userAgent = req.get("user-agent") || "";
+      const key = clientIp + ":" + login;
       let bucket = attempts.get(key);
       if (!bucket || bucket.until < Date.now()) {
         if (attempts.size > 10000)
@@ -204,7 +219,10 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
         bucket = { n: 0, until: Date.now() + 900000 };
         attempts.set(key, bucket);
       }
-      if (bucket.n >= 10) fail("ลองเข้าสู่ระบบมากเกินไป กรุณารอ 15 นาที", 429);
+      if (bucket.n >= 10) {
+        await log(pool, login || "unknown", "เข้าสู่ระบบไม่สำเร็จ", `จำกัดความถี่ (${clientIp})`).catch(() => {});
+        fail("ลองเข้าสู่ระบบมากเกินไป กรุณารอ 15 นาที", 429);
+      }
       bucket.n++;
       const user = await one(
         pool,
@@ -215,7 +233,8 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
         body.password,
         user?.password_hash || DUMMY_HASH,
       );
-      const token = randomBytes(32).toString("hex");
+      let createdSession: Awaited<ReturnType<typeof createUserSession>> | null = null;
+      let loginFailed = false;
       await transaction(pool, async (db) => {
         const current =
           user && (await one(db, "SELECT * FROM users WHERE id=$1", [user.id]));
@@ -224,23 +243,52 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
           !current?.active ||
           current.deleted ||
           current.password_hash !== user.password_hash
-        )
-          fail("ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง", 401);
-        await db.query("DELETE FROM sessions WHERE expires<$1", [Date.now()]);
-        await db.query(
-          "INSERT INTO sessions(token_hash,user_id,expires) VALUES($1,$2,$3)",
-          [digest(token), user.id, Date.now() + 28800000],
-        );
+        ) {
+          loginFailed = true;
+          return;
+        }
+        createdSession = await createUserSession(db, {
+          userId: user.id,
+          rememberMe: Boolean(body.remember_me),
+          ipAddress: clientIp,
+          userAgent,
+        });
+        const label = `${parseDeviceLabel(userAgent)} (${clientIp})${createdSession.rememberMe ? " · จดจำอุปกรณ์" : ""}`;
+        await log(db, current.username, "เข้าสู่ระบบ", label);
       });
+      if (loginFailed || !createdSession) {
+        await log(pool, login || "unknown", "เข้าสู่ระบบไม่สำเร็จ", `${parseDeviceLabel(userAgent)} (${clientIp})`).catch(() => {});
+        fail("ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง", 401);
+      }
+      const sessionInfo = createdSession as Awaited<ReturnType<typeof createUserSession>>;
       attempts.delete(key);
-      res.cookie(cookieName, token, { ...cookieOptions, maxAge: 28800000 });
-      return void res.json({ ok: true });
+      res.cookie(cookieName, sessionInfo.token, {
+        ...cookieOptions,
+        maxAge: sessionInfo.cookieMaxAgeMs,
+      });
+      return void res.json({
+        ok: true,
+        remember_me: sessionInfo.rememberMe,
+        expires_at: sessionInfo.expiresAt,
+        absolute_expires_at: sessionInfo.absoluteExpiresAt,
+      });
     }
     const token = (req.get("cookie") || "").match(
       new RegExp(`(?:^|;\\s*)${cookieName}=([a-f0-9]{64})(?:;|$)`),
     )?.[1];
-    const user = await actor(pool, token);
-    if (!user) fail("กรุณาเข้าสู่ระบบใหม่", 401);
+    const passiveTouch = req.get("x-session-passive") === "1";
+    const resolvedSession = await resolveSessionState(pool, token, { touch: !passiveTouch });
+    if (!resolvedSession.ok) {
+      if (resolvedSession.shouldClearCookie) res.clearCookie(cookieName, cookieOptions);
+      fail(resolvedSession.message, 401, resolvedSession.code);
+    }
+    if (resolvedSession.cookieRefreshed) {
+      res.cookie(cookieName, token!, {
+        ...cookieOptions,
+        maxAge: resolvedSession.cookieMaxAgeMs,
+      });
+    }
+    const user = resolvedSession.user;
     const requirePermission = (permission: string, granted = user.permissions) => {
       if (!granted.includes(permission))
         fail("คุณไม่มีสิทธิ์ทำรายการนี้", 403);
@@ -291,12 +339,44 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
       (path === "/executive" || path.startsWith("/executive/")) &&
       (await handleExecutiveRoute(req, res, routeAccess("executive.read")))
     ) return;
+    if (
+      (path === "/sessions" || path.startsWith("/sessions/")) &&
+      (await handleSessionRoute(req, res, {
+        db: pool,
+        tokenHash: resolvedSession.tokenHash,
+        user,
+        has: (permission: string) => user.permissions.includes(permission),
+        require: requirePermission,
+        mutateAny: (run) =>
+          transaction(pool, async (db) => {
+            const currentCheck = await resolveSessionState(db, token, { touch: false });
+            if (!currentCheck.ok) fail(currentCheck.message, 401, currentCheck.code);
+            return run(db, currentCheck.user);
+          }),
+        mutateManage: (run) => {
+          requirePermission("sessions.manage");
+          return transaction(pool, async (db) => {
+            const currentCheck = await resolveSessionState(db, token, { touch: false });
+            if (!currentCheck.ok) fail(currentCheck.message, 401, currentCheck.code);
+            requirePermission("sessions.manage", currentCheck.user.permissions);
+            return run(db, currentCheck.user);
+          });
+        },
+        refreshCookie: (maxAgeMs) => {
+          res.cookie(cookieName, token!, { ...cookieOptions, maxAge: maxAgeMs });
+        },
+        clearCookie: () => {
+          res.clearCookie(cookieName, cookieOptions);
+        },
+      }))
+    ) return;
     if (path === "/me" && method === "GET")
-      return void res.json({ user, permissions: PERMISSIONS });
+      return void res.json({ user, permissions: PERMISSIONS, session: resolvedSession.session });
     if (path === "/logout" && method === "POST") {
-      await pool.query("DELETE FROM sessions WHERE token_hash=$1", [
-        digest(token!),
-      ]);
+      await transaction(pool, async (db) => {
+        await revokeSessionByTokenHash(db, resolvedSession.tokenHash, "logout");
+        await log(db, user.username, "ออกจากระบบ", `${resolvedSession.session.device_label} (${resolvedSession.session.ip_address})`);
+      });
       res.clearCookie(cookieName, cookieOptions);
       return void res.json({ ok: true });
     }
@@ -321,7 +401,7 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
           hash,
           user.id,
         ]);
-        await db.query("DELETE FROM sessions WHERE user_id=$1", [user.id]);
+        await revokeAllUserSessions(db, user.id, "password_changed");
         await log(db, user.username, "เปลี่ยนรหัสผ่าน", user.username);
       });
       res.clearCookie(cookieName, cookieOptions);
@@ -435,10 +515,7 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
             "UPDATE employees SET active=0,archived=1,updated_at=now() WHERE id=$1",
             [id],
           );
-          await db.query(
-            "DELETE FROM sessions WHERE user_id IN(SELECT id FROM users WHERE employee_id=$1)",
-            [id],
-          );
+          await revokeEmployeeUserSessions(db, id!, "account_disabled");
           await db.query("UPDATE users SET active=0 WHERE employee_id=$1", [
             id,
           ]);
@@ -449,7 +526,7 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
             "UPDATE users SET active=0,deleted=1,employee_id=NULL WHERE id=$1",
             [id],
           );
-          await db.query("DELETE FROM sessions WHERE user_id=$1", [id]);
+          await revokeAllUserSessions(db, id!, "account_disabled");
         }
         if (resource === "positions") {
           if (
@@ -580,7 +657,7 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
               id,
             ]);
           if (newHash || !active)
-            await db.query("DELETE FROM sessions WHERE user_id=$1", [id]);
+            await revokeAllUserSessions(db, id!, newHash ? "password_changed" : "account_disabled");
         }
       }
       const savedId = id || row.id;
@@ -615,7 +692,10 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
   });
   app.use((error: any, _req: Request, res: Response, _next: NextFunction) => {
     if (error instanceof ApiError)
-      return void res.status(error.status).json({ error: error.message });
+      return void res.status(error.status).json({
+        error: error.message,
+        ...(error.code ? { code: error.code } : {}),
+      });
     if (error.type === "entity.parse.failed")
       return void res
         .status(400)

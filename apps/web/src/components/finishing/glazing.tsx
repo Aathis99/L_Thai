@@ -19,6 +19,8 @@ import { useAlert } from "../alert/provider";
 import { Field } from "../fields";
 import { Choice, Facts, FormDialog, Modal, Section } from "../pressing/shared";
 import { PaginationBar, QuickRangeBar } from "../ui/pagination";
+import { RestoredFilterBanner } from "../ui/restored-filter-banner";
+import { usePersistedPageSize, usePersistedScopeState } from "../../lib/workspace-state";
 import FinishingPage, { NumberField, number, type Batch, type FinishingActions, type Issue } from "./shared";
 
 const resources = ["workers"] as const;
@@ -691,6 +693,8 @@ function GlazingWorkspace({
   api,
   data,
   actions,
+  activeTab,
+  onTabChange,
 }: {
   api: Api;
   data: {
@@ -698,27 +702,75 @@ function GlazingWorkspace({
     workers: PressingWorker[];
   };
   actions: FinishingActions;
+  activeTab?: (typeof tabs)[number]["id"];
+  onTabChange?: (tab: (typeof tabs)[number]["id"]) => void;
 }) {
   const { toast } = useAlert();
-  const [tab, setTab] = useState<(typeof tabs)[number]["id"]>("issues");
-  const [issueSearch, setIssueSearch] = useState("");
+  const [localTab, setLocalTab] = useState<(typeof tabs)[number]["id"]>(activeTab ?? "issues");
+  const tab = activeTab ?? localTab;
+  const selectTab = (next: (typeof tabs)[number]["id"]) => {
+    setLocalTab(next);
+    onTabChange?.(next);
+  };
+  const {
+    state: issueFilterState,
+    setState: setIssueFilterState,
+    restored: issueFiltersRestored,
+    clear: clearIssueFilters,
+  } = usePersistedScopeState<{ search: string; status: GlazingIssueFilter; page: number }>(
+    "glazing.issues",
+    { search: "", status: "active", page: 1 },
+  );
+  const issueSearch = issueFilterState.search;
+  const issueStatusFilter = issueFilterState.status;
+  const issuePage = issueFilterState.page;
+  const setIssueSearch = (next: string) => setIssueFilterState((prev) => ({ ...prev, search: next, page: 1 }));
+  const setIssueStatusFilter = (next: GlazingIssueFilter) =>
+    setIssueFilterState((prev) => ({ ...prev, status: next, page: 1 }));
+  const setIssuePage = (next: number) => setIssueFilterState((prev) => ({ ...prev, page: next }));
   const debouncedIssueSearch = useDebouncedValue(issueSearch, 250);
-  const [issueStatusFilter, setIssueStatusFilter] = useState<GlazingIssueFilter>("active");
-  const [issuePage, setIssuePage] = useState(1);
-  const [issuePageSize, setIssuePageSize] = useState(25);
+  const [issuePageSize, setIssuePageSizeRaw] = usePersistedPageSize("glazing.issues", 25, [25, 50, 100]);
+  const setIssuePageSize = (next: number) => {
+    setIssuePageSizeRaw(next);
+    setIssueFilterState((prev) => ({ ...prev, page: 1 }));
+  };
   const [issues, setIssues] = useState<Issue[]>([]);
   const [issuesTotal, setIssuesTotal] = useState(0);
   const [issueSummary, setIssueSummary] = useState<IssueSummary | null>(null);
   const [loadingIssues, setLoadingIssues] = useState(true);
 
-  const initRange = resolveQuickRange("30d");
-  const [batchSearch, setBatchSearch] = useState("");
+  const [defaultBatchFilter] = useState(() => {
+    const initRange = resolveQuickRange("30d");
+    return {
+      search: "",
+      preset: "30d" as QuickRangePreset,
+      fromDate: initRange.from,
+      toDate: initRange.to,
+      page: 1,
+    };
+  });
+  const {
+    state: batchFilterState,
+    setState: setBatchFilterState,
+    restored: batchFiltersRestored,
+    clear: clearBatchFilters,
+  } = usePersistedScopeState("glazing.batches", defaultBatchFilter);
+  const batchSearch = batchFilterState.search;
+  const batchPreset = batchFilterState.preset;
+  const fromDate = batchFilterState.fromDate;
+  const toDate = batchFilterState.toDate;
+  const batchPage = batchFilterState.page;
+  const setBatchSearch = (next: string) => setBatchFilterState((prev) => ({ ...prev, search: next, page: 1 }));
+  const setBatchPreset = (next: QuickRangePreset) => setBatchFilterState((prev) => ({ ...prev, preset: next, page: 1 }));
+  const setFromDate = (next: string) => setBatchFilterState((prev) => ({ ...prev, fromDate: next, page: 1 }));
+  const setToDate = (next: string) => setBatchFilterState((prev) => ({ ...prev, toDate: next, page: 1 }));
+  const setBatchPage = (next: number) => setBatchFilterState((prev) => ({ ...prev, page: next }));
   const debouncedBatchSearch = useDebouncedValue(batchSearch, 250);
-  const [batchPreset, setBatchPreset] = useState<QuickRangePreset>("30d");
-  const [fromDate, setFromDate] = useState(initRange.from);
-  const [toDate, setToDate] = useState(initRange.to);
-  const [batchPage, setBatchPage] = useState(1);
-  const [batchPageSize, setBatchPageSize] = useState(50);
+  const [batchPageSize, setBatchPageSizeRaw] = usePersistedPageSize("glazing.batches", 50, [25, 50, 100]);
+  const setBatchPageSize = (next: number) => {
+    setBatchPageSizeRaw(next);
+    setBatchFilterState((prev) => ({ ...prev, page: 1 }));
+  };
   const [batches, setBatches] = useState<Batch[]>([]);
   const [batchesTotal, setBatchesTotal] = useState(0);
   const [batchSummary, setBatchSummary] = useState<BatchSummary | null>(null);
@@ -733,9 +785,6 @@ function GlazingWorkspace({
   const canGlaze = actions.can("glaze");
   const canPrepare = actions.can("prepare");
   const canCorrect = actions.can("correct");
-
-  useEffect(() => { setIssuePage(1); }, [debouncedIssueSearch, issueStatusFilter, issuePageSize]);
-  useEffect(() => { setBatchPage(1); }, [debouncedBatchSearch, fromDate, toDate, batchPageSize]);
 
   useEffect(() => {
     let active = true;
@@ -837,7 +886,7 @@ function GlazingWorkspace({
               type="button"
               className={`button ${tab === item.id ? "tab-selected" : "secondary"}`}
               aria-pressed={tab === item.id}
-              onClick={() => setTab(item.id)}
+              onClick={() => selectTab(item.id)}
             >
               {item.label}
             </button>
@@ -869,6 +918,10 @@ function GlazingWorkspace({
                   options={issueFilterOptions}
                 />
               </div>
+              <RestoredFilterBanner
+                visible={issueFiltersRestored && (Boolean(issueSearch.trim()) || issueStatusFilter !== "active" || issuePage > 1)}
+                onClear={clearIssueFilters}
+              />
             </Section>
           )}
 
@@ -1029,7 +1082,7 @@ function GlazingWorkspace({
             {!(batchSummary?.totalBatches ?? batchesTotal) && !loadingBatches ? (
               <div className="pressing-empty">
                 <p>ยังไม่มีชุดงานชุบเคลือบ — เลือกใบเบิกในแท็บ “ใบเบิกสำหรับงานชุบ” เพื่อบันทึกชุดแรก</p>
-                <button type="button" className="button primary" onClick={() => setTab("issues")}>
+                <button type="button" className="button primary" onClick={() => selectTab("issues")}>
                   ไปที่ใบเบิกสำหรับงานชุบ
                 </button>
               </div>
@@ -1190,10 +1243,28 @@ function GlazingWorkspace({
   );
 }
 
-export default function GlazingPage({ api, user }: { api: Api; user: SessionUser }) {
+export default function GlazingPage({
+  api,
+  user,
+  activeTab,
+  onTabChange,
+}: {
+  api: Api;
+  user: SessionUser;
+  activeTab?: (typeof tabs)[number]["id"];
+  onTabChange?: (tab: (typeof tabs)[number]["id"]) => void;
+}) {
   return (
     <FinishingPage api={api} user={user} resources={resources} hideNavigation>
-      {(data, actions) => <GlazingWorkspace api={api} data={data} actions={actions} />}
+      {(data, actions) => (
+        <GlazingWorkspace
+          api={api}
+          data={data}
+          actions={actions}
+          activeTab={activeTab}
+          onTabChange={onTabChange}
+        />
+      )}
     </FinishingPage>
   );
 }

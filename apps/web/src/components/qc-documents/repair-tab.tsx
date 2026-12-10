@@ -16,6 +16,7 @@ import {
 } from '../kiln-prototype/types';
 import { Card, Facts, Modal, Section } from '../pressing/shared';
 import { PaginationBar } from '../ui/pagination';
+import { usePersistedPageSize, usePersistedScopeState } from '../../lib/workspace-state';
 
 interface RepairTarget {
   qcId: number;
@@ -55,18 +56,30 @@ export function QcRepairTab({
   onMutate: (command: Command) => Promise<Data | undefined>;
   onOpenFiringPlanner?: () => void;
 }) {
-  const [query, setQuery] = useState('');
+  const { state: repairState, setState: setRepairState } = usePersistedScopeState<{
+    query: string;
+    onlyPending: boolean;
+    page: number;
+  }>('qc.repair', {
+    query: '',
+    onlyPending: true,
+    page: 1,
+  });
+  const { query, onlyPending, page } = repairState;
+  const setQuery = (next: string) => setRepairState((prev) => ({ ...prev, query: next, page: 1 }));
+  const setOnlyPending = (next: boolean) => setRepairState((prev) => ({ ...prev, onlyPending: next, page: 1 }));
+  const setPage = (next: number) => setRepairState((prev) => ({ ...prev, page: next }));
   const debouncedQuery = useDebouncedValue(query, 250);
-  const [onlyPending, setOnlyPending] = useState(true);
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(20);
+  const [pageSize, setPageSizeRaw] = usePersistedPageSize('qc.repair', 20, [20, 50, 100]);
+  const setPageSize = (next: number) => {
+    setPageSizeRaw(next);
+    setRepairState((prev) => ({ ...prev, page: 1 }));
+  };
   const [rows, setRows] = useState<PagedRepairRow[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(true);
   const [readyTarget, setReadyTarget] = useState<RepairTarget | null>(null);
   const [correctTarget, setCorrectTarget] = useState<RepairTarget | null>(null);
-
-  useEffect(() => { setPage(1); }, [debouncedQuery, onlyPending, pageSize]);
 
   useEffect(() => {
     let active = true;

@@ -28,6 +28,7 @@ import {
 import { groupProfilesByBody, indexBodiesById } from "../../lib/tile-catalog-view";
 import { Field } from "../fields";
 import { PaginationBar } from "../ui/pagination";
+import { usePersistedPageSize, usePersistedScopeState } from "../../lib/workspace-state";
 import OrderGroupForm from "./order-group-form";
 import { Choice, Facts, FormDialog, Modal, Section, type PressingActions } from "./shared";
 
@@ -120,24 +121,43 @@ export default function Orders({
   totalGroupsHint?: number;
   onQuickRecord?: (orderId: number) => void;
 }) {
-  const [viewMode, setViewMode] = useState<ViewMode>("grouped");
+  const {
+    state: orderFilterState,
+    setState: setOrderFilterState,
+  } = usePersistedScopeState<{
+    viewMode: ViewMode;
+    search: string;
+    purposeFilter: "" | "customer" | "stock";
+    statusFilter: "" | OrderProgressStatus;
+    page: number;
+  }>("pressing.orders", {
+    viewMode: "grouped",
+    search: "",
+    purposeFilter: "",
+    statusFilter: "short",
+    page: 1,
+  });
+  const { viewMode, search, purposeFilter, statusFilter, page } = orderFilterState;
+  const setViewMode = (next: ViewMode) => setOrderFilterState((prev) => ({ ...prev, viewMode: next, page: 1 }));
+  const setSearch = (next: string) => setOrderFilterState((prev) => ({ ...prev, search: next, page: 1 }));
+  const setPurposeFilter = (next: "" | "customer" | "stock") =>
+    setOrderFilterState((prev) => ({ ...prev, purposeFilter: next, page: 1 }));
+  const setStatusFilter = (next: "" | OrderProgressStatus) =>
+    setOrderFilterState((prev) => ({ ...prev, statusFilter: next, page: 1 }));
+  const setPage = (next: number) => setOrderFilterState((prev) => ({ ...prev, page: next }));
   const [editor, setEditor] = useState<Editor | null>(null);
   const [detailId, setDetailId] = useState<number | null>(null);
-  const [search, setSearch] = useState("");
   const debouncedSearch = useDebouncedValue(search, 250);
-  const [purposeFilter, setPurposeFilter] = useState<"" | "customer" | "stock">("");
-  const [statusFilter, setStatusFilter] = useState<"" | OrderProgressStatus>("short");
-  const [page, setPage] = useState(1);
-  const [pageSize, setPageSize] = useState(15);
+  const [pageSize, setPageSizeRaw] = usePersistedPageSize("pressing.orders", 15, [15, 25, 50, 100]);
+  const setPageSize = (next: number) => {
+    setPageSizeRaw(next);
+    setOrderFilterState((prev) => ({ ...prev, page: 1 }));
+  };
   const [groups, setGroups] = useState<ProductionOrderGroup[]>([]);
   const [flatRows, setFlatRows] = useState<ProductionOrder[]>(data.orders.slice(0, 25));
   const [total, setTotal] = useState(data.orders.length);
   const [loadingPage, setLoadingPage] = useState(false);
   const [expandedKeys, setExpandedKeys] = useState<Set<number>>(() => new Set());
-
-  useEffect(() => {
-    setPage(1);
-  }, [debouncedSearch, purposeFilter, statusFilter, pageSize, viewMode]);
 
   useEffect(() => {
     let active = true;

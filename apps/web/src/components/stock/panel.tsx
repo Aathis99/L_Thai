@@ -34,10 +34,12 @@ export default function StockPanel({
   api,
   user,
   initialTab,
+  onTabChange,
 }: {
   api: Api;
   user: SessionUser;
   initialTab?: StockTab;
+  onTabChange?: (tab: StockTab) => void;
 }) {
   const { toast } = useAlert();
   const canStockRead = user.permissions.includes("stock.read");
@@ -226,7 +228,10 @@ export default function StockPanel({
               type="button"
               className={`button ${tab.id === activeTab.id ? "tab-selected" : "secondary"}`}
               aria-pressed={tab.id === activeTab.id}
-              onClick={() => setSelected(tab.id)}
+              onClick={() => {
+                setSelected(tab.id);
+                onTabChange?.(tab.id);
+              }}
             >
               {tab.label}
               {tab.count !== undefined ? <span className="stock-tab-count">{tab.count}</span> : null}

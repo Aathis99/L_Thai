@@ -6844,4 +6844,259 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
   }
+
+  /* Session & Cookie Management + Workspace Restored Filter Banner */
+  .auth-remember-row {
+    display: flex;
+    align-items: flex-start;
+    gap: 10px;
+    padding: 10px 12px;
+    margin: 4px 0 12px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+    cursor: pointer;
+  }
+  .auth-remember-row input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    margin-top: 2px;
+    flex-shrink: 0;
+    accent-color: var(--color-factory-green);
+  }
+  .auth-remember-row span {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    font-size: 14px;
+    color: var(--text-main);
+  }
+  .auth-remember-row small {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  .workspace-restored-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    margin: 8px 0 10px;
+    padding: 7px 12px;
+    border-radius: 9px;
+    border: 1px solid var(--info-border, #b7d6ea);
+    background: var(--info-bg, #e6f1f8);
+    color: var(--info-text, #164b6d);
+    font-size: 13.5px;
+    font-weight: 500;
+  }
+  .workspace-restored-bar .quiet {
+    font-weight: 700;
+    color: inherit;
+    text-decoration: underline;
+    padding: 2px 6px;
+  }
+  .sessions-panel {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .sessions-top-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .sessions-active-section {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .session-user-cell {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+  .session-device-title {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+  .session-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 12.5px;
+    font-weight: 600;
+    white-space: nowrap;
+  }
+  .session-badge.is-current {
+    background: var(--good-bg, #e3f4ec);
+    color: var(--good-text, #13573d);
+    border: 1px solid var(--good-border, #a9dcc4);
+  }
+  .session-badge.is-remember {
+    background: var(--info-bg, #e6f1f8);
+    color: var(--info-text, #164b6d);
+    border: 1px solid var(--info-border, #b7d6ea);
+  }
+  .session-badge.is-standard {
+    background: var(--surface-raised);
+    color: var(--text-muted);
+    border: 1px solid var(--border);
+  }
+  .session-row-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+  }
+  .session-dialog-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px 12px;
+    margin-bottom: 12px;
+  }
+  .session-device-list {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+  .session-device-card {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px 14px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+  }
+  .session-device-card.is-current {
+    border-color: var(--color-factory-green);
+  }
+  .session-device-main {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    min-width: 0;
+    flex: 1 1 260px;
+  }
+  .session-device-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px 14px;
+    font-size: 13px;
+    color: var(--text-muted);
+    font-variant-numeric: tabular-nums;
+  }
+  .session-policy-form {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .session-policy-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 14px;
+  }
+  .session-policy-card {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 16px;
+    border-radius: 12px;
+    border: 1px solid var(--border);
+    background: var(--surface-raised);
+  }
+  .session-policy-card h4 {
+    margin: 0;
+    font-size: 15.5px;
+    font-weight: 700;
+    color: var(--text-main);
+  }
+  .session-policy-card .field small {
+    font-size: 12.5px;
+    color: var(--text-muted);
+  }
+  .session-checkbox-row {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--text-main);
+    cursor: pointer;
+  }
+  .session-checkbox-row input[type="checkbox"] {
+    width: 18px;
+    height: 18px;
+    accent-color: var(--color-factory-green);
+  }
+  .session-policy-summary {
+    padding: 12px 14px;
+    border-radius: 10px;
+    border: 1px solid var(--border);
+    background: var(--surface);
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--text-main);
+  }
+  .session-policy-actions {
+    display: flex;
+    justify-content: flex-end;
+  }
+  .session-warning-modal {
+    max-width: 440px;
+  }
+  .session-warning-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+  }
+  .session-countdown-box {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 4px;
+    padding: 16px;
+    border-radius: 12px;
+    border: 1px solid var(--warning-border);
+    background: var(--warning-bg);
+    color: var(--warning-text);
+  }
+  .session-countdown-label {
+    font-size: 13.5px;
+    font-weight: 600;
+  }
+  .session-countdown-value {
+    font-size: 32px;
+    line-height: 1.1;
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+  }
+  .session-countdown-sub {
+    font-size: 13px;
+    opacity: 0.9;
+  }
+  .session-warning-copy {
+    margin: 0;
+    font-size: 14px;
+    line-height: 1.5;
+    color: var(--text-muted);
+  }
+  @media (max-width: 860px) {
+    .session-policy-grid {
+      grid-template-columns: 1fr;
+    }
+    .session-row-actions {
+      justify-content: flex-start;
+    }
+  }
 }
