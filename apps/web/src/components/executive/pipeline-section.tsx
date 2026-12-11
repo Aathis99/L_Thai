@@ -38,8 +38,18 @@ const STAGE_META: StageMeta[] = [
     closingLabel: "= คงเหลือ",
   },
   {
-    key: "pressing",
+    key: "milling",
     step: 2,
+    title: "งานโม่ดิน & ดินโม่แล้ว",
+    subtitle: "รอโม่ → โม่เสร็จ (รวมกอง) → เบิกไปปั๊ม",
+    receivedLabel: "+ รับเข้าโม่",
+    deductedLabel: "± ส่วนต่าง / ปรับ",
+    transferredLabel: "− เบิกไปปั๊ม",
+    closingLabel: "= รอโม่ / พร้อมปั๊ม",
+  },
+  {
+    key: "pressing",
+    step: 3,
     title: "งานปั๊ม & สต็อกดินปั๊ม",
     subtitle: "แผ่นปั๊ม (พักรอ / พร้อมเบิก)",
     receivedLabel: "+ ปั๊มได้ / ยกยอด",
@@ -49,7 +59,7 @@ const STAGE_META: StageMeta[] = [
   },
   {
     key: "glazing",
-    step: 3,
+    step: 4,
     title: "งานชุบเคลือบ",
     subtitle: "รับจากปั๊ม → ชุบ → รอเข้าเตา",
     receivedLabel: "+ รับเข้าชุบ",
@@ -59,17 +69,17 @@ const STAGE_META: StageMeta[] = [
   },
   {
     key: "kiln",
-    step: 4,
+    step: 5,
     title: "งานเตาเผา",
     subtitle: "เข้าเตา → กำลังเผา → ออกเตา",
     receivedLabel: "+ เข้าเตาเผา",
-    deductedLabel: "หักเสีย (คัดที่ QC)",
+    deductedLabel: "− เสียบรีส (QC คัดรอบจริง)",
     transferredLabel: "− เอาออกจากเตา",
     closingLabel: "= กำลังเผาในเตา",
   },
   {
     key: "qc",
-    step: 5,
+    step: 6,
     title: "ตรวจสอบคุณภาพ (QC)",
     subtitle: "ออกเตา → คัดเกรด → จัดสรร",
     receivedLabel: "+ ออกเตารอคัด",
@@ -79,7 +89,7 @@ const STAGE_META: StageMeta[] = [
   },
   {
     key: "finishedStock",
-    step: 6,
+    step: 7,
     title: "สต็อกสินค้าสำเร็จ",
     subtitle: "กระเบื้องพร้อมเบิกจ่าย",
     receivedLabel: "+ รับจาก QC / ยกมา",
@@ -89,7 +99,7 @@ const STAGE_META: StageMeta[] = [
   },
   {
     key: "shipping",
-    step: 7,
+    step: 8,
     title: "งานจัดส่ง",
     subtitle: "ใบโอนจัดส่ง → ยอดส่งออกจริง",
     receivedLabel: "+ พร้อมส่งรับเข้า",
@@ -158,12 +168,13 @@ function StageDrilldownContent({
   query: string;
 }) {
   const [page, setPage] = useState(1);
+  const [millingSubTab, setMillingSubTab] = useState<"piles" | "batches">("batches");
   const [pageSize, setPageSize] = usePersistedPageSize("executive.drilldown", 25, [25, 50, 100]);
   const q = query.trim().toLowerCase();
 
   useEffect(() => {
     setPage(1);
-  }, [stageKey, q]);
+  }, [stageKey, q, millingSubTab]);
 
   if (stageKey === "rawClay") {
     const rows = data.drilldowns.rawClay.filter(
@@ -216,6 +227,189 @@ function StageDrilldownContent({
             setPage(1);
           }}
         />
+      </>
+    );
+  }
+
+  if (stageKey === "milling") {
+    const millingData = data.drilldowns.milling ?? { piles: [], batches: [] };
+    const filteredPiles = millingData.piles.filter(
+      (r) =>
+        !q ||
+        r.clay.toLowerCase().includes(q) ||
+        `ดิน${r.clay}`.toLowerCase().includes(q) ||
+        (r.clayColorName ?? "").toLowerCase().includes(q),
+    );
+    const filteredBatches = millingData.batches.filter(
+      (b) =>
+        !q ||
+        b.batchNumber.toLowerCase().includes(q) ||
+        b.clay.toLowerCase().includes(q) ||
+        (b.clayColorName ?? "").toLowerCase().includes(q) ||
+        b.sourceIssueNumbers.some((n) => n.toLowerCase().includes(q)) ||
+        b.sourceSuppliers.some((s) => s.toLowerCase().includes(q)) ||
+        b.sourceIssuers.some((s) => s.toLowerCase().includes(q)) ||
+        b.millerName.toLowerCase().includes(q) ||
+        b.varianceReason.toLowerCase().includes(q),
+    );
+
+    const activeTab =
+      millingSubTab === "batches" && filteredBatches.length === 0 && filteredPiles.length > 0 && !q
+        ? "piles"
+        : millingSubTab;
+
+    return (
+      <>
+        <div className="exec-drill-subtabs" role="tablist" aria-label="มุมมองรายละเอียดงานโม่ดิน">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "batches"}
+            className={activeTab === "batches" ? "exec-drill-subtab active" : "exec-drill-subtab"}
+            onClick={() => setMillingSubTab("batches")}
+          >
+            รายการผลโม่และเหตุผลส่วนต่าง ({filteredBatches.length})
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={activeTab === "piles"}
+            className={activeTab === "piles" ? "exec-drill-subtab active" : "exec-drill-subtab"}
+            onClick={() => setMillingSubTab("piles")}
+          >
+            สรุปกองดินโม่ตามประเภทดิน ({filteredPiles.length})
+          </button>
+        </div>
+
+        {activeTab === "piles" ? (
+          filteredPiles.length === 0 ? (
+            <p className="exec-empty">ไม่มีรายการกองดินโม่ที่ตรงเงื่อนไข</p>
+          ) : (
+            (() => {
+              const paged = paginateSlice(filteredPiles, page, pageSize);
+              return (
+                <>
+                  <div className="exec-table-wrap">
+                    <table className="exec-table">
+                      <thead>
+                        <tr>
+                          <th>ประเภทดิน / สีดิน</th>
+                          <th className="num">ยกมา (กก.)</th>
+                          <th className="num">รับเข้าโม่</th>
+                          <th className="num">โม่เสร็จได้</th>
+                          <th className="num">ส่วนต่างโม่</th>
+                          <th className="num">ปรับยอด</th>
+                          <th className="num">เบิกไปปั๊ม</th>
+                          <th className="num">รอโม่ (ปลายช่วง)</th>
+                          <th className="num">พร้อมปั๊ม (ปลายช่วง)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {paged.items.map((r) => (
+                          <tr key={r.key}>
+                            <td>
+                              {r.clay}
+                              {r.clayColorName ? ` · ${r.clayColorName}` : ""}
+                            </td>
+                            <td className="num">{formatNumber(r.openingKg)}</td>
+                            <td className="num positive">+{formatNumber(r.rawIssuedInKg)}</td>
+                            <td className="num">{formatNumber(r.batchOutputKg)}</td>
+                            <td className={`num ${r.varianceNetKg < 0 ? "negative" : r.varianceNetKg > 0 ? "positive" : ""}`}>
+                              {r.varianceNetKg > 0 ? `+${formatNumber(r.varianceNetKg)}` : formatNumber(r.varianceNetKg)}
+                            </td>
+                            <td className="num">
+                              {r.adjustmentNetKg > 0 ? `+${formatNumber(r.adjustmentNetKg)}` : formatNumber(r.adjustmentNetKg)}
+                            </td>
+                            <td className="num">{formatNumber(r.issuedToPressingKg)}</td>
+                            <td className="num">{formatNumber(r.closingPendingKg)}</td>
+                            <td className="num strong">{formatNumber(r.closingMilledKg)}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                  <PaginationBar
+                    page={paged.page}
+                    pageSize={pageSize}
+                    total={paged.total}
+                    pageSizeOptions={[25, 50, 100]}
+                    onPageChange={setPage}
+                    onPageSizeChange={(next) => {
+                      setPageSize(next);
+                      setPage(1);
+                    }}
+                  />
+                </>
+              );
+            })()
+          )
+        ) : filteredBatches.length === 0 ? (
+          <p className="exec-empty">ไม่มีรายการบันทึกผลโม่ในช่วงเวลาที่เลือก</p>
+        ) : (
+          (() => {
+            const paged = paginateSlice(filteredBatches, page, pageSize);
+            return (
+              <>
+                <div className="exec-table-wrap">
+                  <table className="exec-table">
+                    <thead>
+                      <tr>
+                        <th>เลขรอบโม่</th>
+                        <th>เวลาโม่เสร็จ (24 ชม.)</th>
+                        <th>ดิน</th>
+                        <th>ใบเบิก / ผู้ขายต้นทาง</th>
+                        <th>ผู้เบิก → ผู้โม่</th>
+                        <th className="num">เบิกเข้าโม่ (กก.)</th>
+                        <th className="num">หลังโม่ (กก.)</th>
+                        <th className="num">ส่วนต่าง (กก.)</th>
+                        <th>เหตุผลส่วนต่าง</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {paged.items.map((b) => (
+                        <tr key={b.batchId}>
+                          <td><strong>{b.batchNumber}</strong></td>
+                          <td className="whitespace-nowrap">{formatExecutiveDateTime24h(b.occurredAt)}</td>
+                          <td>
+                            {b.clay}
+                            {b.clayColorName ? ` · ${b.clayColorName}` : ""}
+                          </td>
+                          <td>
+                            <div><strong>{b.sourceIssueNumbers.join(", ") || "—"}</strong></div>
+                            {b.sourceSuppliers.length > 0 ? (
+                              <span className="exec-eq-sub">{b.sourceSuppliers.join(", ")}</span>
+                            ) : null}
+                          </td>
+                          <td>
+                            <div>{b.sourceIssuers.join(", ") || "—"}</div>
+                            <span className="exec-eq-sub">โม่โดย: {b.millerName}</span>
+                          </td>
+                          <td className="num">{formatNumber(b.inputKg)}</td>
+                          <td className="num strong">{formatNumber(b.outputKg)}</td>
+                          <td className={`num ${b.varianceKg < 0 ? "negative" : b.varianceKg > 0 ? "positive" : ""}`}>
+                            {b.varianceKg > 0 ? `+${formatNumber(b.varianceKg)}` : formatNumber(b.varianceKg)}
+                          </td>
+                          <td>{b.varianceReason || "—"}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <PaginationBar
+                  page={paged.page}
+                  pageSize={pageSize}
+                  total={paged.total}
+                  pageSizeOptions={[25, 50, 100]}
+                  onPageChange={setPage}
+                  onPageSizeChange={(next) => {
+                    setPageSize(next);
+                    setPage(1);
+                  }}
+                />
+              </>
+            );
+          })()
+        )}
       </>
     );
   }
@@ -561,6 +755,7 @@ export const PipelineSection = memo(function PipelineSection({
   const deferredSearch = useDeferredValue(search);
 
   const stageSummaryHints = useMemo(() => {
+    const m = data.stages.milling?.breakdown;
     const p = data.stages.pressing.breakdown;
     const g = data.stages.glazing.breakdown;
     const k = data.stages.kiln.breakdown;
@@ -569,9 +764,12 @@ export const PipelineSection = memo(function PipelineSection({
     const sh = data.stages.shipping?.breakdown;
     return {
       rawClay: `ใบรับ ${formatNumber(data.stages.rawClay.breakdown.receiptDocs)} · ใบเบิกโม่ ${formatNumber(data.stages.rawClay.breakdown.issueDocs)}`,
-      pressing: `ส่งชุบ ${formatNumber(p.toGlazing)} · บรีสเข้าเตา ${formatNumber(p.toKilnBreeze)} · ปัจจุบันพัก ${formatNumber(p.liveResting)} / พร้อมเบิก ${formatNumber(p.liveReady)}`,
-      glazing: `ชุบดี ${formatNumber(g.glazedGood)} · เสียปั๊ม ${formatNumber(g.pressingWaste)} · เสียชุบ ${formatNumber(g.glazingWaste)}${g.waitingConfirmPieces > 0 ? ` · รอยืนยันรับ ${formatNumber(g.waitingConfirmPieces)}` : ""}`,
-      kiln: `จากชุบ ${formatNumber(k.fromGlazing)} · บรีส ${formatNumber(k.fromBreeze)} · ซ่อมเผาซ้ำ ${formatNumber(k.fromRepair)} · เตาว่าง ${k.kilnStatus.idle} / เผา ${k.kilnStatus.firing} / พัก ${k.kilnStatus.paused} / ปิด ${k.kilnStatus.disabled}`,
+      milling: m
+        ? `รอโม่ปัจจุบัน ${formatNumber(m.pendingMillingKg)} กก. (${formatNumber(m.pendingIssueDocs)} ใบ) · โม่เสร็จในช่วง ${formatNumber(m.batchOutputKg)} กก. (${formatNumber(m.batchDocs)} รอบ, ส่วนต่าง ${m.varianceNetKg > 0 ? `+${formatNumber(m.varianceNetKg)}` : formatNumber(m.varianceNetKg)} กก.) · พร้อมเบิกไปปั๊ม ${formatNumber(m.milledReadyKg)} กก.`
+        : "ยังไม่มีข้อมูลงานโม่ดิน",
+      pressing: `ส่งชุบตรง ${formatNumber(p.toGlazing)}${(p.toBisque ?? 0) > 0 ? ` · บรีสรอบ 1 ${formatNumber(p.toBisque ?? 0)}` : ""}${(p.toUnglazedKiln ?? 0) > 0 ? ` · ไม่เคลือบเผาตรง ${formatNumber(p.toUnglazedKiln ?? 0)}` : (p.toBisque ?? 0) === 0 ? ` · บรีสเข้าเตา ${formatNumber(p.toKilnBreeze)}` : ""} · ปัจจุบันพัก ${formatNumber(p.liveResting)} / พร้อมเบิก ${formatNumber(p.liveReady)}`,
+      glazing: `${(g.fromBisque ?? 0) > 0 ? `จากปั๊ม ${formatNumber(g.fromPressing ?? 0)} / จากบรีส ${formatNumber(g.fromBisque ?? 0)} · ` : ""}ชุบดี ${formatNumber(g.glazedGood)} · เสียปั๊ม ${formatNumber(g.pressingWaste)} · เสียชุบ ${formatNumber(g.glazingWaste)}${g.waitingConfirmPieces > 0 ? ` · รอยืนยันรับ ${formatNumber(g.waitingConfirmPieces)}` : ""}`,
+      kiln: `จากชุบ ${formatNumber(k.fromGlazing)}${(k.fromBisque ?? 0) > 0 ? ` · บรีสรอบ 1 ${formatNumber(k.fromBisque ?? 0)}` : ""}${(k.fromUnglazed ?? 0) > 0 ? ` · ไม่เคลือบเผาตรง ${formatNumber(k.fromUnglazed ?? 0)}` : (k.fromBisque ?? 0) === 0 ? ` · บรีส ${formatNumber(k.fromBreeze)}` : ""} · ซ่อมเผาซ้ำ ${formatNumber(k.fromRepair)}${(k.bisqueGood ?? 0) > 0 || (k.bisqueWaste ?? 0) > 0 ? ` · บรีสดี ${formatNumber(k.bisqueGood ?? 0)} / เสียบรีส ${formatNumber(k.bisqueWaste ?? 0)}` : ""} · เตาว่าง ${k.kilnStatus.idle} / เผา ${k.kilnStatus.firing} / พัก ${k.kilnStatus.paused} / ปิด ${k.kilnStatus.disabled}`,
       qc: `ผ่านดี ${formatNumber(q.passedGood)} (A+ ${formatNumber(q.aPlus)}${q.otherGrades > 0 ? `, อื่น ${formatNumber(q.otherGrades)}` : ""}) · ออเดอร์ ${formatNumber(q.toOrder)} · สต็อก ${formatNumber(q.toStock)}${q.draftPieces > 0 ? ` · ร่าง ${formatNumber(q.draftPieces)}` : ""}${q.meshWaiting > 0 ? ` · รอติดตาข่าย ${formatNumber(q.meshWaiting)}` : ""}`,
       finishedStock: `จาก QC ${formatNumber(f.fromQc)}${f.opening > 0 ? ` · ยกยอด ${formatNumber(f.opening)}` : ""} · เบิกออก ${formatNumber(f.dispatched)}`,
       shipping: sh
@@ -586,10 +784,10 @@ export const PipelineSection = memo(function PipelineSection({
   };
 
   return (
-    <section className="exec-pipeline-section" aria-label="สายพานบัญชีปริมาณ 7 ขั้นตอน">
+    <section className="exec-pipeline-section" aria-label="สายพานบัญชีปริมาณ 8 ขั้นตอน">
       <div className="exec-section-head">
         <div>
-          <h2>สายพานบัญชีปริมาณ 7 ขั้นตอน</h2>
+          <h2>สายพานบัญชีปริมาณ 8 ขั้นตอน</h2>
           <p className="exec-section-sub">
             สมการเดียวกันทุกขั้น: <strong>ยกมาต้นช่วง + ได้มา − เสีย/ปรับ − ส่งต่อ = คงเหลือปลายช่วง</strong> (คลิกแต่ละขั้นเพื่อเจาะดูรายละเอียด)
           </p>
@@ -750,7 +948,7 @@ export const PipelineSection = memo(function PipelineSection({
                   ) : null}
                 </article>
 
-                {meta.key === "rawClay" ? (
+                {meta.key === "milling" ? (
                   <div className="exec-gap-divider" role="note">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                       <circle cx="12" cy="12" r="10" />
@@ -758,9 +956,9 @@ export const PipelineSection = memo(function PipelineSection({
                       <line x1="12" y1="16" x2="12.01" y2="16" />
                     </svg>
                     <span>
-                      <strong>รอยต่อโม่ดิน → ปั๊ม:</strong> เบิกวัตถุดิบดินเข้าโม่{" "}
-                      <strong>{formatKgWithTon(data.stages.rawClay.transferred).primary}</strong> ⇢{" "}
-                      {data.stages.rawClay.gapNote ?? "ยังไม่มีการบันทึกสต็อกดินโม่แล้ว (กก.) — เริ่มนับเป็นแผ่นที่งานปั๊ม"}
+                      <strong>รอยต่อดินโม่ → ปั๊ม:</strong> เบิกดินโม่ไปปั๊ม{" "}
+                      <strong>{formatKgWithTon(stage.transferred).primary}</strong> ⇢{" "}
+                      {stage.gapNote ?? "เริ่มนับเป็นแผ่นที่งานปั๊ม (ไม่แปลง กก. ↔ แผ่นอัตโนมัติ)"}
                     </span>
                   </div>
                 ) : null}

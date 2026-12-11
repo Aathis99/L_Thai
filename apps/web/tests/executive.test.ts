@@ -72,7 +72,7 @@ test("formatKgWithTon, formatPiecesAndSqm, and formatDeltaBadge format cleanly",
   assert.deepEqual(formatDeltaBadge(0), { label: "0.0%", direction: "flat" });
 });
 
-test("buildExecutiveCsv outputs UTF-8 BOM, experimental notice, 6 stages, and neutralizes formula injection", () => {
+test("buildExecutiveCsv outputs UTF-8 BOM, experimental notice, 8 stages, milling batches, and neutralizes formula injection", () => {
   const sample: ExecutiveOverviewResponse = {
     meta: {
       experimental: true,
@@ -122,20 +122,27 @@ test("buildExecutiveCsv outputs UTF-8 BOM, experimental notice, 6 stages, and ne
       },
     },
     stages: {
-      rawClay: { unit: "kg", opening: 800, received: 1200, deducted: 0, transferred: 400, closing: 1600, liveBalance: 1600, sqm: null, comparison: { receivedPrev: 1000, receivedDeltaPct: 20, transferredPrev: 300, transferredDeltaPct: 33.3 }, breakdown: { adjustmentNetKg: 0, receiptDocs: 1, issueDocs: 1 }, gapNote: "ยังไม่มีสต็อกดินโม่แล้ว" },
+      rawClay: { unit: "kg", opening: 800, received: 1200, deducted: 0, transferred: 400, closing: 1600, liveBalance: 1600, sqm: null, comparison: { receivedPrev: 1000, receivedDeltaPct: 20, transferredPrev: 300, transferredDeltaPct: 33.3 }, breakdown: { adjustmentNetKg: 0, receiptDocs: 1, issueDocs: 1 } },
+      milling: { unit: "kg", opening: 100, received: 400, deducted: 15, transferred: 350, closing: 135, liveBalance: 135, sqm: null, comparison: { receivedPrev: 300, receivedDeltaPct: 33.3, transferredPrev: 250, transferredDeltaPct: 40 }, breakdown: { pendingMillingKg: 35, milledReadyKg: 100, closingPendingKg: 35, closingMilledKg: 100, batchInputKg: 365, batchOutputKg: 350, varianceNetKg: -15, adjustmentNetKg: 0, batchDocs: 1, issueToPressingDocs: 1, pendingIssueDocs: 1 }, gapNote: "เบิกดินโม่ไปปั๊มเป็น กก. — เริ่มนับเป็นแผ่นที่งานปั๊ม (ไม่แปลง กก. ↔ แผ่นอัตโนมัติ)" },
       pressing: { unit: "pieces", opening: 100, received: 500, deducted: 0, transferred: 300, closing: 300, liveBalance: 300, sqm: { opening: 4, received: 20, deducted: 0, transferred: 12, closing: 12, liveBalance: 12 }, comparison: { receivedPrev: 400, receivedDeltaPct: 25, transferredPrev: 250, transferredDeltaPct: 20 }, breakdown: { pressedOnly: 500, openingAdded: 0, toGlazing: 250, toKilnBreeze: 50, liveResting: 100, liveReady: 200 } },
       glazing: { unit: "pieces", opening: 50, received: 250, deducted: 10, transferred: 200, closing: 90, liveBalance: 90, sqm: null, comparison: { receivedPrev: 200, receivedDeltaPct: 25, transferredPrev: 180, transferredDeltaPct: 11.1 }, breakdown: { issuedGross: 250, reversed: 0, pressingWaste: 6, glazingWaste: 4, glazedGood: 220, waitingGlaze: 20, waitingKiln: 70, waitingConfirmPieces: 0 } },
       kiln: { unit: "pieces", opening: 0, received: 250, deducted: 0, transferred: 200, closing: 50, liveBalance: 50, sqm: null, comparison: { receivedPrev: 200, receivedDeltaPct: 25, transferredPrev: 200, transferredDeltaPct: 0 }, breakdown: { fromGlazing: 200, fromBreeze: 50, fromRepair: 0, breezeWaiting: 0, repairWaiting: 10, kilnStatus: { idle: 4, firing: 2, paused: 0, disabled: 2 } } },
       qc: { unit: "pieces", opening: 0, received: 200, deducted: 20, transferred: 150, closing: 30, liveBalance: 30, sqm: null, comparison: { receivedPrev: 200, receivedDeltaPct: 0, transferredPrev: 150, transferredDeltaPct: 0 }, breakdown: { passedGood: 180, aPlus: 180, otherGrades: 0, waste: 10, underfired: 6, touchup: 4, toOrder: 100, toStock: 50, draftPieces: 0, passRatePct: 90, meshCompleted: 0, meshWaiting: 0 } },
       finishedStock: { unit: "pieces", opening: 100, received: 50, deducted: 0, transferred: 50, closing: 100, liveBalance: 100, sqm: null, comparison: { receivedPrev: 50, receivedDeltaPct: 0, transferredPrev: 50, transferredDeltaPct: 0 }, breakdown: { fromQc: 50, opening: 0, adjustNet: 0, dispatched: 50 } },
+      shipping: { unit: "pieces", opening: 0, received: 100, deducted: 0, transferred: 80, closing: 20, liveBalance: 20, sqm: null, comparison: { receivedPrev: 80, receivedDeltaPct: 25, transferredPrev: 60, transferredDeltaPct: 33.3 }, breakdown: { transferDocs: 1, receivedDocs: 1, pendingReceiveDocs: 0, totalBoxes: 4, fromOrderPieces: 80, fromStockPieces: 0, manualPieces: 0, directStockOutPieces: 50, shippingCostTotal: 0 } },
     },
     drilldowns: {
       rawClay: [{ key: "1", clay: "แดง", supplierName: '=HYPERLINK("http://evil","บ่อดิน, 1")', openingKg: 800, receivedKg: 1200, adjustmentNetKg: 0, issuedKg: 400, closingKg: 1600, liveBalanceKg: 1600 }],
+      milling: {
+        piles: [],
+        batches: [{ batchId: 1, batchNumber: "MB-2569-000001", occurredAt: "2026-12-02T11:00:00+07:00", clay: "แดง", clayColorName: null, sourceIssueNumbers: ["RI-2569-000001"], sourceSuppliers: ["บ่อดิน A"], sourceIssuers: ["สมชาย"], millerName: "สมชาย", inputKg: 365, outputKg: 350, varianceKg: -15, varianceReason: "กากตะกอนทิ้ง" }],
+      },
       pressing: [],
       glazing: [],
       kiln: [],
       qc: [],
       finishedStock: [],
+      shipping: [],
     },
     alerts: {
       wasteSummary: [{ stageKey: "qc_waste", label: "เสียเตา", pieces: 10, basePieces: 200, ratePct: 5 }],
@@ -153,7 +160,11 @@ test("buildExecutiveCsv outputs UTF-8 BOM, experimental notice, 6 stages, and ne
   assert.equal(csv.startsWith("\uFEFF"), true);
   assert.match(csv, /รุ่นทดลอง/);
   assert.match(csv, /1\. วัตถุดิบดิน/);
-  assert.match(csv, /6\. สต็อกสินค้าสำเร็จ/);
+  assert.match(csv, /2\. งานโม่ดิน & ดินโม่แล้ว/);
+  assert.match(csv, /7\. สต็อกสินค้าสำเร็จ/);
+  assert.match(csv, /8\. งานจัดส่ง/);
+  assert.match(csv, /MB-2569-000001/);
+  assert.match(csv, /กากตะกอนทิ้ง/);
   // Formula prefixes must be neutralized with leading single quote
   assert.match(csv, /"'=HYPERLINK\(""http:\/\/evil"",""บ่อดิน, 1""\)"/);
   assert.match(csv, /'\+SUM\(A1:A2\)/);
@@ -285,7 +296,8 @@ test("Executive React components render 6-stage equation, milled-clay gap, intra
       },
     },
     stages: {
-      rawClay: { unit: "kg", opening: 800, received: 1200, deducted: 0, transferred: 400, closing: 1600, liveBalance: 1600, sqm: null, comparison: { receivedPrev: 1000, receivedDeltaPct: 20, transferredPrev: 300, transferredDeltaPct: 33.3 }, breakdown: { adjustmentNetKg: 0, receiptDocs: 1, issueDocs: 1 }, gapNote: "ยังไม่มีการบันทึกสต็อกดินโม่แล้ว (กก.) — เริ่มนับเป็นแผ่นที่งานปั๊ม" },
+      rawClay: { unit: "kg", opening: 800, received: 1200, deducted: 0, transferred: 400, closing: 1600, liveBalance: 1600, sqm: null, comparison: { receivedPrev: 1000, receivedDeltaPct: 20, transferredPrev: 300, transferredDeltaPct: 33.3 }, breakdown: { adjustmentNetKg: 0, receiptDocs: 1, issueDocs: 1 } },
+      milling: { unit: "kg", opening: 0, received: 400, deducted: 10, transferred: 300, closing: 90, liveBalance: 90, sqm: null, comparison: { receivedPrev: 300, receivedDeltaPct: 33.3, transferredPrev: 250, transferredDeltaPct: 20 }, breakdown: { pendingMillingKg: 40, milledReadyKg: 50, closingPendingKg: 40, closingMilledKg: 50, batchInputKg: 360, batchOutputKg: 350, varianceNetKg: -10, adjustmentNetKg: 0, batchDocs: 1, issueToPressingDocs: 1, pendingIssueDocs: 1 }, gapNote: "เบิกดินโม่ไปปั๊มเป็น กก. — เริ่มนับเป็นแผ่นที่งานปั๊ม (ไม่แปลง กก. ↔ แผ่นอัตโนมัติ)" },
       pressing: { unit: "pieces", opening: 100, received: 500, deducted: 0, transferred: 300, closing: 300, liveBalance: 300, sqm: { opening: 4, received: 20, deducted: 0, transferred: 12, closing: 12, liveBalance: 12 }, comparison: { receivedPrev: 400, receivedDeltaPct: 25, transferredPrev: 250, transferredDeltaPct: 20 }, breakdown: { pressedOnly: 500, openingAdded: 0, toGlazing: 250, toKilnBreeze: 50, liveResting: 100, liveReady: 200 } },
       glazing: { unit: "pieces", opening: 50, received: 250, deducted: 10, transferred: 200, closing: 90, liveBalance: 90, sqm: null, comparison: { receivedPrev: 200, receivedDeltaPct: 25, transferredPrev: 180, transferredDeltaPct: 11.1 }, breakdown: { issuedGross: 250, reversed: 0, pressingWaste: 6, glazingWaste: 4, glazedGood: 220, waitingGlaze: 20, waitingKiln: 70, waitingConfirmPieces: 0 } },
       kiln: { unit: "pieces", opening: 0, received: 250, deducted: 0, transferred: 200, closing: 50, liveBalance: 50, sqm: null, comparison: { receivedPrev: 200, receivedDeltaPct: 25, transferredPrev: 200, transferredDeltaPct: 0 }, breakdown: { fromGlazing: 200, fromBreeze: 50, fromRepair: 0, breezeWaiting: 15, repairWaiting: 10, kilnStatus: { idle: 4, firing: 2, paused: 0, disabled: 2 } } },

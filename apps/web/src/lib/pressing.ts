@@ -1,4 +1,5 @@
 import { formatEmployeeName, type EmployeeNameParts } from "./employee-names.ts";
+import type { SlotRuleSummary } from "./employee-selection.ts";
 import type { CatalogState } from "./tile-catalog.ts";
 
 export type Destination = "color" | "kiln";
@@ -63,6 +64,9 @@ export interface ProductionOrder {
 export interface PressingWorker extends EmployeeNameParts {
   id: number;
   code: string;
+  name?: string;
+  department?: string;
+  position_name?: string;
 }
 
 export interface EntryValues {
@@ -207,6 +211,7 @@ export interface PressingData {
   types: TileType[];
   orders: ProductionOrder[];
   workers: PressingWorker[];
+  workerRule?: SlotRuleSummary | null;
   entries: PressingEntry[];
   stock: StockSource[];
   issues: StockIssue[];

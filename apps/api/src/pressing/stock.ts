@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { fail } from '../auth.js';
 import { all, audit, one, type Db } from '../database.js';
 import { calendarDate, integer, pressingText } from './catalog.js';
+import { validateEmployeeForSlot } from '../employee-selection/service.js';
 
 type Body = Record<string, unknown>;
 type Recorder = { id: number; username: string };
@@ -52,7 +53,7 @@ export async function listEntriesPaged(db: Db, query: Record<string, any>) {
   if (search) {
     values.push(`%${search}%`);
     const p = `$${values.length}`;
-    where.push(`(lower(coalesce(w.first_name,'') || ' ' || coalesce(w.last_name,'')) LIKE ${p} OR lower(coalesce(e.note,'')) LIKE ${p} OR lower(coalesce(o.customer_reference,'')) LIKE ${p} OR lower(coalesce(o.product_snapshot->>'name','')) LIKE ${p} OR e.id::text LIKE ${p} OR e.order_id::text LIKE ${p})`);
+    where.push(`(lower(coalesce(w.code,'')) LIKE ${p} OR lower(concat_ws(' ', nullif(w.prefix,''), w.first_name, nullif(w.last_name,''))) LIKE ${p} OR lower(coalesce(w.first_name,'') || ' ' || coalesce(w.last_name,'')) LIKE ${p} OR lower(coalesce(e.note,'')) LIKE ${p} OR lower(coalesce(o.customer_reference,'')) LIKE ${p} OR lower(coalesce(o.product_snapshot->>'name','')) LIKE ${p} OR e.id::text LIKE ${p} OR e.order_id::text LIKE ${p})`);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const offset = (page - 1) * pageSize;
@@ -114,9 +115,11 @@ function parseEntryValues(body: Body) {
   };
 }
 
-async function requireActiveWorker(db: Db, employeeId: number) {
-  if (!(await one(db, 'SELECT 1 FROM employees WHERE id=$1 AND active=1 AND archived=0', [employeeId])))
-    fail('กรุณาเลือกผู้ปั๊มที่ยังทำงานอยู่');
+async function requireActiveWorker(db: Db, employeeId: number, allowExistingId?: number | null) {
+  await validateEmployeeForSlot(db, 'pressing.worker', employeeId, 'ผู้ปั๊ม', {
+    allowExistingId: allowExistingId ?? null,
+    required: true,
+  });
 }
 
 function entrySquareMeters(pieces: number, piecesPerSqm: number | null): number | null {
@@ -280,7 +283,7 @@ export async function editEntry(db: Db, entryId: number, body: Body, actor: Reco
   if (entry.has_movement) fail('รายการนี้มีการเบิกหรือปล่อยยอดแล้ว กรุณาลงรายการปรับยอด', 409);
   const before = entry.values;
   if (Object.entries(values).every(([key, value]) => before[key] === value)) return entryId;
-  if (before.employee_id !== values.employee_id) await requireActiveWorker(db, values.employee_id);
+  if (before.employee_id !== values.employee_id) await requireActiveWorker(db, values.employee_id, before.employee_id);
   const pieces = integer(values.full_racks * entry.pieces_per_rack + values.loose_pieces, 'ยอดปั๊ม');
   const readyOn = restEnd(values.pressed_on, entry.rest_days);
   const squareMeters = entrySquareMeters(pieces, entry.pieces_per_sqm);

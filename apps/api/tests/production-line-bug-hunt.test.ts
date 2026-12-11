@@ -1212,7 +1212,10 @@ test('Suite H (TC-E2E-01..04, TC-EX-01..03): 4 Full Production Routes & Executiv
   // TC-EX-01 & TC-EX-02: Executive Overview 7-stage reconciliation & anti-double-count
   const exec = (await api('/executive/overview?preset=today&refresh=1')).body;
   assert.equal(exec.stages.pressing.received, 400, 'Pressing received must be 400');
-  assert.equal(exec.stages.kiln.transferred, 495, 'Kiln total unloaded (100 bisque R1 + 395 final) must be 495');
+  assert.equal(exec.stages.kiln.deducted, 5, 'Kiln deducted must record 5 bisque R1 waste pieces');
+  assert.equal(exec.stages.kiln.transferred, 490, 'Kiln total good transferred (95 bisque good + 395 final) must be 490');
+  assert.equal(exec.stages.kiln.breakdown.bisqueGood, 95);
+  assert.equal(exec.stages.kiln.breakdown.bisqueWaste, 5);
   assert.equal(exec.stages.qc.received, 395, 'QC received must NOT double-count bisque R1 (must be 395)');
   assert.equal(exec.stages.qc.breakdown.meshCompleted, 95, 'Mesh completed must be 95');
   assert.equal(exec.stages.finishedStock.received, 100, 'FinishedStock received from R4 must be 100');

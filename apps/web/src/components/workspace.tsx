@@ -19,6 +19,7 @@ import RawClayPanel from "./raw-clay/panel";
 import ExecutivePanel from "./executive/panel";
 const ShippingPanel = dynamic(() => import("./shipping/panel"), { ssr: false });
 const SessionsPanel = dynamic(() => import("./sessions/panel"), { ssr: false });
+const EmployeeSelectionPolicyPanel = dynamic(() => import("./employee-selection/panel"), { ssr: false });
 import type { SessionsTab } from "./sessions/panel";
 import SessionWarningDialog from "./sessions/session-warning-dialog";
 import MySessionsDialog from "./sessions/my-sessions-dialog";
@@ -110,14 +111,14 @@ import {
   type View,
 } from "../lib/types";
 
-type WorkspaceView = View | "executive" | "pressing" | "category" | "glazing" | "firing" | "qc" | "stock" | "shipping" | "raw-clay" | "sessions";
-const workspaceViews: WorkspaceView[] = ["executive", ...views, "sessions", "category", "raw-clay", "stock", "shipping", "pressing", "glazing", "firing", "qc"];
+type WorkspaceView = View | "executive" | "pressing" | "category" | "glazing" | "firing" | "qc" | "stock" | "shipping" | "raw-clay" | "sessions" | "employee-policy";
+const workspaceViews: WorkspaceView[] = ["executive", ...views, "employee-policy", "sessions", "category", "raw-clay", "stock", "shipping", "pressing", "glazing", "firing", "qc"];
 
 const navGroups: { id: NavGroupId; title: string; views: WorkspaceView[] }[] = [
   { id: "executive", title: "สำหรับผู้บริหาร", views: ["executive"] },
   { id: "production", title: "สายการผลิต", views: ["raw-clay", "pressing", "glazing", "firing", "qc", "stock", "shipping"] },
   { id: "master", title: "ข้อมูลหลัก", views: ["category"] },
-  { id: "people", title: "บุคลากรและระบบ", views: ["employees", "positions", "roles", "users", "sessions", "audit"] },
+  { id: "people", title: "บุคลากรและระบบ", views: ["employees", "positions", "employee-policy", "roles", "users", "sessions", "audit"] },
 ];
 
 const sidebarStorageKey = "lthai.sidebar.collapsed.v1";
@@ -197,6 +198,8 @@ function NavIcon({ name, size = 18 }: { name: WorkspaceView | "factory" | "logou
       return <svg {...props}><circle cx="12" cy="8" r="4" /><path d="M20 21a8 8 0 0 0-16 0" /></svg>;
     case "sessions":
       return <svg {...props}><rect x="2" y="4" width="14" height="10" rx="2" /><path d="M8 18h4" /><path d="M6 14v4" /><rect x="17" y="9" width="5" height="9" rx="1" /></svg>;
+    case "employee-policy":
+      return <svg {...props}><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" /><circle cx="9" cy="7" r="4" /><path d="m16 11 2 2 4-4" /></svg>;
     case "audit":
       return <svg {...props}><circle cx="12" cy="12" r="10" /><polyline points="12 6 12 12 16 14" /></svg>;
     case "factory":
@@ -225,6 +228,7 @@ function canOpenView(user: SessionUser, view: WorkspaceView) {
   if (view === "stock") return visibleStockTabs(user.permissions).length > 0;
   if (view === "shipping") return user.permissions.includes("shipping.read");
   if (view === "sessions") return user.permissions.includes("sessions.manage");
+  if (view === "employee-policy") return user.permissions.includes("employee_selection.manage");
   return allowed(user, view);
 }
 
@@ -239,6 +243,7 @@ function workspaceLabel(view: WorkspaceView | null) {
   if (view === "stock") return "สต็อก";
   if (view === "shipping") return "งานจัดส่ง";
   if (view === "sessions") return "เซสชันและนโยบาย";
+  if (view === "employee-policy") return "ตั้งค่าเลือกพนักงาน";
   return view ? labels[view] : "พื้นที่ทำงาน";
 }
 
@@ -956,9 +961,10 @@ export default function Workspace() {
   const showStock = canOpenView(user, "stock");
   const showShipping = canOpenView(user, "shipping");
   const showSessions = canOpenView(user, "sessions");
+  const showEmployeePolicy = canOpenView(user, "employee-policy");
   const showFactoryNav = showExecutive || showPressing || showCategory || showFinishing || showStock || showShipping || canOpenView(user, "raw-clay");
   const recordView = view === "executive" || view === "pressing" || view === "category" || view === "glazing" ||
-    view === "firing" || view === "qc" || view === "stock" || view === "shipping" || view === "raw-clay" || view === "sessions" ? null : view;
+    view === "firing" || view === "qc" || view === "stock" || view === "shipping" || view === "raw-clay" || view === "sessions" || view === "employee-policy" ? null : view;
   const categoryTabs = showCategory ? visibleCategoryTabs(user.permissions) : [];
   const activeCategoryTab = categoryTabs.find((tab) => tab.id === categoryTab)?.id ?? categoryTabs[0]?.id;
   const viewportLocked = Boolean(
@@ -1145,9 +1151,11 @@ export default function Workspace() {
                       ? "ข้อมูลอ้างอิงสำหรับการผลิต"
                       : view === "sessions"
                         ? "ตรวจสอบอุปกรณ์ที่กำลังใช้งานและตั้งค่านโยบายอายุเซสชัน"
-                        : view
-                          ? subtitles[view]
-                          : "บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าถึงเมนู กรุณาติดต่อผู้ดูแลระบบ"}
+                        : view === "employee-policy"
+                          ? "กำหนดตำแหน่งที่งดแสดงในงานหน้างาน และเลือกตำแหน่งที่อนุญาตในแต่ละจุดลงชื่อปฏิบัติงาน"
+                          : view
+                            ? subtitles[view]
+                            : "บัญชีนี้ยังไม่ได้รับสิทธิ์เข้าถึงเมนู กรุณาติดต่อผู้ดูแลระบบ"}
                 </p>}
               </div>
               {recordView && (
@@ -1274,6 +1282,9 @@ export default function Workspace() {
                   writeUrlWorkspaceLocation("raw-clay", next, "replace");
                 }}
               />
+            )}
+            {view === "employee-policy" && showEmployeePolicy && (
+              <EmployeeSelectionPolicyPanel api={api} />
             )}
             {view === "sessions" && showSessions && (
               <SessionsPanel

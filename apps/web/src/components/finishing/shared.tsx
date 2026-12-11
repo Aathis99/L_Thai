@@ -4,6 +4,7 @@ import { finishingTileName, type FinishingProduct, type FinishingTile } from "..
 import { bangkokDate, formInteger, formText } from "../../lib/pressing";
 import type { Api, SessionUser } from "../../lib/types";
 import type { PressingWorker } from "../../lib/pressing";
+import type { SlotRuleSummary } from "../../lib/employee-selection";
 import { InlineAlert } from "../alert/inline-alert";
 import { useAlert } from "../alert/provider";
 import { Field } from "../fields";
@@ -61,7 +62,7 @@ type Qc = { id: number; round_id: number; sorted_on: string; good_pieces: number
   allocations: { id: number; order_id: number; pieces: number; voided_at: string | null }[] };
 export type Data = {
   types: FinishingTile[]; orders: Order[]; issues: Issue[]; glazing: Batch[]; rounds: Round[]; sources: Source[];
-  qc: Qc[]; workers: PressingWorker[];
+  qc: Qc[]; workers: PressingWorker[]; workerRule?: SlotRuleSummary | null;
 };
 type Editor = Pick<ComponentProps<typeof FormDialog>, "title" | "path" | "build" | "children" | "intent">;
 type Common = "types" | "orders";
@@ -106,9 +107,13 @@ export default function FinishingPage<K extends keyof Data>({ api, user, resourc
     setError("");
     try {
       const keys = ["types", "orders", ...resources] as const;
-      const lists = await Promise.all(keys.map(async key =>
-        [key, (await api<{ items: Data[typeof key] }>(`/finishing/${key}`)).items]));
-      if (latest.current === version) setData(Object.fromEntries(lists) as Pick<Data, K | Common>);
+      let workerRule: SlotRuleSummary | null = null;
+      const lists = await Promise.all(keys.map(async key => {
+        const res = await api<{ items: Data[typeof key]; rule?: SlotRuleSummary }>(`/finishing/${key}`);
+        if (key === "workers" && res.rule) workerRule = res.rule;
+        return [key, res.items];
+      }));
+      if (latest.current === version) setData({ ...Object.fromEntries(lists), workerRule } as Pick<Data, K | Common> & { workerRule?: SlotRuleSummary | null });
     } catch (cause) {
       if (latest.current === version) setError(cause instanceof Error ? cause.message : "โหลดข้อมูลงานผลิตไม่สำเร็จ");
     }

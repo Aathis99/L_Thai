@@ -1,13 +1,15 @@
+import type { SelectableEmployee, SlotRuleSummary } from './employee-selection';
 export type ClayKind='receipt'|'issue'|'adjustment';
 export type ClayPile={clayTypeId:number;clayColorId:number|null;supplierId:number|null};
 export type ClayAllocation={supplierId:number;countedKg:string};
 export type ClayData={clayTypeId:number;clayColorId:number|null;clayTypeName?:string;clayColorName?:string;occurredAt:string;employeeId:number;employeeName?:string;notes:string;supplierId?:number;supplier?:string;openingAllocations?:ClayAllocation[];billNumber?:string;documentDate?:string;tradeName?:string;netKg?:string;weighInAt?:string|null;weighOutAt?:string|null;tareKg?:string|null;grossKg?:string|null;plateIn?:string;plateOut?:string;missingNote?:string;quantityKg?:string;countedKg?:string;reason?:string};
-export type ClayDocument={id:number;number:string;kind:ClayKind;status:'draft'|'confirmed'|'cancelled';version:number;data:ClayData;imageIds:number[];createdAt:string;updatedAt:string;actor:string;createdBy?:string;confirmedBy?:string};
+export type ClayMillingLink={batchId:number;batchNumber:string;batchStatus:'draft'|'confirmed'};
+export type ClayDocument={id:number;number:string;kind:ClayKind;status:'draft'|'confirmed'|'cancelled';version:number;data:ClayData;imageIds:number[];createdAt:string;updatedAt:string;actor:string;createdBy?:string;confirmedBy?:string;millingLink?:ClayMillingLink|null};
 export type ClayStock=ClayPile&{receivedKg:string;issuedKg:string;adjustmentKg:string;balanceKg:string;openingKg:string};
 export type ClayMovement=ClayPile&{documentId:number;beforeKg:string;deltaKg:string;afterKg:string};
 export type ClayRevision={version:number;document:ClayDocument;actor:string;at:string;reason:string;movements:ClayMovement[]};
 export type ClaySupplier={id:number;name:string;accepting:boolean;mergedInto:number|null;version:number};
-export type ClayState={revision:number;suppliers:ClaySupplier[];documents:ClayDocument[];total:number;page:number;pageSize:number;totalPages?:number;counts?:{total:number;draft:number;confirmed:number;cancelled:number};stock:ClayStock[];summary:ClayStock[];clay_types:{id:number;code:string;name:string;active:boolean}[];clay_colors:{id:number;code:string;name:string;active:boolean}[];employees:{id:number;name:string;active:boolean}[]};
+export type ClayState={revision:number;suppliers:ClaySupplier[];documents:ClayDocument[];total:number;page:number;pageSize:number;totalPages?:number;counts?:{total:number;draft:number;confirmed:number;cancelled:number};stock:ClayStock[];summary:ClayStock[];clay_types:{id:number;code:string;name:string;active:boolean}[];clay_colors:{id:number;code:string;name:string;active:boolean}[];employees:{id:number;code?:string;name:string;department?:string;position_name?:string;active:boolean}[];selectableEmployees?:{receipt:SelectableEmployee[];issue:SelectableEmployee[];adjustment:SelectableEmployee[]};slotRules?:{receipt:SlotRuleSummary;issue:SlotRuleSummary;adjustment:SlotRuleSummary}};
 export type ClayImage={id:number}|{data:string;contentType:string};
 export type ClayCommand={action:'save'|'confirm'|'correct'|'cancel';payload:{id?:number;kind?:ClayKind;data?:ClayData;images?:ClayImage[];reason?:string}};
 export type ClayCorrectionPreview={revision:number;before:ClayStock[];after:ClayStock[];movements:ClayMovement[]};

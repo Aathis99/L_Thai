@@ -248,7 +248,7 @@ export default function ShippingPanel({
             <label className="search shipping-search">
               <input
                 type="search"
-                placeholder="ค้นเลขใบโอน, JOB NO, ลูกค้า, ขนส่ง, หรือเลขบิลขาย…"
+                placeholder="ค้นเลขใบโอน, JOB NO, ลูกค้า, ผู้ลงชื่อ, ขนส่ง, หรือเลขบิลขาย…"
                 value={search}
                 onChange={(e) => setFilterState((prev) => ({ ...prev, search: e.target.value, page: 1 }))}
               />

@@ -4,6 +4,8 @@ import {InlineAlert} from '../alert/inline-alert';
 import {scrollFormToAlert,useAlert} from '../alert/provider';
 import {Field} from '../fields';
 import {Choice,Modal} from '../pressing/shared';
+import {EmployeePicker} from '../ui/employee-picker';
+import {normalizeEmployeeOption} from '../../lib/employee-selection';
 import {clayWeightPreview,displayClayWeight,localClayTime,nowClayTime,readClayForm,validatePhotos,kindLabels,type ClayKind,type ClayState,type ClayDocument,type ClayCommand,type ClayCorrectionPreview,type ClayImage,type ClayPile,type ClayStock} from '../../lib/raw-clay';
 import {clayName,CorrectionPreview,StockPreviewStatus,supplierName,supplierStatus} from './stock';
 
@@ -57,8 +59,10 @@ export default function ClayForm({retryPending=false,conflict=false,reconciliati
  const reviewed=review?.result.revision===revision&&!conflict?review:null;
  const invalidateReview=()=>setReview(null);
  const colored=state.clay_types.find(t=>t.id===Number(typeId))?.code==='COLORED';
- const choices=state.employees.filter(e=>e.active||e.id===data?.employeeId);
- if(data?.employeeId&&!choices.some(e=>e.id===data.employeeId))choices.push({id:data.employeeId,name:data.employeeName??`#${data.employeeId}`,active:false});
+ const slotEmployees=state.selectableEmployees?.[kind]??state.employees.filter(e=>e.active).map(e=>normalizeEmployeeOption(e));
+ const slotRule=state.slotRules?.[kind]??null;
+ const existingEmpMeta=data?.employeeId?state.employees.find(e=>e.id===data.employeeId):undefined;
+ const [employeeId,setEmployeeId]=useState<number|null>(data?.employeeId??null);
  const supplierId=supplierSelection.added!==addedSupplierId?String(addedSupplierId??''):supplierSelection.value;
  const suppliers=state.suppliers.filter(s=>{
   if(s.mergedInto)return correcting;
@@ -129,9 +133,29 @@ export default function ClayForm({retryPending=false,conflict=false,reconciliati
        <Choice name="clayTypeId" label="ประเภทดิน" value={typeId} onChange={value=>{setTypeId(value);setColorId('');}} options={state.clay_types.filter(t=>t.active||t.id===data?.clayTypeId).map(t=>({value:t.id,label:t.name}))}/>
        {colored&&<Choice name="clayColorId" label="สีดิน" value={colorId} onChange={setColorId} options={state.clay_colors.filter(c=>c.active||c.id===data?.clayColorId).map(c=>({value:c.id,label:c.name}))}/>}
        <Choice name="supplierId" label="ผู้ขาย" value={supplierId} onChange={value=>{setSupplierSelection({value,added:addedSupplierId});setLocalError('');}} options={supplierOptions}/>
-       <Choice name="employeeId" label={kind==='receipt'?'ผู้รับดินจริง':kind==='issue'?'ผู้เบิกจริง':'ผู้ตรวจนับจริง'} defaultValue={data?.employeeId} options={choices.map(e=>({value:e.id,label:e.name+(e.active?'':' (ข้อมูลเดิม)')}))}/>
+       <EmployeePicker
+        name="employeeId"
+        label={kind==='receipt'?'ผู้รับดินจริง':kind==='issue'?'ผู้เบิกจริง':'ผู้ตรวจนับจริง'}
+        options={slotEmployees}
+        rule={slotRule}
+        value={employeeId}
+        onChange={nextId=>{setEmployeeId(nextId);invalidateReview();}}
+        emptyLabel="กรุณาเลือกพนักงาน"
+        allowClear={!correcting}
+        historicalFallback={data?.employeeId?{name:data.employeeName??existingEmpMeta?.name,code:existingEmpMeta?.code,position_name:existingEmpMeta?.position_name}:undefined}
+       />
       </div>}
-      {split&&<Choice name="employeeId" label="ผู้ตรวจนับจริง" defaultValue={data?.employeeId} options={choices.map(e=>({value:e.id,label:e.name+(e.active?'':' (ข้อมูลเดิม)')}))}/>}
+      {split&&<EmployeePicker
+       name="employeeId"
+       label="ผู้ตรวจนับจริง"
+       options={slotEmployees}
+       rule={slotRule}
+       value={employeeId}
+       onChange={nextId=>{setEmployeeId(nextId);invalidateReview();}}
+       emptyLabel="กรุณาเลือกพนักงาน"
+       allowClear={false}
+       historicalFallback={data?.employeeId?{name:data.employeeName??existingEmpMeta?.name,code:existingEmpMeta?.code,position_name:existingEmpMeta?.position_name}:undefined}
+      />}
       {supplierBlocked&&<InlineAlert tone="warning" title="ผู้ขายเดิมใช้กับรายการนี้ไม่ได้" detail="กรุณาเลือกผู้ขายที่ใช้กับรายการนี้ได้" />}
       {correcting&&suppliers.some(s=>s.mergedInto)&&<p className="helper">เลือกต้นทางที่ถูกรวมได้สำหรับการแก้เอกสารก่อนจุดรวม และต้องระบุเหตุผลการแก้ไข</p>}
       {!split&&kind==='receipt'&&onAddSupplier&&<div className="pressing-actions"><button type="button" className="button secondary" disabled={conflict} onClick={onAddSupplier}>เพิ่มผู้ขาย</button></div>}

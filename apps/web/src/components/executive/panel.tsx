@@ -242,7 +242,7 @@ export default function ExecutivePanel({
               </span>
             </div>
             <p className="exec-subtitle">
-              สรุปปริมาณงานผลิต 7 ขั้นตอน (ยกมา · ได้มา · หักเสีย · ส่งต่อ · คงเหลือ) พร้อมกราฟแนวโน้มและสัดส่วนจากข้อมูลหน้างานจริง
+              สรุปปริมาณงานผลิต 8 ขั้นตอน (ยกมา · ได้มา · หักเสีย · ส่งต่อ · คงเหลือ) พร้อมกราฟแนวโน้มและสัดส่วนจากข้อมูลหน้างานจริง
             </p>
           </div>
 
@@ -311,7 +311,7 @@ export default function ExecutivePanel({
                 <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                 <polyline points="9 12 11 14 15 10" />
               </svg>
-              <span>สรุปยอด 7 ขั้นตอน (อ่านอย่างเดียว)</span>
+              <span>สรุปยอด 8 ขั้นตอน (อ่านอย่างเดียว)</span>
             </span>
             <span className="exec-trust-badge">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -339,7 +339,7 @@ export default function ExecutivePanel({
         title="รุ่นทดลอง 1.1 — พร้อมปรับปรุงต่อยอดในอนาคต"
         detail={
           data?.meta.notice ??
-          "ส่วนงานผู้บริหาร (รุ่นทดลอง 1.1) — สรุปปริมาณจากข้อมูลหน้างานจริง ใช้ทดลองใช้งานและปรับปรุงต่อยอดในอนาคต (ยังไม่รวมสต็อกดินโม่แล้วและข้อมูลการเงิน)"
+          "ส่วนงานผู้บริหาร (รุ่นทดลอง 1.1) — สรุปปริมาณจากข้อมูลหน้างานจริงครบ 8 ขั้นตอน ใช้ทดลองใช้งานและปรับปรุงต่อยอดในอนาคต (ยังไม่รวมข้อมูลการเงิน)"
         }
       />
 
@@ -396,7 +396,7 @@ export default function ExecutivePanel({
 
           {loading && !data ? (
             <div className="exec-glass-card exec-loading" role="status" aria-live="polite">
-              กำลังรวบรวมตัวเลขและกราฟจากสายการผลิตทั้ง 7 ขั้นตอน...
+              กำลังรวบรวมตัวเลขและกราฟจากสายการผลิตทั้ง 8 ขั้นตอน...
             </div>
           ) : data ? (
             <div className={loading ? "exec-content loading" : "exec-content"}>
@@ -467,7 +467,9 @@ export default function ExecutivePanel({
                   </div>
                   <strong className="exec-kpi-value">{deliveredKpi?.primary}</strong>
                   <span className="exec-kpi-sub">
-                    ออเดอร์ {formatNumber(data.kpis.finishedDelivered.orderAllocated)} · เบิกสต็อก {formatNumber(data.kpis.finishedDelivered.stockDispatched)}
+                    {(data.kpis.finishedDelivered.shippingDispatched ?? 0) > 0
+                      ? `จัดส่งใบโอน ${formatNumber(data.kpis.finishedDelivered.shippingDispatched ?? 0)} (${formatNumber(data.kpis.finishedDelivered.shippingBoxes ?? 0)} กล่อง) · ออเดอร์ QC ${formatNumber(data.kpis.finishedDelivered.orderAllocated)} · เบิกสต็อกตรง ${formatNumber(data.kpis.finishedDelivered.directStockOut ?? 0)}`
+                      : `ออเดอร์ ${formatNumber(data.kpis.finishedDelivered.orderAllocated)} · เบิกสต็อก ${formatNumber(data.kpis.finishedDelivered.stockDispatched)}`}
                   </span>
                   <MiniSparkline values={sparkSeries.delivered} tone="amber" />
                   <KpiDelta deltaPct={data.kpis.finishedDelivered.deltaPct} />

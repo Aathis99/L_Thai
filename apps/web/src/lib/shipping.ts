@@ -1,3 +1,5 @@
+import type { SelectableEmployee, SlotRuleSummary } from "./employee-selection";
+
 export type PackingMarket = "domestic" | "export";
 export type ShippingStatus = "draft" | "dispatched" | "received" | "voided";
 export type ShippingSourceKind = "order" | "finished_stock" | "manual";
@@ -91,6 +93,18 @@ export interface ShippingOverviewResponse {
   orderQueue: ShippingOrderQueueItem[];
   stockQueue: ShippingStockQueueItem[];
   employees: ShippingEmployeeOption[];
+  selectableEmployees?: {
+    requester: SelectableEmployee[];
+    approver: SelectableEmployee[];
+    lampang_account: SelectableEmployee[];
+    sender: SelectableEmployee[];
+  };
+  slotRules?: {
+    requester: SlotRuleSummary;
+    approver: SlotRuleSummary;
+    lampang_account: SlotRuleSummary;
+    sender: SlotRuleSummary;
+  };
   products: ShippingProductOption[];
   colors: { id: number; name: string }[];
   presets: {

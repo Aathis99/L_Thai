@@ -316,7 +316,16 @@ export default function StockPanel({
           api={api}
           item={moveDialog.item}
           mode={moveDialog.mode}
-          employees={employees}
+          employees={
+            moveDialog.mode === "out"
+              ? (state?.selectableEmployees?.generalRequester ?? employees)
+              : (state?.selectableEmployees?.generalHandler ?? employees)
+          }
+          rule={
+            moveDialog.mode === "out"
+              ? (state?.slotRules?.generalRequester ?? null)
+              : (state?.slotRules?.generalHandler ?? null)
+          }
           onClose={() => setMoveDialog(null)}
           onSaved={handleSaved}
         />
@@ -350,7 +359,8 @@ export default function StockPanel({
           tileTypes={state.tile_types}
           colorOptions={state.color_chart_options}
           tileProducts={state.tile_products}
-          employees={employees}
+          employees={state.selectableEmployees?.finishedHandler ?? employees}
+          rule={state.slotRules?.finishedHandler ?? null}
           onClose={() => setFinishedDialog(null)}
           onSaved={handleSaved}
         />

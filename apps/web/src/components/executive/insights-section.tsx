@@ -22,7 +22,7 @@ export const InsightsSection = memo(function InsightsSection({
                   <div>
                     <span className="exec-stat-label">{item.label}</span>
                     <span className="exec-stat-sub">
-                      ฐานคัด/ชุบ {formatNumber(item.basePieces)} แผ่น
+                      {item.stageKey === "bisque_waste" ? "ฐานออกเตาบรีส" : "ฐานคัด/ชุบ"} {formatNumber(item.basePieces)} แผ่น
                     </span>
                   </div>
                   <div className="exec-stat-right">

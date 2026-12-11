@@ -26,4 +26,21 @@ export async function migrateRawClay(db:Db):Promise<void>{await db.query(`
  CREATE TABLE IF NOT EXISTS raw_clay_opening_allocations(
   document_id integer PRIMARY KEY REFERENCES raw_clay_documents(id), allocations jsonb NOT NULL,
   source_hash text NOT NULL, actor text NOT NULL, at timestamptz NOT NULL DEFAULT now(), revision integer NOT NULL);
+ CREATE TABLE IF NOT EXISTS milling_documents(id serial PRIMARY KEY, document jsonb NOT NULL);
+ CREATE TABLE IF NOT EXISTS milling_revisions(
+  id serial PRIMARY KEY, document_id integer NOT NULL REFERENCES milling_documents(id),
+  version integer NOT NULL, document jsonb NOT NULL, actor text NOT NULL, reason text NOT NULL,
+  at timestamptz NOT NULL DEFAULT now(), movements jsonb NOT NULL, UNIQUE(document_id, version));
+ CREATE INDEX IF NOT EXISTS milling_revisions_doc_idx ON milling_revisions(document_id, version);
+ CREATE INDEX IF NOT EXISTS milling_revisions_movements_gin ON milling_revisions USING GIN (movements jsonb_path_ops);
+ CREATE TABLE IF NOT EXISTS milling_batch_sources(
+  milling_doc_id integer NOT NULL REFERENCES milling_documents(id) ON DELETE CASCADE,
+  raw_issue_doc_id integer NOT NULL REFERENCES raw_clay_documents(id),
+  status text NOT NULL CHECK(status IN ('draft','confirmed','cancelled')),
+  PRIMARY KEY(milling_doc_id, raw_issue_doc_id));
+ CREATE UNIQUE INDEX IF NOT EXISTS milling_batch_sources_open_uidx
+  ON milling_batch_sources(raw_issue_doc_id) WHERE status <> 'cancelled';
+ CREATE TABLE IF NOT EXISTS milling_requests(
+  request_id uuid PRIMARY KEY, actor_id integer NOT NULL REFERENCES users(id),
+  fingerprint text NOT NULL, response jsonb NOT NULL);
  `);}

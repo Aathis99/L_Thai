@@ -11,6 +11,7 @@ import {assertFinishedStockNonNegative} from '../stock/finished.js';
 import {assertShippingOrderBalances} from '../shipping/guards.js';
 import {documentCandidates,documentReport,historicalQcGroup,synchronizeDocuments,transitionDocument} from '../qc-documents/model.js';
 import {formatEmployeeName} from '../employee-names.js';
+import {listSelectableEmployeesForSlot,validateEmployeesForSlot} from '../employee-selection/service.js';
 import type {QcWorker} from '../qc-documents/types.js';
 
 type Recorder={id:number;username:string};
@@ -32,9 +33,15 @@ function sanitizeCommandForAudit(c:Command):Command{
  };
 }
 
-async function qcWorkers(db:Db):Promise<QcWorker[]>{
- const rows=await all(db,'SELECT id,code,prefix,first_name,last_name,active FROM employees WHERE archived=0 ORDER BY code');
- return rows.map(row=>({id:row.id,code:row.code,name:formatEmployeeName(row),active:!!row.active}));
+async function qcWorkersWithRule(db:Db){
+ const {employees,rule}=await listSelectableEmployeesForSlot(db,'qc.sorter');
+ const workers:QcWorker[]=employees.map(emp=>({
+  id:emp.id,
+  code:emp.code,
+  name:emp.name,
+  active:emp.active,
+ }));
+ return {workers,rule};
 }
 
 async function catalog(db:Db):Promise<LiveItem[]>{
@@ -172,7 +179,7 @@ async function readLocked(db:Db,options?:{view?:string}){
   : await all(db,`SELECT id,revision,actor,recorded_at,payload->'command' command,coalesce(changes,'[]'::jsonb) changes FROM kiln_workflow_events ORDER BY id DESC LIMIT 100`);
  const mesh=await meshState(db);
  const meshAllocated=await one(db,`SELECT coalesce(sum(a.pieces),0)::integer pieces FROM kiln_workflow_allocations a JOIN pressing_orders o ON o.id=a.order_id WHERE o.requires_mesh AND a.destination='order'`);
- const workers=await qcWorkers(db);
+ const {workers,rule:qcWorkerRule}=await qcWorkersWithRule(db);
  const summary=summarize(state);
  const meshOrders=new Set(mesh.orders.map(o=>o.id));
  const completedWorkflow=mesh.entries.filter(e=>!e.voided_at&&meshOrders.has(e.order_id)).flatMap(e=>e.lines).filter(l=>l.key.startsWith('workflow:')).reduce((n,l)=>n+l.pieces,0);
@@ -206,11 +213,11 @@ async function readLocked(db:Db,options?:{view?:string}){
    qcDocuments:[],
   };
   return {revision,catalogVersion:catVer,state:slimState,summary,sources:activeSources,copiedItems:[] as Item[],
-   qcWorkers:workers,qcCandidates:candidates,qcReports:{} as Record<number,ReturnType<typeof documentReport>>,
+   qcWorkers:workers,qcWorkerRule,qcCandidates:candidates,qcReports:{} as Record<number,ReturnType<typeof documentReport>>,
    history:[] as any[],qcKpi,orderAllocatedMap};
  }
  return {revision,catalogVersion:catVer,state,summary,sources:allSources,copiedItems:[] as Item[],
-  qcWorkers:workers,qcCandidates:candidates,qcReports:Object.fromEntries((state.qcDocuments??[]).map(doc=>[doc.id,documentReport(state,doc,idx)])),
+  qcWorkers:workers,qcWorkerRule,qcCandidates:candidates,qcReports:Object.fromEntries((state.qcDocuments??[]).map(doc=>[doc.id,documentReport(state,doc,idx)])),
   history:events.map((event:any)=>({...event,changes:Array.isArray(event.changes)?event.changes:[]})),qcKpi,orderAllocatedMap};
 }
 export function readWorkflow(db:Db,options?:{view?:string}):ReturnType<typeof readLocked>{
@@ -274,7 +281,12 @@ export async function listQcDocuments(db:Db,q:Record<string,any>){
   if(from&&d<from)return false;
   if(to&&d>to)return false;
   if(search){
-   const hay=[doc.number,kName,...doc.loads.map(l=>`${l.reference} ${l.name} ${l.clay} ${l.color}`)].join(' ').toLowerCase();
+   const hay=[
+    doc.number,
+    kName,
+    ...doc.loads.map(l=>`${l.reference} ${l.name} ${l.clay} ${l.color}`),
+    ...doc.entries.flatMap(e=>e.workers.map(w=>`${w.code} ${w.name}`)),
+   ].join(' ').toLowerCase();
    if(!hay.includes(search))return false;
   }
   return true;
@@ -479,8 +491,26 @@ export async function saveWorkflow(db:Db,body:any,actor:Recorder){
   rawImages=c.images;
  }
  const commandForTransition=c.op==='unload-summary'?{...effective,images:undefined}:effective;
+ let qcWorkerList:QcWorker[]=[];
+ if(c.op.startsWith('qc-')){
+  const qcDoc=(before.qcDocuments??[]).find(d=>d.id===c.documentId);
+  const previousEntry=qcDoc?.entries.find(e=>e.id===c.entryId);
+  if(c.op==='qc-draft-save'||c.op==='qc-document-correct'){
+   const requestedIds=Array.isArray(c.workerIds)?c.workerIds.filter((id:unknown):id is number=>typeof id==='number'&&Number.isSafeInteger(id)):[];
+   if(requestedIds.length>0){
+    const prevIds=previousEntry?previousEntry.workers.map(w=>w.id):[];
+    await validateEmployeesForSlot(db,'qc.sorter',requestedIds,'ผู้คัดจริง',{allowExistingIds:prevIds});
+   }
+  }else if(c.op==='qc-draft-confirm'&&previousEntry){
+   const prevIds=previousEntry.workers.map(w=>w.id);
+   if(prevIds.length>0){
+    await validateEmployeesForSlot(db,'qc.sorter',prevIds,'ผู้คัดจริง');
+   }
+  }
+  qcWorkerList=(await qcWorkersWithRule(db)).workers;
+ }
  let state=c.op.startsWith('qc-')
-  ?transitionDocument(before,c,{now,actor:actor.username,workers:await qcWorkers(db)})
+  ?transitionDocument(before,c,{now,actor:actor.username,workers:qcWorkerList})
   :transition(before,commandForTransition,{actor:actor.username,now,imageIds:[]});
  if(c.op==='unload-summary'&&rawImages.length>0){
   const round=state.rounds.find(r=>r.id===c.roundId)!;

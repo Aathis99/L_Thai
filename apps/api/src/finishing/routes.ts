@@ -1,6 +1,7 @@
 import type { Request, Response } from 'express';
 import { all, audit } from '../database.js';
-import { integer, listWorkers, prepareLegacyOrder } from '../pressing/catalog.js';
+import { integer, prepareLegacyOrder } from '../pressing/catalog.js';
+import { listSelectableEmployeesForSlot } from '../employee-selection/service.js';
 import { fail } from '../auth.js';
 import type { PressingAccess } from '../pressing/routes.js';
 import { correctLoad, createRound, finishRound, listRanges, listRounds, listSources, loadRound, setRange } from './firing.js';
@@ -18,7 +19,7 @@ const reads = {
   clays: (db:PressingAccess['db'])=>all(db,'SELECT id,code,name,active FROM clay_types ORDER BY id'),
   qc: listQc,
   stock: listReceipts,
-  workers: listWorkers,
+  workers: async (db: PressingAccess['db']) => (await listSelectableEmployeesForSlot(db, 'glazing.worker')).employees,
   colors: (db: PressingAccess['db']) => all(db, `SELECT id,name FROM (
     SELECT id,name,display_order FROM color_chart_entries UNION ALL
     SELECT color_id,min(color_name),NULL FROM pressing_orders o WHERE color_id IS NOT NULL
@@ -76,6 +77,11 @@ export async function handleFinishingRoute(req: Request, res: Response, access: 
     }
     if (resource === 'glazing' && (req.query.page !== undefined || req.query.pageSize !== undefined || req.query.from !== undefined || req.query.to !== undefined || req.query.q !== undefined)) {
       res.json(await listGlazingPaged(access.db, req.query));
+      return true;
+    }
+    if (resource === 'workers') {
+      const { employees, rule } = await listSelectableEmployeesForSlot(access.db, 'glazing.worker');
+      res.json({ items: employees, rule });
       return true;
     }
     res.json({ items: await reads[resource as keyof typeof reads](access.db) });

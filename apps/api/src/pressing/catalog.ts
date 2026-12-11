@@ -1,5 +1,6 @@
 import { ApiError, fail, text } from '../auth.js';
 import { all, one, type Db } from '../database.js';
+import { listSelectableEmployeesForSlot } from '../employee-selection/service.js';
 import {resolveOrderTypeId,snapshotOrder,validateProductOrder} from '../tile-catalog/catalog.js';
 import {resolveClayIdentity} from '../clay-registry/identity.js';
 
@@ -671,6 +672,11 @@ export async function removeOrder(db: Db, id: number): Promise<string> {
     ...(order.customer_reference ? [`ออเดอร์ ${order.customer_reference}`] : [])].join(' · ');
 }
 
-export function listWorkers(db: Db) {
-  return all(db, 'SELECT id,code,prefix,first_name,last_name FROM employees WHERE active=1 AND archived=0 ORDER BY code,id');
+export async function listWorkers(db: Db) {
+  const { employees } = await listSelectableEmployeesForSlot(db, 'pressing.worker');
+  return employees;
+}
+
+export function listWorkersWithRule(db: Db) {
+  return listSelectableEmployeesForSlot(db, 'pressing.worker');
 }

@@ -5,6 +5,7 @@ import { listReceipts } from '../finishing/qc.js';
 import { integer } from '../pressing/catalog.js';
 import { listStock as listPressingStock } from '../pressing/stock.js';
 import { listFinishedBalances, listFinishedMovements } from './finished.js';
+import { listSelectableEmployeesBySlots, validateEmployeeForSlot } from '../employee-selection/service.js';
 import { dbNumericToMillis, millisToNumber, millisToNumericString, parseMillis } from './numbers.js';
 
 type Body = Record<string, unknown>;
@@ -58,6 +59,7 @@ async function generateNextItemCode(db: Db, categoryId: number, categoryCode: st
 
 async function resolveEmployeeAndDepartment(
   db: Db,
+  movementType: 'in' | 'out' | 'adjust',
   employeeIdInput: unknown,
   departmentInput: unknown,
 ): Promise<{ employeeId: number | null; department: string }> {
@@ -65,12 +67,17 @@ async function resolveEmployeeAndDepartment(
   if (employeeIdInput === undefined || employeeIdInput === null || employeeIdInput === '') {
     return { employeeId: null, department: customDepartment };
   }
-  const employeeId = integer(employeeIdInput, 'พนักงาน');
-  const employee = await one(db, 'SELECT id, department, active, archived FROM employees WHERE id = $1', [employeeId]);
-  if (!employee || employee.archived) fail('ไม่พบพนักงานที่เลือก');
+  const slotKey = movementType === 'out' ? 'stock.general.requester' : 'stock.general.handler';
+  const label =
+    movementType === 'out'
+      ? 'ผู้ขอเบิก'
+      : movementType === 'in'
+        ? 'ผู้นำเข้า / ผู้รับของ'
+        : 'ผู้ตรวจนับ';
+  const employee = await validateEmployeeForSlot(db, slotKey, employeeIdInput, label, { required: false });
   return {
-    employeeId,
-    department: customDepartment || String(employee.department ?? ''),
+    employeeId: employee ? employee.id : null,
+    department: customDepartment || String(employee?.department ?? ''),
   };
 }
 
@@ -237,7 +244,7 @@ export async function recordStockMovement(
   const occurredAt = parseOccurredAt(body.occurred_at);
   const reference = text(body.reference, 'อ้างอิง/วัตถุประสงค์', false, 160);
   const note = text(body.note, 'หมายเหตุ', movementType === 'adjust', 500);
-  const { employeeId, department } = await resolveEmployeeAndDepartment(db, body.employee_id, body.department);
+  const { employeeId, department } = await resolveEmployeeAndDepartment(db, movementType, body.employee_id, body.department);
 
   let deltaMillis: number;
   if (movementType === 'in') {
@@ -476,13 +483,11 @@ export async function readStockState(
        LEFT JOIN stock_item_images img ON img.item_id = i.id
        ORDER BY i.active DESC, i.name ASC, i.id ASC`,
     ),
-    all(
-      db,
-      `SELECT id, code, prefix, first_name, last_name, department
-       FROM employees
-       WHERE active = 1 AND archived = 0
-       ORDER BY code, id`,
-    ),
+    listSelectableEmployeesBySlots(db, [
+      'stock.general.requester',
+      'stock.general.handler',
+      'stock.finished.handler',
+    ]),
     listGeneralMovements(db, 100),
     one(
       db,
@@ -517,7 +522,24 @@ export async function readStockState(
   const result: Record<string, unknown> = {
     categories,
     items,
-    employees,
+    employees: employees.union.map(({ id, code, prefix, first_name, last_name, department }) => ({
+      id,
+      code,
+      prefix,
+      first_name,
+      last_name,
+      department,
+    })),
+    selectableEmployees: {
+      generalRequester: employees.bySlot['stock.general.requester'],
+      generalHandler: employees.bySlot['stock.general.handler'],
+      finishedHandler: employees.bySlot['stock.finished.handler'],
+    },
+    slotRules: {
+      generalRequester: employees.rules['stock.general.requester'],
+      generalHandler: employees.rules['stock.general.handler'],
+      finishedHandler: employees.rules['stock.finished.handler'],
+    },
     movements,
     summary,
     finished_balances,
@@ -576,7 +598,7 @@ export async function searchStockMovements(db: Db, query: Record<string, unknown
   if (search) {
     gVals.push(`%${search}%`);
     const p = `$${gVals.length}`;
-    gWhere.push(`(lower(i.code) LIKE ${p} OR lower(i.name) LIKE ${p} OR lower(c.name) LIKE ${p} OR lower(m.department) LIKE ${p} OR lower(m.reference) LIKE ${p} OR lower(m.note) LIKE ${p} OR lower(u.username) LIKE ${p} OR lower(coalesce(e.first_name,'') || ' ' || coalesce(e.last_name,'')) LIKE ${p})`);
+    gWhere.push(`(lower(i.code) LIKE ${p} OR lower(i.name) LIKE ${p} OR lower(c.name) LIKE ${p} OR lower(m.department) LIKE ${p} OR lower(m.reference) LIKE ${p} OR lower(m.note) LIKE ${p} OR lower(u.username) LIKE ${p} OR lower(coalesce(e.code,'')) LIKE ${p} OR lower(concat_ws(' ', nullif(e.prefix,''), e.first_name, nullif(e.last_name,''))) LIKE ${p} OR lower(coalesce(e.first_name,'') || ' ' || coalesce(e.last_name,'')) LIKE ${p})`);
   }
   const gWhereSql = gWhere.length ? `WHERE ${gWhere.join(' AND ')}` : '';
 
@@ -590,7 +612,7 @@ export async function searchStockMovements(db: Db, query: Record<string, unknown
   if (search) {
     fVals.push(`%${search}%`);
     const p = `$${fVals.length}`;
-    fWhere.push(`(lower(coalesce(p.product_code,'')) LIKE ${p} OR lower(coalesce(p.name,'')) LIKE ${p} OR lower(coalesce(t.name,'')) LIKE ${p} OR lower(m.clay) LIKE ${p} OR lower(coalesce(m.color_name,'')) LIKE ${p} OR lower(m.department) LIKE ${p} OR lower(m.reference) LIKE ${p} OR lower(m.note) LIKE ${p} OR lower(u.username) LIKE ${p})`);
+    fWhere.push(`(lower(coalesce(p.product_code,'')) LIKE ${p} OR lower(coalesce(p.name,'')) LIKE ${p} OR lower(coalesce(t.name,'')) LIKE ${p} OR lower(m.clay) LIKE ${p} OR lower(coalesce(m.color_name,'')) LIKE ${p} OR lower(m.department) LIKE ${p} OR lower(m.reference) LIKE ${p} OR lower(m.note) LIKE ${p} OR lower(u.username) LIKE ${p} OR lower(coalesce(e.code,'')) LIKE ${p} OR lower(concat_ws(' ', nullif(e.prefix,''), e.first_name, nullif(e.last_name,''))) LIKE ${p} OR lower(coalesce(e.first_name,'') || ' ' || coalesce(e.last_name,'')) LIKE ${p})`);
   }
   const fWhereSql = fWhere.length ? `WHERE ${fWhere.join(' AND ')}` : '';
 
@@ -613,6 +635,7 @@ export async function searchStockMovements(db: Db, query: Record<string, unknown
           JOIN pressing_types t ON t.id = m.type_id
           LEFT JOIN tile_products p ON p.id = m.product_id
           JOIN users u ON u.id = m.recorded_by
+          LEFT JOIN employees e ON e.id = m.employee_id
           ${fWhereSql}`, fVals),
     scope === 'finished'
       ? Promise.resolve([])

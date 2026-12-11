@@ -4,6 +4,8 @@ import {fail,text} from '../auth.js';
 import {encodeImage} from './images.js';
 import {replay,validateData,calculateLedger,compareLedgerPosition,kg,pileKey,type Allocation,type Data,type Document,type Kind,type Movement,type Stock} from './model.js';
 import {belongsTo,normalizeName,readLedger,supplierFamily,type LedgerSnapshot} from './supplier-ledger.js';
+import {findActiveMillingBatchForRawIssue,findActiveMillingLinksByRawIssueIds} from './milling-store.js';
+import {listSelectableEmployeesBySlots,validateEmployeeForSlot} from '../employee-selection/service.js';
 
 export async function detail(db:Db,id:number){
  const snapshot=await readLedger(db);
@@ -46,7 +48,8 @@ export async function detail(db:Db,id:number){
  }
  recordOpening();
  const currentMovements=calculateLedger(snapshot.documents,snapshot.merges).movements.filter(m=>m.documentId===id);
-return {revision:snapshot.revision,document:{...doc,createdBy},history:history.map(h=>({...h,document:{...h.document,createdBy},movements:h.movements.map((m:Movement)=>({supplierId:null,...(m as object)}))})),
+ const millingLink=doc.kind==='issue'&&doc.status==='confirmed'?await findActiveMillingBatchForRawIssue(db,id):null;
+ return {revision:snapshot.revision,document:{...doc,createdBy,millingLink},history:history.map(h=>({...h,document:{...h.document,createdBy},movements:h.movements.map((m:Movement)=>({supplierId:null,...(m as object)}))})),
   currentMovement:currentMovements.length===1?currentMovements[0]:null,currentMovements,movementHistory,openingAllocation:opening};
 }
 export async function duplicates(db:Db,q:Record<string,any>){
@@ -78,20 +81,49 @@ export async function state(db:Db,q:Record<string,any>){
  if(q.supplierId&&(!Number.isSafeInteger(supplierId)||supplierId<=0))fail('รหัสผู้ขายไม่ถูกต้อง');
  const bkkDay=(at:string)=>at&&at.endsWith('+07:00')?at.slice(0,10):new Date(Date.parse(at||'1970-01-01')+25_200_000).toISOString().slice(0,10);
  const mergesAtEnd=q.to?snapshot.merges.filter(m=>bkkDay(m.occurredAt)<=q.to):snapshot.merges;
- const filtered=docs.filter(d=>(!q.kind||d.kind===q.kind)&&(!q.status||d.status===q.status)&&(!q.clayTypeId||d.data.clayTypeId===Number(q.clayTypeId))&&(!supplierId||belongsTo(d,supplierId,mergesAtEnd))&&(!search||JSON.stringify(d.data).toLowerCase().includes(search)||d.number.toLowerCase().includes(search))&&(!q.from||String(d.data.occurredAt||'').slice(0,10)>=q.from)&&(!q.to||String(d.data.occurredAt||'').slice(0,10)<=q.to)).reverse();
+ const allEmployeeCodes=search?await all(db,`SELECT id,code,concat_ws(' ',nullif(prefix,''),first_name,nullif(last_name,'')) AS name FROM employees`):[];
+ const empSearchById=new Map<number,string>(allEmployeeCodes.map((e:any)=>[Number(e.id),`${String(e.code||'')} ${String(e.name||'')}`.toLowerCase()]));
+ const filtered=docs.filter(d=>{
+  if(q.kind&&d.kind!==q.kind)return false;
+  if(q.status&&d.status!==q.status)return false;
+  if(q.clayTypeId&&d.data.clayTypeId!==Number(q.clayTypeId))return false;
+  if(supplierId&&!belongsTo(d,supplierId,mergesAtEnd))return false;
+  if(search){
+   const empHay=d.data.employeeId!=null?(empSearchById.get(Number(d.data.employeeId))??''):'';
+   if(!JSON.stringify(d.data).toLowerCase().includes(search)&&!d.number.toLowerCase().includes(search)&&!empHay.includes(search))return false;
+  }
+  if(q.from&&String(d.data.occurredAt||'').slice(0,10)<q.from)return false;
+  if(q.to&&String(d.data.occurredAt||'').slice(0,10)>q.to)return false;
+  return true;
+ }).reverse();
  let draftCount=0,confirmedCount=0,cancelledCount=0;
  for(const d of filtered){if(d.status==='draft')draftCount++;else if(d.status==='confirmed')confirmedCount++;else if(d.status==='cancelled')cancelledCount++;}
  const stockFilter=(s:{supplierId:number|null;clayTypeId:number})=>(!supplierId||s.supplierId===supplierId)&&(!q.clayTypeId||s.clayTypeId===Number(q.clayTypeId));
  const fullStock=replay(docs,undefined,undefined,snapshot.merges).filter(stockFilter);
  const periodSummary=(!q.from&&!q.to)?fullStock:replay(docs,q.from,q.to,snapshot.merges).filter(stockFilter);
- const [clay_types,clay_colors,employees]=await Promise.all([
+ const pageDocs=filtered.slice((page-1)*pageSize,page*pageSize);
+ const issueIdsOnPage=pageDocs.filter(d=>d.kind==='issue'&&d.status==='confirmed').map(d=>d.id);
+ const [clay_types,clay_colors,employees,selectable,millingLinks]=await Promise.all([
   all(db,'SELECT id,code,name,active FROM clay_types ORDER BY id'),
   all(db,'SELECT id,code,name,active FROM clay_colors ORDER BY id'),
-  all(db,`SELECT id,concat_ws(' ',nullif(prefix,''),first_name,nullif(last_name,'')) name,active FROM employees WHERE archived=0 ORDER BY code`),
+  all(db,`SELECT e.id,e.code,concat_ws(' ',nullif(e.prefix,''),e.first_name,nullif(e.last_name,'')) name,e.department,coalesce(p.name,'') position_name,e.active FROM employees e LEFT JOIN positions p ON p.id=e.position_id WHERE e.archived=0 ORDER BY e.code`),
+  listSelectableEmployeesBySlots(db,['raw_clay.receipt','raw_clay.issue','raw_clay.adjustment']),
+  findActiveMillingLinksByRawIssueIds(db,issueIdsOnPage),
  ]);
- return {revision:snapshot.revision,suppliers:snapshot.suppliers,documents:filtered.slice((page-1)*pageSize,page*pageSize),total:filtered.length,page,pageSize,totalPages:Math.max(1,Math.ceil(filtered.length/pageSize)),
+ const documents=pageDocs.map(d=>d.kind==='issue'&&d.status==='confirmed'?{...d,millingLink:millingLinks.get(d.id)??null}:d);
+ return {revision:snapshot.revision,suppliers:snapshot.suppliers,documents,total:filtered.length,page,pageSize,totalPages:Math.max(1,Math.ceil(filtered.length/pageSize)),
   counts:{total:filtered.length,draft:draftCount,confirmed:confirmedCount,cancelled:cancelledCount},
-  stock:fullStock,summary:periodSummary,clay_types,clay_colors,employees};
+  stock:fullStock,summary:periodSummary,clay_types,clay_colors,employees,
+  selectableEmployees:{
+   receipt:selectable.bySlot['raw_clay.receipt'],
+   issue:selectable.bySlot['raw_clay.issue'],
+   adjustment:selectable.bySlot['raw_clay.adjustment'],
+  },
+  slotRules:{
+   receipt:selectable.rules['raw_clay.receipt'],
+   issue:selectable.rules['raw_clay.issue'],
+   adjustment:selectable.rules['raw_clay.adjustment'],
+  }};
 }
 async function prepareDocumentData(db:Db,snapshot:LedgerSnapshot,mode:string,kind:Kind,old:Document|undefined,proposed:Data|undefined):Promise<Data>{
  if(mode==='cancel')return {...old!.data};
@@ -128,8 +160,10 @@ async function prepareDocumentData(db:Db,snapshot:LedgerSnapshot,mode:string,kin
  if(mode==='confirm'||mode==='correct'){
   const clay=await one(db,'SELECT * FROM clay_types WHERE id=$1',[data.clayTypeId]);if(!clay||(!clay.active&&old?.data.clayTypeId!==data.clayTypeId))fail('ประเภทดินไม่พร้อมใช้งาน');
   if(clay.code==='COLORED'){const color=await one(db,'SELECT * FROM clay_colors WHERE id=$1',[data.clayColorId]);if(!color||(!color.active&&old?.data.clayColorId!==data.clayColorId))fail('กรุณาเลือกสีดินที่ใช้งาน');data.clayColorName=old?.status==='confirmed'&&old.data.clayTypeId===data.clayTypeId&&old.data.clayColorId===data.clayColorId?old.data.clayColorName:color.name;}else if(data.clayColorId)fail('ดินประเภทนี้ไม่ใช้สีดิน');
-  const emp=await one(db,`SELECT id,concat_ws(' ',nullif(prefix,''),first_name,nullif(last_name,'')) name,active,archived FROM employees WHERE id=$1`,[data.employeeId]);if(!emp||((!emp.active||emp.archived)&&old?.data.employeeId!==data.employeeId))fail('พนักงานไม่พร้อมใช้งาน');
-  data.employeeName=old?.status==='confirmed'&&old.data.employeeId===data.employeeId?old.data.employeeName:emp.name;data.clayTypeName=old?.status==='confirmed'&&old.data.clayTypeId===data.clayTypeId?old.data.clayTypeName:clay.name;
+  const slotKey=kind==='receipt'?'raw_clay.receipt':kind==='issue'?'raw_clay.issue':'raw_clay.adjustment';
+  const empLabel=kind==='receipt'?'ผู้รับดินจริง':kind==='issue'?'ผู้เบิกเข้าโม่':'ผู้ตรวจนับจริง';
+  const emp=await validateEmployeeForSlot(db,slotKey,data.employeeId,empLabel,{allowExistingId:old?.status==='confirmed'?old.data.employeeId:null,required:true});
+  data.employeeName=old?.status==='confirmed'&&old.data.employeeId===data.employeeId?old.data.employeeName:emp!.name;data.clayTypeName=old?.status==='confirmed'&&old.data.clayTypeId===data.clayTypeId?old.data.clayTypeName:clay.name;
  }
  return data;
 }
@@ -143,6 +177,10 @@ export async function correctionPreview(db:Db,body:any,requireAdjustment:()=>voi
  if(old.kind==='adjustment')requireAdjustment();
  if(body.revision!==snapshot.revision)fail('ข้อมูลเปลี่ยนแล้ว กรุณาโหลดข้อมูลล่าสุด โดยเก็บค่าที่กรอกไว้',409);
  if(old.status!=='confirmed')fail('สถานะเอกสารเปลี่ยนแล้ว',409);
+ if(old.kind==='issue'){
+  const linked=await findActiveMillingBatchForRawIssue(db,old.id);
+  if(linked)fail(`ใบเบิกเข้าโม่นี้ถูกผูกกับรายการบันทึกผลโม่ ${linked.batchNumber} (${linked.batchStatus==='draft'?'ร่าง':'ยืนยันแล้ว'}) แล้ว กรุณาแก้ไขหรือยกเลิกรายการผลโม่ก่อน`,409);
+ }
 
  const data=await prepareDocumentData(db,snapshot,'correct',old.kind,old,body.data);
  const proposed={...old,data};
@@ -186,6 +224,10 @@ export async function action(db:Db,body:any,actor:{id:number;username:string;per
  const mode=body.action;
  if(mode==='confirm'&&(p.data!==undefined||p.images!==undefined)&&!actor.permissions.includes(kind==='adjustment'?'raw_clay.adjust':'raw_clay.record'))fail('คุณไม่มีสิทธิ์แก้ข้อมูลหรือภาพขณะยืนยัน',403);const reason=mode==='correct'||mode==='cancel'?text(p.reason,'เหตุผล',true,2000):'';
  if(mode==='save'&&old&&old.status!=='draft'||mode==='confirm'&&(!old||old.status!=='draft')||mode==='correct'&&old?.status!=='confirmed'||mode==='cancel'&&(!old||old.status==='cancelled'))fail('สถานะเอกสารเปลี่ยนแล้ว',409);
+ if(old&&old.kind==='issue'&&(mode==='correct'||mode==='cancel')){
+  const linked=await findActiveMillingBatchForRawIssue(db,old.id);
+  if(linked)fail(`ใบเบิกเข้าโม่นี้ถูกผูกกับรายการบันทึกผลโม่ ${linked.batchNumber} (${linked.batchStatus==='draft'?'ร่าง':'ยืนยันแล้ว'}) แล้ว กรุณาแก้ไขหรือยกเลิกรายการผลโม่ก่อน`,409);
+ }
  const data=await prepareDocumentData(db,snapshot,mode,kind,old,p.data);
  let imageIds=old?.imageIds||[];if(p.images!==undefined){if(!Array.isArray(p.images)||p.images.length>3)fail('แนบภาพได้ไม่เกิน 3 รูป');imageIds=[];}
  if(kind==='receipt'&&(mode==='confirm'||mode==='correct')&&(p.images??imageIds).length<1)fail('ใบรับที่ยืนยันต้องมีภาพ 1–3 รูป');

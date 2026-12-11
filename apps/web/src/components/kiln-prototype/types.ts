@@ -1,11 +1,12 @@
 import type { Model, Item, Command, Qc } from '../../../../api/src/kiln-prototype/model';
 import type {QcCandidate,QcReport,QcWorker} from '../../../../api/src/qc-documents/types';
+import type {SlotRuleSummary} from '../../lib/employee-selection';
 export type { Model, Item, Command, Qc };
 export const grades = ['A+', 'A-', 'B'] as const;
 export const outcomeNames = { 'A+': 'A+', 'A-': 'A-', B: 'B', waste: 'เสีย', underfired: 'ไม่สุก', touchup: 'แต้ม' };
 export type Source = Item & { sourceId: string; available: number; sourceReady: number; sourceUsed: number; code: string };
 export interface Data {
-  qcWorkers?:QcWorker[];qcCandidates?:QcCandidate[];qcReports?:Record<number,QcReport>;
+  qcWorkers?:QcWorker[];qcWorkerRule?:SlotRuleSummary|null;qcCandidates?:QcCandidate[];qcReports?:Record<number,QcReport>;
   qcKpi?:{pendingCandidates:number;draftDocs:number;pendingAllocations:number;pendingRepairs:number;totalDocs:number;totalCompletedRounds:number};
   orderAllocatedMap?:Record<string,number>;
   catalogVersion?:string;

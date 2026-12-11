@@ -8,7 +8,7 @@ export type PressingTab = "orders" | "production";
 export type GlazingTab = "issues" | "batches";
 export type ShippingTab = "transfers" | "queue";
 export type ExecutiveTab = "quantity" | "finance";
-export type RawClayTab = ClayKind | "stock";
+export type RawClayTab = ClayKind | "stock" | "milling";
 export type QcTabName =
   | "ใบตรวจสอบคุณภาพ (LT-PD-S-01)"
   | "จัดสรรออเดอร์ / รับสต็อก"
@@ -53,7 +53,7 @@ const GLAZING_TABS = new Set<GlazingTab>(["issues", "batches"]);
 const SHIPPING_TABS = new Set<ShippingTab>(["transfers", "queue"]);
 const EXECUTIVE_TABS = new Set<ExecutiveTab>(["quantity", "finance"]);
 const SESSIONS_TABS = new Set<SessionsTab>(["active", "policy"]);
-const RAW_CLAY_TABS = new Set<RawClayTab>(["stock", "receipt", "issue", "adjustment"]);
+const RAW_CLAY_TABS = new Set<RawClayTab>(["stock", "receipt", "issue", "milling", "adjustment"]);
 
 export function encodeKilnTabSlug(tab: KilnTab): string {
   return KILN_TO_SLUG[tab] ?? "overview";

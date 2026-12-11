@@ -1,7 +1,7 @@
 export type ExecutivePreset = "today" | "week" | "month" | "quarter" | "year" | "custom";
 export type CanonicalClay = "แดง" | "ขาว" | "ศิลาแลง" | "สี";
 export type ExecutiveClayFilter = "all" | CanonicalClay;
-export type StageKey = "rawClay" | "pressing" | "glazing" | "kiln" | "qc" | "finishedStock" | "shipping";
+export type StageKey = "rawClay" | "milling" | "pressing" | "glazing" | "kiln" | "qc" | "finishedStock" | "shipping";
 
 export interface Clock24hValue {
   date: string;
@@ -49,6 +49,44 @@ export interface RawClayDrillRow {
   issuedKg: number;
   closingKg: number;
   liveBalanceKg: number;
+}
+
+export interface MillingPileDrillRow {
+  key: string;
+  clay: CanonicalClay;
+  clayColorName: string | null;
+  openingKg: number;
+  rawIssuedInKg: number;
+  batchOutputKg: number;
+  varianceNetKg: number;
+  adjustmentNetKg: number;
+  issuedToPressingKg: number;
+  closingPendingKg: number;
+  closingMilledKg: number;
+  closingTotalKg: number;
+  livePendingKg: number;
+  liveMilledKg: number;
+}
+
+export interface MillingBatchDrillRow {
+  batchId: number;
+  batchNumber: string;
+  occurredAt: string;
+  clay: CanonicalClay;
+  clayColorName: string | null;
+  sourceIssueNumbers: string[];
+  sourceSuppliers: string[];
+  sourceIssuers: string[];
+  millerName: string;
+  inputKg: number;
+  outputKg: number;
+  varianceKg: number;
+  varianceReason: string;
+}
+
+export interface MillingDrilldown {
+  piles: MillingPileDrillRow[];
+  batches: MillingBatchDrillRow[];
 }
 
 export interface PressingDrillRow {
@@ -137,7 +175,7 @@ export interface ShippingDrillRow {
 }
 
 export interface WasteSummaryItem {
-  stageKey: "pressing_in_glazing" | "glazing" | "qc_waste" | "qc_repair";
+  stageKey: "pressing_in_glazing" | "bisque_waste" | "glazing" | "qc_waste" | "qc_repair";
   label: string;
   pieces: number;
   basePieces: number;
@@ -202,6 +240,9 @@ export interface TrendBucket {
   key: string;
   label: string;
   rawClayKg: number;
+  rawClayIssuedKg?: number;
+  milledOutputKg?: number;
+  milledToPressingKg?: number;
   pressedPieces: number;
   qcPassedPieces: number;
   deliveredPieces: number;
@@ -266,9 +307,53 @@ export interface ExecutiveOverviewResponse {
   charts: ExecutiveChartsPayload;
   stages: {
     rawClay: StageMetric<{ adjustmentNetKg: number; receiptDocs: number; issueDocs: number }>;
-    pressing: StageMetric<{ pressedOnly: number; openingAdded: number; toGlazing: number; toKilnBreeze: number; liveResting: number; liveReady: number }>;
-    glazing: StageMetric<{ issuedGross: number; reversed: number; pressingWaste: number; glazingWaste: number; glazedGood: number; waitingGlaze: number; waitingKiln: number; waitingConfirmPieces: number }>;
-    kiln: StageMetric<{ fromGlazing: number; fromBreeze: number; fromRepair: number; breezeWaiting: number; repairWaiting: number; kilnStatus: { idle: number; firing: number; paused: number; disabled: number } }>;
+    milling?: StageMetric<{
+      pendingMillingKg: number;
+      milledReadyKg: number;
+      closingPendingKg: number;
+      closingMilledKg: number;
+      batchInputKg: number;
+      batchOutputKg: number;
+      varianceNetKg: number;
+      adjustmentNetKg: number;
+      batchDocs: number;
+      issueToPressingDocs: number;
+      pendingIssueDocs: number;
+    }>;
+    pressing: StageMetric<{
+      pressedOnly: number;
+      openingAdded: number;
+      toGlazing: number;
+      toKilnBreeze: number;
+      toBisque?: number;
+      toUnglazedKiln?: number;
+      liveResting: number;
+      liveReady: number;
+    }>;
+    glazing: StageMetric<{
+      issuedGross: number;
+      reversed: number;
+      fromPressing?: number;
+      fromBisque?: number;
+      pressingWaste: number;
+      glazingWaste: number;
+      glazedGood: number;
+      waitingGlaze: number;
+      waitingKiln: number;
+      waitingConfirmPieces: number;
+    }>;
+    kiln: StageMetric<{
+      fromGlazing: number;
+      fromBreeze: number;
+      fromBisque?: number;
+      fromUnglazed?: number;
+      fromRepair: number;
+      bisqueGood?: number;
+      bisqueWaste?: number;
+      breezeWaiting: number;
+      repairWaiting: number;
+      kilnStatus: { idle: number; firing: number; paused: number; disabled: number };
+    }>;
     qc: StageMetric<{ passedGood: number; aPlus: number; otherGrades: number; waste: number; underfired: number; touchup: number; toOrder: number; toStock: number; draftPieces: number; passRatePct: number | null; meshCompleted: number; meshWaiting: number }>;
     finishedStock: StageMetric<{ fromQc: number; opening: number; adjustNet: number; dispatched: number }>;
     shipping?: StageMetric<{
@@ -285,6 +370,7 @@ export interface ExecutiveOverviewResponse {
   };
   drilldowns: {
     rawClay: RawClayDrillRow[];
+    milling?: MillingDrilldown;
     pressing: PressingDrillRow[];
     glazing: GlazingDrillRow[];
     kiln: KilnDrillRow[];
@@ -536,16 +622,19 @@ export function buildExecutiveCsv(data: ExecutiveOverviewResponse): string {
   lines.push(csvRow(["ยอดส่งมอบรวม", data.kpis.finishedDelivered.value, `แผ่น (ออเดอร์ ${data.kpis.finishedDelivered.orderAllocated} + เบิกสต็อก ${data.kpis.finishedDelivered.stockDispatched})`, data.kpis.finishedDelivered.prev, data.kpis.finishedDelivered.deltaPct ?? "ใหม่"]));
   lines.push("");
 
-  lines.push(csvRow(["สายพานบัญชีปริมาณ 6 ขั้นตอน", "หน่วย", "ยกมาต้นช่วง", "ได้มา/รับเข้า", "หักเสีย/ปรับยอด", "ส่งต่อขั้นถัดไป", "คงเหลือปลายช่วง", "คงค้างปัจจุบัน", "ได้มาเทียบช่วงก่อน (%)"]));
-  const stageRows: [string, StageMetric][] = [
+  lines.push(csvRow(["สายพานบัญชีปริมาณ 8 ขั้นตอน", "หน่วย", "ยกมาต้นช่วง", "ได้มา/รับเข้า", "หักเสีย/ปรับยอด", "ส่งต่อขั้นถัดไป", "คงเหลือปลายช่วง", "คงค้างปัจจุบัน", "ได้มาเทียบช่วงก่อน (%)"]));
+  const stageRows: [string, StageMetric | undefined][] = [
     ["1. วัตถุดิบดิน", data.stages.rawClay],
-    ["2. งานปั๊ม & สต็อกดินปั๊ม", data.stages.pressing],
-    ["3. งานชุบเคลือบ", data.stages.glazing],
-    ["4. งานเตาเผา", data.stages.kiln],
-    ["5. ตรวจสอบคุณภาพ (QC)", data.stages.qc],
-    ["6. สต็อกสินค้าสำเร็จ", data.stages.finishedStock],
+    ["2. งานโม่ดิน & ดินโม่แล้ว", data.stages.milling],
+    ["3. งานปั๊ม & สต็อกดินปั๊ม", data.stages.pressing],
+    ["4. งานชุบเคลือบ", data.stages.glazing],
+    ["5. งานเตาเผา", data.stages.kiln],
+    ["6. ตรวจสอบคุณภาพ (QC)", data.stages.qc],
+    ["7. สต็อกสินค้าสำเร็จ", data.stages.finishedStock],
+    ["8. งานจัดส่ง", data.stages.shipping],
   ];
   for (const [label, st] of stageRows) {
+    if (!st) continue;
     lines.push(csvRow([
       label,
       st.unit === "kg" ? "กก." : "แผ่น",
@@ -564,6 +653,27 @@ export function buildExecutiveCsv(data: ExecutiveOverviewResponse): string {
     lines.push(csvRow(["รายละเอียดวัตถุดิบดิน", "ประเภทดิน", "ผู้ขาย", "ยกมา (กก.)", "รับเข้า (กก.)", "ปรับยอดสุทธิ (กก.)", "เบิกเข้าโม่ (กก.)", "คงเหลือปลายช่วง (กก.)"]));
     for (const r of data.drilldowns.rawClay) {
       lines.push(csvRow(["วัตถุดิบดิน", r.clay, r.supplierName, r.openingKg, r.receivedKg, r.adjustmentNetKg, r.issuedKg, r.closingKg]));
+    }
+    lines.push("");
+  }
+
+  if ((data.drilldowns.milling?.batches.length ?? 0) > 0) {
+    lines.push(csvRow(["รายละเอียดผลโม่ดินในช่วง", "เลขรอบโม่", "วันเวลาโม่เสร็จ (24 ชม.)", "ประเภทดิน", "ใบเบิกต้นทาง", "ผู้ขาย", "ผู้เบิกเข้าโม่", "ผู้โม่", "เบิกเข้าโม่ (กก.)", "หลังโม่ (กก.)", "ส่วนต่าง (กก.)", "เหตุผลส่วนต่าง"]));
+    for (const b of data.drilldowns.milling!.batches) {
+      lines.push(csvRow([
+        "ผลโม่ดิน",
+        b.batchNumber,
+        formatExecutiveDateTime24h(b.occurredAt),
+        b.clayColorName ? `${b.clay} · ${b.clayColorName}` : b.clay,
+        b.sourceIssueNumbers.join(" / "),
+        b.sourceSuppliers.join(" / "),
+        b.sourceIssuers.join(" / "),
+        b.millerName,
+        b.inputKg,
+        b.outputKg,
+        b.varianceKg,
+        b.varianceReason || "-",
+      ]));
     }
     lines.push("");
   }

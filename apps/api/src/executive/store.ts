@@ -2,6 +2,7 @@ import { fail } from '../auth.js';
 import { all, one, type Db } from '../database.js';
 import { emptyState, normalizeKilnState, type Model } from '../kiln-prototype/model.js';
 import { readLedger } from '../raw-clay/supplier-ledger.js';
+import { readMillingDocuments } from '../raw-clay/milling-store.js';
 import {
   computeExecutiveOverview,
   type ExecutiveClayFilter,
@@ -73,7 +74,9 @@ export async function readExecutiveOverview(
   // Execute all read queries in parallel (zero client/server waterfalls, zero PII columns).
   const [
     rawLedger,
+    millingDocuments,
     clayTypes,
+    clayColors,
     pressingTypes,
     pressingOrders,
     pressingOpeningSources,
@@ -99,7 +102,9 @@ export async function readExecutiveOverview(
     shippingItems,
   ] = await Promise.all([
     readLedger(db),
+    readMillingDocuments(db),
     all(db, 'SELECT id, code, name FROM clay_types ORDER BY id'),
+    all(db, 'SELECT id, code, name FROM clay_colors ORDER BY id'),
     all(
       db,
       `SELECT id, coalesce(nullif(btrim(name), ''), concat_ws('×', width, length)) AS name,
@@ -403,9 +408,11 @@ export async function readExecutiveOverview(
 
   const input: ExecutiveOverviewInput = {
     clayTypes: clayTypes.map((r) => ({ id: Number(r.id), code: String(r.code), name: String(r.name) })),
+    clayColors: clayColors.map((r) => ({ id: Number(r.id), code: String(r.code), name: String(r.name) })),
     suppliers: rawLedger.suppliers.map((s) => ({ id: s.id, name: s.name })),
     rawClayDocuments: rawLedger.documents,
     rawClayMerges: rawLedger.merges,
+    millingDocuments,
     pressingTypes: pressingTypes.map((r) => ({
       id: Number(r.id),
       name: String(r.name ?? ''),
