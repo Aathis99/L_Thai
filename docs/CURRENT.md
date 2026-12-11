@@ -2,6 +2,15 @@
 
 อัปเดต: 11 ธันวาคม 2026
 
+## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ระบบจัดการเลือกพนักงาน 16 จุด (`ตั้งค่าเลือกพนักงาน`, `EmployeePicker`/`EmployeeMultiPicker`, ค้นหาบันทึก 8 โมดูล) และ งานบันทึกโม่ดิน 2 ขั้นตอน (`งานโม่และดินโม่แล้ว`, ภาพรวมผู้บริหาร 8 ขั้นตอน, `GAP-01..03`)
+
+- ผู้ใช้สั่ง commit (`ระบบจัดการเลือกพนักงาน และ งานบันทึกโม่ดิน`), merge `new_feature` เข้า `main`, push ขึ้น `origin`, deploy ขึ้นระบบหลัก `lthai-docker` (`http://127.0.0.1:3001`) และเก็บกวาดชุด QA เรียบร้อยเมื่อ 11 ธันวาคม 2026:
+  - **สำรองฐานหลักสดก่อนขึ้นระบบ:** `data/backups/employee-milling-release-20261211-114702/lthai.dump` (`5,405,794` bytes, SHA-256 `F7CD978E16AA8B2971897F1E0B4B28F5018AA68550A5073C8568E1E00AC58E42`, สำเนาไว้ทั้งใน `D:\LThai-ag-fortest\data\backups\` และ `D:\LThai\data\backups\` นอก Git ร่วมกับชุดสำรองก่อน QA `employee-selection-qa-20261211-100600` และ `milling-qa-20261210-143805`)
+  - **โค้ดและ deploy:** commit บน `new_feature` (`71b6a24`: `ระบบจัดการเลือกพนักงาน และ งานบันทึกโม่ดิน`) → merge แบบ `--no-ff` เข้า `main` (`13b3584`) → push ทั้ง `main` และ `new_feature` พร้อมซิงก์ `new_feature` ตรงกับ `main` → rebuild และ deploy `lthai-docker` (`api`, `web`) จาก `main` บน `D:\LThai` ผ่านและ healthy ครบทั้ง 3 คอนเทนเนอร์ (`pg`, `api`, `web`) พร้อม migration อัตโนมัติสร้างตาราง `milling_*` และ `employee_selection_*`, auto-grant สิทธิ์ `employee_selection.manage` ให้ `ผู้ดูแลระบบ`, และ Seed นโยบาย 16 จุด + งดแสดง `Dev` และ `ผู้บริหาร` (ไม่ restore ฐาน QA ทับ `lthai`)
+  - **ผลตรวจระบบหลักสด:** `GET http://127.0.0.1:3001/` ตอบ `200`, `/api/health` ตอบ `{"ok":true,"database":"postgresql"}`, `/api/employee-selection/policy`, `/api/raw-clay/milling/state`, `/api/executive/overview` ปฏิเสธผู้ไม่เข้าสู่ระบบ `401`; ฐาน `lthai` คงข้อมูลเดิมครบ 100% (`employees=37`, `positions=6`, `products=161`, `qa_users=0`, `milling_docs=0`, `policy_slots=16`, `global_excl=2 [Dev, ผู้บริหาร]`, `admin_emp_sel_perm=true`)
+  - **เก็บกวาดชุด QA เรียบร้อย:** ลบ `lthai-milling-qa-qa-{web,api,pg}-1`, volume `lthai-milling-qa_milling_qa_pgdata`, network `lthai-milling-qa_default`, QA images และโฟลเดอร์ `.qa/milling` เหลือเฉพาะ `lthai-docker` (`3001`/`5434`) เป็น stack เดียวของ LThai
+- **ขั้นถัดไป:** ใช้งานระบบจัดการเลือกพนักงาน (`บุคลากรและระบบ → ตั้งค่าเลือกพนักงาน`, `EmployeePicker`/`EmployeeMultiPicker`, ค้นหาบันทึก 8 โมดูล), `งานโม่และดินโม่แล้ว` และ `ภาพรวมผู้บริหาร` 8 ขั้นตอนได้ทันทีที่ **`http://127.0.0.1:3001`**; งานพัฒนาหรือแก้ไขรอบถัดไปทั้งหมดทำบน branch `new_feature` (ซิงก์ตรงกับ `main` แล้ว) ใน worktree `d:\LThai-ag-fortest`
+
 ## พัฒนาและทดสอบบน Docker QA (`3196`) แล้วบน branch `new_feature` — ระบบตั้งค่านโยบายเลือกพนักงานแบบ 2 ชั้น (`ตั้งค่าเลือกพนักงาน`, 16 จุดลงชื่อ), คอมโพเนนต์กลาง `EmployeePicker` / `EmployeeMultiPicker` และการค้นหาบันทึกตามชื่อ/รหัสพนักงานครบทั้ง 8 โมดูล
 
 - ออกแบบและพัฒนาครบตามข้อยุติ Q1–Q10, [GLOSSARY.md](../GLOSSARY.md) (เพิ่ม 3 คำศัพท์กลาง: `นโยบายเลือกพนักงาน`, `ตำแหน่งที่งดแสดงในงานหน้างาน`, `จุดลงชื่อปฏิบัติงาน`) และ [ADR 0022](adr/0022-employee-selection-policy-and-shared-picker.md) บน branch `new_feature` ใน `d:\LThai-ag-fortest` (ยังไม่แตะ `main` หรือระบบหลัก `lthai-docker` พอร์ต `3001`/`5434`):
