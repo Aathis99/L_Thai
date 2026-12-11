@@ -1,3 +1,5 @@
+import type { SelectableEmployee, SlotRuleSummary } from "./employee-selection";
+
 export type StockTab = "overview" | "finished" | "pressed" | "history" | `category:${number}`;
 
 export type StockStatus = "ok" | "low" | "out" | "inactive";
@@ -36,7 +38,9 @@ export interface StockEmployee {
   prefix: string;
   first_name: string;
   last_name: string;
+  name?: string;
   department: string;
+  position_name?: string;
 }
 
 export interface StockMovement {
@@ -207,6 +211,16 @@ export interface StockState {
   categories?: StockCategory[];
   items?: StockItem[];
   employees?: StockEmployee[];
+  selectableEmployees?: {
+    generalRequester: SelectableEmployee[];
+    generalHandler: SelectableEmployee[];
+    finishedHandler: SelectableEmployee[];
+  };
+  slotRules?: {
+    generalRequester: SlotRuleSummary;
+    generalHandler: SlotRuleSummary;
+    finishedHandler: SlotRuleSummary;
+  };
   movements?: StockMovement[];
   summary?: StockSummaryPayload;
   pressing_summary?: PressingSummaryPayload;

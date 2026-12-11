@@ -5,13 +5,14 @@ import { formatEmployeeName } from '../employee-names.js';
 import { integer } from '../pressing/catalog.js';
 import { getFinishedSkuBalance, listFinishedBalances, recordFinishedMovement } from '../stock/finished.js';
 import { formatBoxDimensions } from '../tile-catalog/boxes.js';
+import { listSelectableEmployeesBySlots, validateEmployeeForSlot } from '../employee-selection/service.js';
+import type { EmployeeSelectionSlotKey } from '../employee-selection/schema.js';
 
 type Body = Record<string, unknown>;
 type Actor = { id: number; username: string };
 
 const BANGKOK_OFFSET_MS = 7 * 60 * 60 * 1000;
 const ALLOWED_CLAYS = new Set(['แดง', 'ขาว', 'ศิลาแลง', 'สี']);
-const EXCLUDED_SIGNATORY_POSITIONS = new Set(['dev', 'ผู้บริหาร']);
 
 const DEFAULT_WAREHOUSES = ['TJ1'];
 const DEFAULT_DESTINATIONS = [
@@ -128,43 +129,26 @@ export async function getNextTransferNo(db: Db, rawPrefix?: unknown, rawTransfer
 }
 
 export async function listSelectableShippingEmployees(db: Db) {
-  const rows = await all(
-    db,
-    `SELECT e.id, e.code, e.prefix, e.first_name, e.last_name, e.department,
-       p.name AS position_name
-     FROM employees e
-     LEFT JOIN positions p ON p.id = e.position_id
-     WHERE e.active = 1
-       AND e.archived = 0
-       AND lower(btrim(coalesce(p.name, ''))) NOT IN ('dev', 'ผู้บริหาร')
-     ORDER BY e.code, e.id`,
-  );
-  return rows.map((row) => ({
-    id: Number(row.id),
-    code: String(row.code ?? ''),
-    name: formatEmployeeName(row),
-    department: String(row.department ?? ''),
-    position_name: row.position_name ? String(row.position_name) : '',
-  }));
+  return listSelectableEmployeesBySlots(db, [
+    'shipping.requester',
+    'shipping.approver',
+    'shipping.lampang_account',
+    'shipping.sender',
+  ]);
 }
 
-async function validateSignatoryEmployee(db: Db, rawId: unknown, label: string, allowExistingId?: number | null): Promise<number | null> {
-  if (rawId === undefined || rawId === null || rawId === '') return null;
-  const id = integer(rawId, label);
-  const row = await one(
-    db,
-    `SELECT e.id, e.active, e.archived, p.name AS position_name
-     FROM employees e
-     LEFT JOIN positions p ON p.id = e.position_id
-     WHERE e.id = $1`,
-    [id],
-  );
-  if (!row || row.archived) fail(`ไม่พบพนักงานสำหรับ${label}`);
-  const posKey = String(row.position_name ?? '').trim().toLowerCase();
-  if (id !== allowExistingId && EXCLUDED_SIGNATORY_POSITIONS.has(posKey)) {
-    fail(`ไม่สามารถเลือกพนักงานตำแหน่ง ${row.position_name} สำหรับ${label}ได้`);
-  }
-  return id;
+async function validateSignatoryEmployee(
+  db: Db,
+  slotKey: EmployeeSelectionSlotKey,
+  rawId: unknown,
+  label: string,
+  allowExistingId?: number | null,
+): Promise<number | null> {
+  const emp = await validateEmployeeForSlot(db, slotKey, rawId, label, {
+    allowExistingId: allowExistingId ?? null,
+    required: false,
+  });
+  return emp ? emp.id : null;
 }
 
 export async function listOrderShippingQueue(db: Db) {
@@ -376,7 +360,19 @@ export async function shippingOverview(db: Db) {
     },
     orderQueue,
     stockQueue,
-    employees,
+    employees: employees.union,
+    selectableEmployees: {
+      requester: employees.bySlot['shipping.requester'],
+      approver: employees.bySlot['shipping.approver'],
+      lampang_account: employees.bySlot['shipping.lampang_account'],
+      sender: employees.bySlot['shipping.sender'],
+    },
+    slotRules: {
+      requester: employees.rules['shipping.requester'],
+      approver: employees.rules['shipping.approver'],
+      lampang_account: employees.rules['shipping.lampang_account'],
+      sender: employees.rules['shipping.sender'],
+    },
     products: products.map((p) => ({
       id: Number(p.id),
       product_code: String(p.product_code),
@@ -426,6 +422,16 @@ export async function listTransfersPaged(db: Db, query: Record<string, any>) {
       OR lower(coalesce(t.carrier_name, '')) LIKE ${p}
       OR lower(coalesce(t.destination_province, '')) LIKE ${p}
       OR lower(coalesce(t.note, '')) LIKE ${p}
+      OR lower(coalesce(t.receiver_name, '')) LIKE ${p}
+      OR lower(coalesce(t.bkk_account_name, '')) LIKE ${p}
+      OR EXISTS (
+        SELECT 1 FROM employees e
+        WHERE e.id IN (t.requester_employee_id, t.approver_employee_id, t.lampang_account_employee_id, t.sender_employee_id)
+          AND (
+            lower(coalesce(e.code, '')) LIKE ${p}
+            OR lower(concat_ws(' ', nullif(e.prefix, ''), e.first_name, nullif(e.last_name, ''))) LIKE ${p}
+          )
+      )
       OR EXISTS (
         SELECT 1 FROM shipping_transfer_items i
         WHERE i.transfer_id = t.id AND (
@@ -838,10 +844,10 @@ export async function createTransfer(db: Db, body: Body, actor: Actor): Promise<
   const shippingCost = parseOptionalMoney(body.shipping_cost, 'ค่าขนส่ง');
   const note = optionalText(body.note, 'หมายเหตุใบโอน', 500);
 
-  const requesterEmpId = await validateSignatoryEmployee(db, body.requester_employee_id, 'ผู้ขอเบิก');
-  const approverEmpId = await validateSignatoryEmployee(db, body.approver_employee_id, 'ผู้อนุมัติ');
-  const lampangAccEmpId = await validateSignatoryEmployee(db, body.lampang_account_employee_id, 'บัญชี-ลำปาง');
-  const senderEmpId = await validateSignatoryEmployee(db, body.sender_employee_id, 'ผู้ส่งของ');
+  const requesterEmpId = await validateSignatoryEmployee(db, 'shipping.requester', body.requester_employee_id, 'ผู้ขอเบิก');
+  const approverEmpId = await validateSignatoryEmployee(db, 'shipping.approver', body.approver_employee_id, 'ผู้อนุมัติ');
+  const lampangAccEmpId = await validateSignatoryEmployee(db, 'shipping.lampang_account', body.lampang_account_employee_id, 'บัญชี-ลำปาง');
+  const senderEmpId = await validateSignatoryEmployee(db, 'shipping.sender', body.sender_employee_id, 'ผู้ส่งของ');
   const receiverName = optionalText(body.receiver_name, 'ผู้รับของ', 120);
   const bkkAccountName = optionalText(body.bkk_account_name, 'บัญชี-กรุงเทพฯ', 120);
 
@@ -916,10 +922,10 @@ export async function updateTransfer(db: Db, id: number, body: Body, actor: Acto
   const shippingCost = parseOptionalMoney(body.shipping_cost, 'ค่าขนส่ง');
   const note = optionalText(body.note, 'หมายเหตุใบโอน', 500);
 
-  const requesterEmpId = await validateSignatoryEmployee(db, body.requester_employee_id, 'ผู้ขอเบิก', existing.requester_employee_id);
-  const approverEmpId = await validateSignatoryEmployee(db, body.approver_employee_id, 'ผู้อนุมัติ', existing.approver_employee_id);
-  const lampangAccEmpId = await validateSignatoryEmployee(db, body.lampang_account_employee_id, 'บัญชี-ลำปาง', existing.lampang_account_employee_id);
-  const senderEmpId = await validateSignatoryEmployee(db, body.sender_employee_id, 'ผู้ส่งของ', existing.sender_employee_id);
+  const requesterEmpId = await validateSignatoryEmployee(db, 'shipping.requester', body.requester_employee_id, 'ผู้ขอเบิก', existing.requester_employee_id);
+  const approverEmpId = await validateSignatoryEmployee(db, 'shipping.approver', body.approver_employee_id, 'ผู้อนุมัติ', existing.approver_employee_id);
+  const lampangAccEmpId = await validateSignatoryEmployee(db, 'shipping.lampang_account', body.lampang_account_employee_id, 'บัญชี-ลำปาง', existing.lampang_account_employee_id);
+  const senderEmpId = await validateSignatoryEmployee(db, 'shipping.sender', body.sender_employee_id, 'ผู้ส่งของ', existing.sender_employee_id);
   const receiverName = optionalText(body.receiver_name, 'ผู้รับของ', 120);
   const bkkAccountName = optionalText(body.bkk_account_name, 'บัญชี-กรุงเทพฯ', 120);
 
@@ -1071,6 +1077,7 @@ export async function confirmTransfer(db: Db, id: number, body: Body, actor: Act
         note: [transfer.destination_name, item.customer_name, item.line_note].filter(Boolean).join(' · ').slice(0, 500),
       },
       actor,
+      { skipEmployeeSlotPolicy: true },
     );
     await db.query(
       'UPDATE shipping_transfer_items SET finished_stock_movement_id = $1 WHERE id = $2',

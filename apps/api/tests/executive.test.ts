@@ -753,3 +753,70 @@ test('v1.1 charts payload auto-buckets hourly/daily/monthly trends, QC donut, an
   assert.equal(yearRes.charts.trend.length, 12);
   assert.equal(yearRes.charts.trend[11].pressedPieces, 200);
 });
+
+test('Stage 2 milling maintains exact mass balance across pending, negative/positive variance, Q21 adjustment, and transfer to pressing', () => {
+  const now = new Date('2026-12-10T18:00:00+07:00');
+  const input = emptyOverviewInput();
+  input.suppliers = [{ id: 1, name: 'บ่อ A' }, { id: 2, name: 'บ่อ B' }];
+  input.rawClayDocuments = [
+    {
+      id: 1, number: 'RC-1', kind: 'receipt', status: 'confirmed', version: 1, sequence: 1, imageIds: [], createdAt: '', updatedAt: '', actor: 'admin',
+      data: { clayTypeId: 1, clayColorId: null, supplierId: 1, occurredAt: '2026-12-09T08:00:00+07:00', netKg: '1000.000' },
+    },
+    {
+      id: 2, number: 'RI-1', kind: 'issue', status: 'confirmed', version: 1, sequence: 2, imageIds: [], createdAt: '', updatedAt: '', actor: 'admin',
+      data: { clayTypeId: 1, clayColorId: null, supplierId: 1, occurredAt: '2026-12-09T10:00:00+07:00', quantityKg: '200.000' },
+    },
+    {
+      id: 3, number: 'RI-2', kind: 'issue', status: 'confirmed', version: 1, sequence: 3, imageIds: [], createdAt: '', updatedAt: '', actor: 'admin',
+      data: { clayTypeId: 1, clayColorId: null, supplierId: 1, occurredAt: '2026-12-10T09:00:00+07:00', quantityKg: '300.000' },
+    },
+  ];
+  input.millingDocuments = [
+    {
+      id: 1, number: 'MB-2569-000001', kind: 'batch', status: 'confirmed', version: 1, sequence: 4, createdAt: '', updatedAt: '', actor: 'admin',
+      data: {
+        clayTypeId: 1, clayColorId: null, employeeId: 1, employeeName: 'นายโม่',
+        occurredAt: '2026-12-10T10:00:00+07:00',
+        sourceIssueIds: [2, 3],
+        sources: [
+          { issueId: 2, issueNumber: 'RI-1', supplierId: 1, supplierName: 'บ่อ A', employeeId: 1, employeeName: 'นายเบิก', issuedAt: '2026-12-09T10:00:00+07:00', issuedKg: '200.000' },
+          { issueId: 3, issueNumber: 'RI-2', supplierId: 1, supplierName: 'บ่อ A', employeeId: 1, employeeName: 'นายเบิก', issuedAt: '2026-12-10T09:00:00+07:00', issuedKg: '300.000' },
+        ],
+        inputKg: '500.000', outputKg: '485.000', varianceKg: '-15.000', varianceReason: 'กากตะกอนทิ้ง',
+      },
+    },
+    {
+      id: 2, number: 'MI-2569-000002', kind: 'issue', status: 'confirmed', version: 1, sequence: 5, createdAt: '', updatedAt: '', actor: 'admin',
+      data: { clayTypeId: 1, clayColorId: null, employeeId: 1, occurredAt: '2026-12-10T11:00:00+07:00', quantityKg: '250.000' },
+    },
+    {
+      id: 3, number: 'MA-2569-000003', kind: 'adjustment', status: 'confirmed', version: 1, sequence: 6, createdAt: '', updatedAt: '', actor: 'admin',
+      data: { clayTypeId: 1, clayColorId: null, employeeId: 1, occurredAt: '2026-12-10T15:00:00+07:00', countedKg: '240.000', reason: 'ตรวจนับจริง' },
+    },
+  ];
+
+  const res = computeExecutiveOverview(input, resolveExecutiveRange({ preset: 'today' }, now), 'ขาว', now);
+  assert.equal(res.stages.rawClay.transferred, 300);
+  assert.equal(res.stages.milling.received, 300);
+  // Opening = 200 (RI-1 from yesterday still pending at 00:00)
+  assert.equal(res.stages.milling.opening, 200);
+  // Variance = -15, Q21 adjust = 240 - (485 - 250) = +5 => net variance+adj = -10 => deducted = +10
+  assert.equal(res.stages.milling.deducted, 10);
+  assert.equal(res.stages.milling.transferred, 250);
+  // Closing = 200 + 300 - 10 - 250 = 240
+  assert.equal(res.stages.milling.closing, 240);
+  assert.equal(
+    res.stages.milling.opening + res.stages.milling.received - res.stages.milling.deducted - res.stages.milling.transferred,
+    res.stages.milling.closing,
+  );
+  assert.equal(res.stages.milling.breakdown.varianceNetKg, -15);
+  assert.equal(res.stages.milling.breakdown.adjustmentNetKg, 5);
+  assert.equal(res.stages.milling.breakdown.pendingMillingKg, 0);
+  assert.equal(res.stages.milling.breakdown.milledReadyKg, 240);
+  assert.equal(res.drilldowns.milling.batches.length, 1);
+  assert.equal(res.drilldowns.milling.batches[0].varianceReason, 'กากตะกอนทิ้ง');
+  assert.equal(res.charts.trend[9].rawClayIssuedKg, 300);
+  assert.equal(res.charts.trend[10].milledOutputKg, 485);
+  assert.equal(res.charts.trend[11].milledToPressingKg, 250);
+});

@@ -352,6 +352,9 @@ export const ChartsSection = memo(function ChartsSection({
               <span>ผ่าน QC {formatNumber(activeBucket.qcPassedPieces)} แผ่น</span>
               <span>ส่งมอบ {formatNumber(activeBucket.deliveredPieces)} แผ่น</span>
               {activeBucket.rawClayKg > 0 ? <span>รับดิน {formatNumber(activeBucket.rawClayKg)} กก.</span> : null}
+              {(activeBucket.rawClayIssuedKg ?? 0) > 0 ? <span>เบิกโม่ {formatNumber(activeBucket.rawClayIssuedKg ?? 0)} กก.</span> : null}
+              {(activeBucket.milledOutputKg ?? 0) > 0 ? <span>โม่ได้ {formatNumber(activeBucket.milledOutputKg ?? 0)} กก.</span> : null}
+              {(activeBucket.milledToPressingKg ?? 0) > 0 ? <span>ส่งปั๊ม {formatNumber(activeBucket.milledToPressingKg ?? 0)} กก.</span> : null}
             </>
           ) : (
             <span>ชี้หรือแตะช่วงเวลาบนกราฟเพื่อดูตัวเลขรายจุด</span>

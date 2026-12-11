@@ -18,6 +18,8 @@ import { COLOR_CHART_IMAGE_PATH, handleColorChartRoute } from "./color-chart/rou
 import { STOCK_ITEM_IMAGE_PATH, handleStockRoute } from "./stock/routes.js";
 import { handleShippingRoute } from "./shipping/routes.js";
 import { handleSessionRoute } from "./sessions/routes.js";
+import { handleEmployeeSelectionRoute } from "./employee-selection/routes.js";
+import { syncDefaultGlobalExclusionOnPositionCreate } from "./employee-selection/schema.js";
 import { parseDeviceLabel, resolveClientIp } from "./sessions/client-info.js";
 import {
   createUserSession,
@@ -340,6 +342,10 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
       (await handleExecutiveRoute(req, res, routeAccess("executive.read")))
     ) return;
     if (
+      (path === "/employee-selection" || path.startsWith("/employee-selection/")) &&
+      (await handleEmployeeSelectionRoute(req, res, routeAccess("employee_selection.manage")))
+    ) return;
+    if (
       (path === "/sessions" || path.startsWith("/sessions/")) &&
       (await handleSessionRoute(req, res, {
         db: pool,
@@ -600,6 +606,9 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
                 "UPDATE positions SET name=$1 WHERE id=$2 RETURNING id",
                 [name, id],
               );
+        if (method === "POST" && row?.id) {
+          await syncDefaultGlobalExclusionOnPositionCreate(db, Number(row.id), name);
+        }
       } else if (resource === "roles") {
         if (id === 1) fail("บทบาทผู้ดูแลระบบเป็นบทบาทสงวน", 409);
         if (

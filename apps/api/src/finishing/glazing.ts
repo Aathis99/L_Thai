@@ -1,6 +1,7 @@
 import { fail } from '../auth.js';
 import { all, audit, one, type Db } from '../database.js';
 import { calendarDate, integer, pressingText } from '../pressing/catalog.js';
+import { validateEmployeesForSlot } from '../employee-selection/service.js';
 import { finishingRequest, type Body, type Recorder } from './requests.js';
 
 export function listFinishingIssues(db: Db) {
@@ -143,7 +144,7 @@ export async function listGlazingPaged(db: Db, query: Record<string, any>) {
   if (search) {
     values.push(`%${search}%`);
     const p = `$${values.length}`;
-    where.push(`(b.id::text LIKE ${p} OR coalesce(b.issue_id::text,'') LIKE ${p} OR coalesce(b.bisque_output_id::text,'') LIKE ${p} OR o.id::text LIKE ${p} OR lower(coalesce(o.customer_reference,'')) LIKE ${p} OR lower(coalesce(o.product_snapshot->>'name','')) LIKE ${p} OR lower(coalesce(o.product_snapshot->>'product_code','')) LIKE ${p} OR lower(coalesce(o.color_name,'')) LIKE ${p} OR lower(b.clay) LIKE ${p})`);
+    where.push(`(b.id::text LIKE ${p} OR coalesce(b.issue_id::text,'') LIKE ${p} OR coalesce(b.bisque_output_id::text,'') LIKE ${p} OR o.id::text LIKE ${p} OR lower(coalesce(o.customer_reference,'')) LIKE ${p} OR lower(coalesce(o.product_snapshot->>'name','')) LIKE ${p} OR lower(coalesce(o.product_snapshot->>'product_code','')) LIKE ${p} OR lower(coalesce(o.color_name,'')) LIKE ${p} OR lower(b.clay) LIKE ${p} OR EXISTS (SELECT 1 FROM glazing_batch_workers bw JOIN employees e ON e.id=bw.employee_id WHERE bw.batch_id=b.id AND (lower(coalesce(e.code,'')) LIKE ${p} OR lower(concat_ws(' ',nullif(e.prefix,''),e.first_name,nullif(e.last_name,''))) LIKE ${p})))`);
   }
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const offset = (page - 1) * pageSize;
@@ -242,8 +243,7 @@ export async function recordGlazing(db: Db, body: Body, actor: Recorder) {
     ? { bisqueOutputId, workedOn, pieces, pressingWaste, glazingWaste, good, workers }
     : { issueId, workedOn, pieces, pressingWaste, glazingWaste, good, workers };
   return finishingRequest(db, 'glazing', body, payload, async () => {
-    const active = await all(db, 'SELECT id FROM employees WHERE id=ANY($1::integer[]) AND active=1 AND archived=0', [workers]);
-    if (active.length !== workers.length) fail('มีผู้ทำงานที่ไม่อยู่ในทะเบียนพนักงานที่ใช้งาน');
+    await validateEmployeesForSlot(db, 'glazing.worker', workers, 'ผู้ทำงานชุบเคลือบ');
 
     if (bisqueOutputId !== null) {
       const bo = await one(db, `SELECT bo.*,to_char(bo.unloaded_at AT TIME ZONE 'Asia/Bangkok','YYYY-MM-DD') AS unloaded_on,

@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState } from "react";
 import { formatEmployeeName } from "../../lib/employee-names";
 import {
   computeAutoGoodPieces,
-  filterGlazingWorkers,
   finishingProductName,
   finishingTileName,
   glazingIssueStatus,
@@ -12,6 +11,8 @@ import {
   type GlazingIssueFilter,
   type GlazingIssueStatus,
 } from "../../lib/finishing";
+import { normalizeEmployeeOption, type SlotRuleSummary } from "../../lib/employee-selection";
+import { EmployeeMultiPicker } from "../ui/employee-picker";
 import { bangkokDate, count, formText, type PressingWorker } from "../../lib/pressing";
 import { resolveQuickRange, useDebouncedValue, type QuickRangePreset } from "../../lib/pagination";
 import type { Api, SessionUser } from "../../lib/types";
@@ -206,6 +207,7 @@ function RecordGlazingDialog({
   issue,
   types,
   workers,
+  workerRule,
   orderTitle,
   onSaved,
   onStale,
@@ -215,23 +217,32 @@ function RecordGlazingDialog({
   issue: Issue;
   types: readonly FinishingTile[];
   workers: readonly PressingWorker[];
+  workerRule?: SlotRuleSummary | null;
   orderTitle: string;
   onSaved: () => Promise<void>;
   onStale: () => Promise<void>;
   onClose: () => void;
 }) {
   const [workedOn, setWorkedOn] = useState(() => bangkokDate());
-  const [workerSearch, setWorkerSearch] = useState("");
-  const [selectedWorkers, setSelectedWorkers] = useState<Set<number>>(() => new Set());
+  const [selectedWorkerIds, setSelectedWorkerIds] = useState<number[]>([]);
   const [piecesText, setPiecesText] = useState(String(issue.unglazed_pieces));
   const [pressingWasteText, setPressingWasteText] = useState("0");
   const [glazingWasteText, setGlazingWasteText] = useState("0");
   const [goodPiecesText, setGoodPiecesText] = useState(String(issue.unglazed_pieces));
   const [autoGood, setAutoGood] = useState(true);
 
-  const visibleWorkers = useMemo(
-    () => filterGlazingWorkers(workers, workerSearch, formatEmployeeName),
-    [workers, workerSearch],
+  const workerOptions = useMemo(
+    () =>
+      workers.map((w) =>
+        normalizeEmployeeOption({
+          id: w.id,
+          code: w.code,
+          name: w.name || formatEmployeeName(w),
+          department: w.department,
+          position_name: w.position_name,
+        }),
+      ),
+    [workers],
   );
 
   const preview = useMemo(
@@ -254,15 +265,6 @@ function RecordGlazingDialog({
     if (autoGood) setGoodPiecesText(computeAutoGoodPieces(nextPieces, nextPressing, nextGlazing));
   }
 
-  function toggleWorker(id: number) {
-    setSelectedWorkers((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
   const fromBisque = isBisqueQueueItem(issue);
 
   return (
@@ -279,7 +281,7 @@ function RecordGlazingDialog({
       onStale={onStale}
       onClose={onClose}
       build={(form) => {
-        const workerIds = [...selectedWorkers].sort((a, b) => a - b);
+        const workerIds = [...selectedWorkerIds].sort((a, b) => a - b);
         if (!workerIds.length) throw new Error("กรุณาเลือกผู้ทำงานอย่างน้อยหนึ่งคน");
         const pieces = number(form, "pieces", "จำนวนแผ่นในชุด", 1);
         const pressingWaste = number(form, "pressing_waste", "ปั๊มเสีย", 0);
@@ -323,45 +325,23 @@ function RecordGlazingDialog({
 
       <div className="form-section">
         <div className="form-section-title">1. วันที่ชุบและผู้ทำงาน</div>
-        <div className="form-grid">
-          <Field
-            name="worked_on"
-            label="วันที่ชุบ"
-            type="date"
-            value={workedOn}
-            onChange={(event) => setWorkedOn(event.target.value)}
-            required
-          />
-          <Field
-            label="ค้นหาผู้ทำงาน (รหัสหรือชื่อ)"
-            value={workerSearch}
-            placeholder="พิมพ์รหัสหรือชื่อพนักงาน"
-            onChange={(event) => setWorkerSearch(event.target.value)}
-          />
-        </div>
-        <div className="glazing-field-head">
-          <span className="helper">เลือกผู้ทำงานได้ตั้งแต่ 1 คนขึ้นไป</span>
-          <span className={`status-pill ${selectedWorkers.size > 0 ? "confirmed" : "neutral"}`}>
-            <span className="status-dot" aria-hidden="true" />
-            เลือกแล้ว {count(selectedWorkers.size)} คน
-          </span>
-        </div>
-        <div className="glazing-workers-box" role="group" aria-label="รายชื่อผู้ทำงาน">
-          {visibleWorkers.length ? (
-            visibleWorkers.map((worker) => (
-              <label key={worker.id} className="check-line">
-                <input
-                  type="checkbox"
-                  checked={selectedWorkers.has(worker.id)}
-                  onChange={() => toggleWorker(worker.id)}
-                />
-                <span>{worker.code} · {formatEmployeeName(worker)}</span>
-              </label>
-            ))
-          ) : (
-            <p className="helper">ไม่พบพนักงานตามคำค้นหา</p>
-          )}
-        </div>
+        <Field
+          name="worked_on"
+          label="วันที่ชุบ"
+          type="date"
+          value={workedOn}
+          onChange={(event) => setWorkedOn(event.target.value)}
+          required
+        />
+        <EmployeeMultiPicker
+          label="ผู้ทำงานชุบเคลือบ"
+          options={workerOptions}
+          rule={workerRule ?? null}
+          selectedIds={selectedWorkerIds}
+          onChange={setSelectedWorkerIds}
+          required
+          searchPlaceholder="ค้นหารหัส ชื่อ นามสกุล หรือตำแหน่ง…"
+        />
       </div>
 
       <div className="form-section">
@@ -700,6 +680,7 @@ function GlazingWorkspace({
   data: {
     types: FinishingTile[];
     workers: PressingWorker[];
+    workerRule?: SlotRuleSummary | null;
   };
   actions: FinishingActions;
   activeTab?: (typeof tabs)[number]["id"];
@@ -1211,6 +1192,7 @@ function GlazingWorkspace({
           issue={recordIssue}
           types={data.types}
           workers={data.workers}
+          workerRule={data.workerRule ?? null}
           orderTitle={actions.orderName(recordIssue.order_id)}
           onSaved={onSaved}
           onStale={actions.refresh}

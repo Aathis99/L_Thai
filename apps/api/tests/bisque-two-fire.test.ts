@@ -370,11 +370,16 @@ test('two-fire bisque workflow, shared raw-clay stock, direct unglazed fire, and
   // 9. Verify Executive Overview reports clean numbers without double-counting Round 1 bisque in QC
   const exec = await api('/executive/overview?preset=today&refresh=1');
   assert.equal(exec.status, 200);
-  // Stage 4 Kiln fired 300 (Round 1 bisque) + 285 (Round 2 glaze) + 100 (Unglazed) = 685
+  // Stage 5 Kiln fired 300 (Round 1 bisque: 290 good + 10 waste) + 285 (Round 2 glaze) + 100 (Unglazed) = 685
   assert.equal(exec.body.stages.kiln.received, 685);
-  assert.equal(exec.body.stages.kiln.transferred, 685);
-  // Stage 5 QC received ONLY 285 + 100 = 385 (Round 1 bisque 300 excluded!)
+  assert.equal(exec.body.stages.kiln.deducted, 10);
+  assert.equal(exec.body.stages.kiln.transferred, 675);
+  assert.equal(exec.body.stages.kiln.breakdown.bisqueGood, 290);
+  assert.equal(exec.body.stages.kiln.breakdown.bisqueWaste, 10);
+  // Stage 6 QC received ONLY 285 + 100 = 385 (Round 1 bisque 300 excluded!)
   assert.equal(exec.body.stages.qc.received, 385);
-  // Stage 3 Glazing received 100 (direct color issue) + 290 (bisque good output) = 390
+  // Stage 4 Glazing received 100 (direct color issue) + 290 (bisque good output) = 390
   assert.equal(exec.body.stages.glazing.received, 390);
+  assert.equal(exec.body.stages.glazing.breakdown.fromPressing, 100);
+  assert.equal(exec.body.stages.glazing.breakdown.fromBisque, 290);
 });

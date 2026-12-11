@@ -2,6 +2,7 @@
 
 import {useCallback,useEffect,useRef,useState} from 'react';
 import {splitAlertCopy} from '../../lib/alerts';
+import type {RawClayTab} from '../../lib/workspace-tabs';
 import type {QuickRangePreset} from '../../lib/pagination';
 import type {Api,SessionUser} from '../../lib/types';
 import {canRawClay,clayPileKey,clayRequestEnvelope,clayWeightPreview,canRebaseClayEditor,currentClaySupplier,displayClayWeight,displayClayTime,kindLabels,statusLabels,receiptDuplicates,type ClayState,type ClayKind,type ClayDocument,type ClayRevision,type ClayStock,type ClayCommand,type ClayMovement,type ClayRequestEnvelope,type ClayCorrectionPreview,type ClayPile} from '../../lib/raw-clay';
@@ -15,6 +16,7 @@ import {clearScopedState,getActiveWorkspaceContext,readPageSizePref,readScopedSt
 import ClayForm from './form';
 import SupplierManager from './supplier-manager';
 import {clayName,MovementTable,StockGroups,StockPreviewStatus,supplierName,supplierStatus} from './stock';
+import MillingPanel from './milling';
 
 type ClayDetail={revision:number;document:ClayDocument;history:ClayRevision[];currentMovement:ClayMovement|null;currentMovements?:ClayMovement[];openingAllocation?:{actor:string;at:string;revision:number;sourceHash:string}|null;movementHistory:{sourceDocumentId:number;version:number;actor:string;at:string;reason:string;sourceKind?:'opening-allocation';revision?:number;movement:ClayMovement}[]};
 type Editor={kind:ClayKind;document?:ClayDocument;revision:number;prefill?:ClayPile;addedSupplierId?:number};
@@ -36,6 +38,7 @@ function DocumentFacts({doc,state}:{doc:ClayDocument;state:ClayState}){
  const current=currentClaySupplier(state.suppliers,doc.data.supplierId);
  if(doc.data.supplier)values['ชื่อผู้ขายเมื่อทำรายการ']=doc.data.supplier;
  if(doc.data.supplierId)values['ผู้ขายปัจจุบัน']=current?.name??`#${doc.data.supplierId}`;
+ if(doc.kind==='issue'&&doc.status==='confirmed')values['สถานะการโม่']=doc.millingLink?`${doc.millingLink.batchStatus==='confirmed'?'โม่เสร็จแล้ว':'ร่างผลโม่'} · ${doc.millingLink.batchNumber}`:'รอโม่';
  return <><Facts values={values}/>
   {doc.data.openingAllocations&&<><h3>ยอดตั้งต้นที่จัดสรรตามผู้ขาย</h3><ul>{doc.data.openingAllocations.map(a=><li key={a.supplierId}>{supplierName(state.suppliers,a.supplierId)} · {displayClayWeight(a.countedKg)}</li>)}</ul></>}
   {doc.kind==='receipt'&&<><h3>ภาพหลักฐาน {doc.imageIds.length} รูป</h3><ImageViewer ids={doc.imageIds}/></>}</>;
@@ -98,13 +101,14 @@ export default function RawClayPanel({
 }:{
  api:Api;
  user:SessionUser;
- activeTab?:ClayKind|'stock';
- onTabChange?:(tab:ClayKind|'stock')=>void;
+ activeTab?:RawClayTab;
+ onTabChange?:(tab:RawClayTab)=>void;
 }){
  const {toast,clearToasts}=useAlert();
- const [localTab,setLocalTab]=useState<ClayKind|'stock'>(activeTab??'stock');
+ const [localTab,setLocalTab]=useState<RawClayTab>(activeTab??'stock');
  const tab=activeTab??localTab;
- const setTab=(next:ClayKind|'stock')=>{setLocalTab(next);onTabChange?.(next);};
+ const setTab=(next:RawClayTab)=>{setLocalTab(next);onTabChange?.(next);};
+ const [pendingMillingIssueId,setPendingMillingIssueId]=useState<number|null>(null);
  const [state,setState]=useState<ClayState|null>(null),[error,setError]=useState(''),[loadError,setLoadError]=useState(''),[loading,setLoading]=useState(false),[busy,setBusy]=useState(false);
  const wsCtx=getActiveWorkspaceContext();
  const defaultRawClayPersisted={search:'',status:'',clayTypeId:'',supplierId:'',from:'',to:'',page:1,rangePreset:'all' as QuickRangePreset};
@@ -144,7 +148,7 @@ export default function RawClayPanel({
  const refresh=useCallback(async()=>{
   const ticket=++latest.current;setLoading(true);
   try{
-   const query=new URLSearchParams({search:debouncedSearch,status:filters.status,clayTypeId:filters.clayTypeId,supplierId:filters.supplierId,from:filters.from,to:filters.to,page:String(page),pageSize:String(pageSize),...(tab==='stock'?{}:{kind:tab})});
+   const query=new URLSearchParams({search:debouncedSearch,status:filters.status,clayTypeId:filters.clayTypeId,supplierId:filters.supplierId,from:filters.from,to:filters.to,page:String(page),pageSize:String(pageSize),...(tab==='stock'||tab==='milling'?{}:{kind:tab})});
    const result=await api<ClayState>(`/raw-clay/state?${query}`);
    if(ticket!==latest.current)return null;
    setState(result);setLoadError('');
@@ -239,13 +243,14 @@ export default function RawClayPanel({
  const movements=detail?.currentMovements??(detail?.currentMovement?[detail.currentMovement]:[]);
  const listDisabled=busy||uncertain;
  return <div className="pressing-panel">
-  {state&&<StockKpiStrip state={state} tab={tab}/>}
+  {state&&tab!=='milling'&&<StockKpiStrip state={state} tab={tab}/>}
   <div className="pressing-navigation">
-   <nav aria-label="งานวัตถุดิบ">{(['stock','receipt','issue','adjustment'] as const).map(t=><button key={t} className={`button ${tab===t?'tab-selected':'secondary'}`} aria-pressed={tab===t} disabled={listDisabled} onClick={()=>{
+   <nav aria-label="งานวัตถุดิบ">{(['stock','receipt','issue','milling','adjustment'] as const).map(t=><button key={t} className={`button ${tab===t?'tab-selected':'secondary'}`} aria-pressed={tab===t} disabled={listDisabled} onClick={()=>{
     detailTicket.current++;setTab(t);setPage(1);setDetail(null);setError('');
-   }}>{t==='stock'?'สต็อกวัตถุดิบ':t==='adjustment'?'ปรับยอดและประวัติ':kindLabels[t]}</button>)}</nav>
-   <button className="button secondary" disabled={loading||busy} onClick={()=>void refresh()}>โหลดล่าสุด</button>
+   }}>{t==='stock'?'สต็อกวัตถุดิบ':t==='milling'?'งานโม่และดินโม่แล้ว':t==='adjustment'?'ปรับยอดและประวัติ':kindLabels[t]}</button>)}</nav>
+   {tab!=='milling'&&<button className="button secondary" disabled={loading||busy} onClick={()=>void refresh()}>โหลดล่าสุด</button>}
   </div>
+  {tab==='milling'?<MillingPanel api={api} user={user} initialBatchIssueId={pendingMillingIssueId} onInitialBatchConsumed={()=>setPendingMillingIssueId(null)} onParentRefreshNeeded={()=>void refresh()}/>:<>
   {loadError&&<InlineAlert tone="error" {...splitAlertCopy(loadError,'โหลดข้อมูลไม่สำเร็จ')} />}
   {error&&!editor&&!detail&&<InlineAlert tone="error" {...splitAlertCopy(error,'ไม่สามารถทำรายการได้')} />}
   <Section title="ค้นหาและช่วงรายงาน">
@@ -261,7 +266,7 @@ export default function RawClayPanel({
     onClear={()=>{clearRawClayFilters();setDebouncedSearch('');}}
    />
    <div className="clay-filters">
-    {tab!=='stock'&&<div className="clay-filter-search"><Field label="ผู้ขาย / เลขบิล / ทะเบียน / เลขรายการ" value={filters.search} onChange={e=>filterChange('search',e.target.value)}/></div>}
+    {tab!=='stock'&&<div className="clay-filter-search"><Field label="ผู้ขาย / เลขบิล / ทะเบียน / พนักงาน / เลขรายการ" value={filters.search} onChange={e=>filterChange('search',e.target.value)}/></div>}
     <label className="field"><span>ผู้ขาย</span><select value={filters.supplierId} onChange={e=>filterChange('supplierId',e.target.value)}>
      <option value="">ทั้งหมด</option>{state?.suppliers.map(s=><option key={s.id} value={s.id}>{s.name}{!s.accepting?` · ${supplierStatus(s,state.suppliers)}`:''}</option>)}
     </select></label>
@@ -290,7 +295,7 @@ export default function RawClayPanel({
     <button className="button primary" disabled={listDisabled||loading} onClick={()=>openEditor(tab,state.revision)}>＋ เพิ่ม{kindLabels[tab]}</button>}>
     <div className="table-wrap"><table><thead><tr>
      <th>วันเวลาหน้างาน</th><th>เลขรายการ</th><th>ประเภทดิน / สีดิน</th><th>{tab==='receipt'?'ผู้ขาย / บิล':'ผู้ขาย'}</th>
-     {tab==='receipt'&&<th>ชื่อดินตามเอกสาร</th>}<th className="num-col">น้ำหนัก (กก.)</th><th>ผู้ทำงานจริง</th><th>สถานะ</th>{tab==='receipt'&&<th className="num-col">รูป</th>}<th>รายละเอียด</th>
+     {tab==='receipt'&&<th>ชื่อดินตามเอกสาร</th>}<th className="num-col">น้ำหนัก (กก.)</th><th>ผู้ทำงานจริง</th><th>สถานะ</th>{tab==='issue'&&<th>สถานะโม่</th>}{tab==='receipt'&&<th className="num-col">รูป</th>}<th>รายละเอียด</th>
     </tr></thead><tbody>{state.documents.filter(doc=>doc.kind===tab).map(doc=><tr key={doc.id}>
      <td className="whitespace-nowrap">{displayClayTime(doc.data.occurredAt)}</td>
      <td className="whitespace-nowrap"><strong>{doc.number}</strong></td>
@@ -300,9 +305,10 @@ export default function RawClayPanel({
      <td className="num-col"><strong>{displayClayWeight(doc.data.netKg??doc.data.quantityKg??doc.data.countedKg??'—')}</strong></td>
      <td>{doc.data.employeeName??state.employees.find(e=>e.id===doc.data.employeeId)?.name??'—'}</td>
      <td><span className="status-cell"><StatusPill status={doc.status}/><span className="version-tag">ฉบับ {doc.version}</span></span></td>
+     {tab==='issue'&&<td>{doc.status!=='confirmed'?'—':doc.millingLink?<span className={`status-pill ${doc.millingLink.batchStatus}`}>{doc.millingLink.batchStatus==='confirmed'?'โม่เสร็จแล้ว':'ร่างผลโม่'} · {doc.millingLink.batchNumber}</span>:<span className="pressing-actions"><span className="status-pill draft">รอโม่</span>{can('record')&&<button type="button" className="button primary" disabled={listDisabled} onClick={()=>{setPendingMillingIssueId(doc.id);setTab('milling');}}>บันทึกผลโม่</button>}</span>}</td>}
      {tab==='receipt'&&<td className="num-col">{doc.imageIds.length}</td>}
      <td><button className="button secondary" disabled={listDisabled} onClick={()=>void openDocument(doc.id)}>เปิด / ประวัติ</button></td>
-    </tr>)}{!state.documents.length&&<tr><td colSpan={tab==='receipt'?10:8}>ไม่พบรายการตามตัวกรอง</td></tr>}</tbody></table></div>
+    </tr>)}{!state.documents.length&&<tr><td colSpan={tab==='receipt'?10:tab==='issue'?9:8}>ไม่พบรายการตามตัวกรอง</td></tr>}</tbody></table></div>
     <PaginationBar
      page={state.page}
      pageSize={pageSize}
@@ -332,6 +338,7 @@ export default function RawClayPanel({
      </InlineAlert>}
      {duplicateWarning}
      {draft&&!draftSellerReady&&<InlineAlert tone="warning" title="ผู้ขายเดิมใช้กับรายการนี้ไม่ได้" detail="กรุณาแก้ร่างและเลือกผู้ขายที่ใช้กับรายการนี้ได้ก่อนยืนยัน" />}
+     {currentDoc.kind==='issue'&&currentDoc.millingLink&&<InlineAlert tone="info" title={`ใบเบิกเข้าโม่นี้ถูกผูกกับรายการผลโม่ ${currentDoc.millingLink.batchNumber}`} detail="หากต้องการแก้ไขหรือยกเลิกใบเบิกนี้ กรุณาไปแก้ไขหรือยกเลิกรายการผลโม่ในแท็บงานโม่และดินโม่แล้วก่อน" />}
      <div className="raw-clay-detail-actions">
       <div className="pressing-actions">
        {draft&&can('confirm')&&(currentDoc.kind!=='adjustment'||can('adjust'))&&
@@ -388,6 +395,7 @@ export default function RawClayPanel({
      setManager(null);toast.success('บันทึกทะเบียนผู้ขายแล้ว');void refresh();
     }}
    />}
+  </>}
   </>}
  </div>;
 }

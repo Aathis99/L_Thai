@@ -500,7 +500,7 @@ export default function QcDocumentsPage({
               <Section title={`ขั้นที่ 2 · รายการใบตรวจสอบคุณภาพ LT-PD-S-01 (${qty(docsTotal)} ใบตามเงื่อนไข)`}>
                 <p className="helper">หนึ่งใบต่อรอบเผาและสินค้า/ดิน/สีเดียวกัน แยกยอดตามออเดอร์ต้นทาง</p>
                 <div className="qc-filters">
-                  <Field label="ค้นเลข QC / ออเดอร์ / ใบสั่งผลิต" value={query} onChange={(e) => setQuery(e.target.value)} />
+                  <Field label="ค้นเลข QC / ออเดอร์ / ผู้คัด / ใบสั่งผลิต" value={query} onChange={(e) => setQuery(e.target.value)} />
                   <Choice
                     label="เตา"
                     name="kiln"
@@ -875,6 +875,7 @@ export default function QcDocumentsPage({
                   report={report}
                   unloadedAt={report.unloadedAt}
                   workers={data.qcWorkers ?? []}
+                  workerRule={data.qcWorkerRule ?? null}
                   entry={editor.entry}
                   busy={busy}
                   error={error}

@@ -22,6 +22,8 @@ import {
 import { resolveQuickRange, useDebouncedValue, type QuickRangePreset } from "../../lib/pagination";
 import type { Api } from "../../lib/types";
 import { Field } from "../fields";
+import { EmployeePicker } from "../ui/employee-picker";
+import { normalizeEmployeeOption } from "../../lib/employee-selection";
 import { PaginationBar, QuickRangeBar } from "../ui/pagination";
 import { usePersistedPageSize, usePersistedScopeState } from "../../lib/workspace-state";
 import { Choice, Facts, FormDialog, Modal, Section, type PressingActions } from "./shared";
@@ -137,7 +139,7 @@ export default function Production({
           <div className="clay-filters">
             <div className="clay-filter-search">
               <Field
-                label="ชื่อผู้ปั๊ม / เลขอ้างอิง / หมายเหตุ"
+                label="ชื่อ/รหัสผู้ปั๊ม / เลขอ้างอิง / หมายเหตุ"
                 value={search}
                 onChange={(event) => setSearch(event.target.value)}
               />
@@ -646,11 +648,28 @@ function EditEntryDialog({
 }
 
 function WorkerChoice({ data, entry }: { data: PressingData; entry?: PressingEntry }) {
-  const workers = data.workers.map((worker) => ({ value: worker.id, label: `${formatEmployeeName(worker)} · ${worker.code}` }));
-  if (entry && !workers.some((worker) => worker.value === entry.employee_id)) {
-    workers.unshift({ value: entry.employee_id, label: `${entry.employee_name} · ผู้ปั๊มเดิม` });
-  }
-  return <Choice label="ผู้ปั๊ม" name="employee_id" defaultValue={entry?.employee_id ?? ""} options={workers} />;
+  const options = data.workers.map((worker) =>
+    normalizeEmployeeOption({
+      id: worker.id,
+      code: worker.code,
+      name: worker.name || formatEmployeeName(worker),
+      department: worker.department,
+      position_name: worker.position_name,
+    }),
+  );
+  return (
+    <EmployeePicker
+      label="ผู้ปั๊ม"
+      name="employee_id"
+      options={options}
+      rule={data.workerRule ?? null}
+      defaultValue={entry?.employee_id ?? null}
+      required
+      allowClear={false}
+      placeholder="เลือกหรือค้นหาผู้ปั๊ม…"
+      historicalFallback={entry ? { name: entry.employee_name } : undefined}
+    />
+  );
 }
 
 function LivePreviewBox({

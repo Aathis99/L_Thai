@@ -28,6 +28,8 @@ import { scrollFormToAlert } from "../alert/provider";
 import { Clock24hField } from "../clock-24h";
 import { Field } from "../fields";
 import { Modal } from "../pressing/shared";
+import { EmployeePicker } from "../ui/employee-picker";
+import { normalizeEmployeeOption } from "../../lib/employee-selection";
 
 interface LineRowProps {
   index: number;
@@ -649,53 +651,49 @@ export default function TransferFormModal({
             <section className="form-section">
               <span className="form-section-title">3. ผู้ลงชื่อบนใบโอน (ไม่บังคับ — เว้นว่างเพื่อเซ็นมือบนกระดาษได้)</span>
               <p className="helper" style={{ marginBottom: 10 }}>
-                รายชื่อพนักงานฝั่งโรงงานคัดกรองเฉพาะพนักงานที่ใช้งานอยู่ (ไม่รวมตำแหน่ง Dev และ ผู้บริหาร)
+                รายชื่อพนักงานแต่ละช่องคัดกรองอัตโนมัติตามนโยบายที่กำหนดในเมนู ตั้งค่าเลือกพนักงาน
               </p>
               <div className="form-grid">
-                <label className="field">
-                  <span>ผู้ขอเบิก</span>
-                  <select value={requesterEmpId} onChange={(e) => setRequesterEmpId(e.target.value)}>
-                    <option value="">— เว้นว่าง (เซ็นกระดาษ) —</option>
-                    {overview.employees.map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.code} · {emp.name}{emp.position_name ? ` (${emp.position_name})` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>ผู้อนุมัติ</span>
-                  <select value={approverEmpId} onChange={(e) => setApproverEmpId(e.target.value)}>
-                    <option value="">— เว้นว่าง (เซ็นกระดาษ) —</option>
-                    {overview.employees.map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.code} · {emp.name}{emp.position_name ? ` (${emp.position_name})` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>บัญชี-ลำปาง</span>
-                  <select value={lampangAccEmpId} onChange={(e) => setLampangAccEmpId(e.target.value)}>
-                    <option value="">— เว้นว่าง (เซ็นกระดาษ) —</option>
-                    {overview.employees.map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.code} · {emp.name}{emp.position_name ? ` (${emp.position_name})` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="field">
-                  <span>ผู้ส่งของ</span>
-                  <select value={senderEmpId} onChange={(e) => setSenderEmpId(e.target.value)}>
-                    <option value="">— เว้นว่าง (เซ็นกระดาษ) —</option>
-                    {overview.employees.map((emp) => (
-                      <option key={emp.id} value={emp.id}>
-                        {emp.code} · {emp.name}{emp.position_name ? ` (${emp.position_name})` : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
+                <EmployeePicker
+                  label="ผู้ขอเบิก"
+                  options={(overview.selectableEmployees?.requester ?? overview.employees).map((e) => normalizeEmployeeOption(e))}
+                  rule={overview.slotRules?.requester ?? null}
+                  value={requesterEmpId}
+                  onChange={(id) => setRequesterEmpId(id ? String(id) : "")}
+                  emptyLabel="— เว้นว่าง (เซ็นกระดาษ) —"
+                  allowClear
+                  historicalFallback={editing?.requester_employee_id ? { name: editing.requester_employee_name } : undefined}
+                />
+                <EmployeePicker
+                  label="ผู้อนุมัติ"
+                  options={(overview.selectableEmployees?.approver ?? overview.employees).map((e) => normalizeEmployeeOption(e))}
+                  rule={overview.slotRules?.approver ?? null}
+                  value={approverEmpId}
+                  onChange={(id) => setApproverEmpId(id ? String(id) : "")}
+                  emptyLabel="— เว้นว่าง (เซ็นกระดาษ) —"
+                  allowClear
+                  historicalFallback={editing?.approver_employee_id ? { name: editing.approver_employee_name } : undefined}
+                />
+                <EmployeePicker
+                  label="บัญชี-ลำปาง"
+                  options={(overview.selectableEmployees?.lampang_account ?? overview.employees).map((e) => normalizeEmployeeOption(e))}
+                  rule={overview.slotRules?.lampang_account ?? null}
+                  value={lampangAccEmpId}
+                  onChange={(id) => setLampangAccEmpId(id ? String(id) : "")}
+                  emptyLabel="— เว้นว่าง (เซ็นกระดาษ) —"
+                  allowClear
+                  historicalFallback={editing?.lampang_account_employee_id ? { name: editing.lampang_account_employee_name } : undefined}
+                />
+                <EmployeePicker
+                  label="ผู้ส่งของ"
+                  options={(overview.selectableEmployees?.sender ?? overview.employees).map((e) => normalizeEmployeeOption(e))}
+                  rule={overview.slotRules?.sender ?? null}
+                  value={senderEmpId}
+                  onChange={(id) => setSenderEmpId(id ? String(id) : "")}
+                  emptyLabel="— เว้นว่าง (เซ็นกระดาษ) —"
+                  allowClear
+                  historicalFallback={editing?.sender_employee_id ? { name: editing.sender_employee_name } : undefined}
+                />
                 <Field
                   label="ผู้รับของ (ปลายทาง — ไม่บังคับ)"
                   value={receiverName}

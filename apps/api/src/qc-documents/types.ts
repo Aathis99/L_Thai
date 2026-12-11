@@ -2,7 +2,7 @@ import type {UnloadSummary} from '../kiln-prototype/model.js';
 export type DocumentOutcome='A+'|'waste'|'underfired'|'touchup';
 export const symptomNames=['เศษ','มุมเข้า','มุมออก','ฉีกข้าง','อลูมิน่า','งอ','เปิด','แอ่น','หัก','ฉีก','แร่','เศษไม้','รู','กระจก','ดิน','เหล็ก','ร้าวหลัง','ฟอง','เศษชุบ','หยด','ซิลิกอน','หด','ไม่สุก'];
 export type DocumentCounts=Record<DocumentOutcome,number>;
-export interface QcWorker {id:number;code:string;name:string;active:boolean}
+export interface QcWorker {id:number;code:string;name:string;active:boolean;department?:string;position_name?:string}
 export interface QcDocumentLoad {
  id:number;sourceId:string;orderKey:string;reference:string;name:string;clay:string;clayColor?:string|null;color:string;code:string;
  pieces?:number;parentQcId?:number;parentDocumentId?:number;parentDocumentNumber?:string;repairKind?:'underfired'|'touchup';

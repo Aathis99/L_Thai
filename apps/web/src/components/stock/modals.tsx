@@ -3,10 +3,8 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { splitAlertCopy } from "../../lib/alerts";
 import {
-  buildEmployeeMap,
   colorSwatchImageUrl,
   compose24hIso,
-  formatStockEmployee,
   formatStockQty,
   split24hLocal,
   STOCK_CLAY_OPTIONS,
@@ -27,6 +25,12 @@ import { scrollFormToAlert, useAlert } from "../alert/provider";
 import { Clock24hField } from "../clock-24h";
 import { Field } from "../fields";
 import { Modal } from "../pressing/shared";
+import { EmployeePicker } from "../ui/employee-picker";
+import {
+  normalizeEmployeeOption,
+  type SelectableEmployee,
+  type SlotRuleSummary,
+} from "../../lib/employee-selection";
 
 export interface ImagePreviewTarget {
   src: string;
@@ -39,19 +43,21 @@ export function StockMoveDialog({
   item,
   mode,
   employees,
+  rule,
   onClose,
   onSaved,
 }: {
   api: Api;
   item: StockItem;
   mode: "in" | "out" | "adjust";
-  employees: readonly StockEmployee[];
+  employees: readonly (StockEmployee | SelectableEmployee)[];
+  rule?: SlotRuleSummary | null;
   onClose: () => void;
   onSaved: (message: string) => Promise<void>;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const { toast } = useAlert();
-  const employeeMap = useMemo(() => buildEmployeeMap(employees), [employees]);
+  const pickerOptions = useMemo(() => employees.map((emp) => normalizeEmployeeOption(emp)), [employees]);
   const [amount, setAmount] = useState(mode === "adjust" ? String(item.quantity) : "");
   const [employeeId, setEmployeeId] = useState("");
   const [department, setDepartment] = useState("");
@@ -81,12 +87,9 @@ export function StockMoveDialog({
     adjust: "ยืนยันปรับยอด",
   };
 
-  function handleEmployeeChange(nextId: string) {
-    setEmployeeId(nextId);
-    if (nextId) {
-      const emp = employeeMap.get(Number(nextId));
-      if (emp?.department) setDepartment(emp.department);
-    }
+  function handleEmployeeChange(nextId: number | null, emp: SelectableEmployee | null) {
+    setEmployeeId(nextId ? String(nextId) : "");
+    if (emp?.department) setDepartment(emp.department);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -176,17 +179,15 @@ export function StockMoveDialog({
               />
             ) : null}
 
-            <label className="field">
-              <span>{mode === "in" ? "ผู้นำเข้า / ผู้รับของ" : mode === "out" ? "ผู้ขอเบิก" : "ผู้ตรวจนับ"}</span>
-              <select value={employeeId} onChange={(event) => handleEmployeeChange(event.target.value)}>
-                <option value="">ไม่ระบุพนักงาน</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>
-                    {formatStockEmployee(emp)}
-                  </option>
-                ))}
-              </select>
-            </label>
+            <EmployeePicker
+              label={mode === "in" ? "ผู้นำเข้า / ผู้รับของ" : mode === "out" ? "ผู้ขอเบิก" : "ผู้ตรวจนับ"}
+              options={pickerOptions}
+              rule={rule ?? null}
+              value={employeeId}
+              onChange={handleEmployeeChange}
+              emptyLabel="ไม่ระบุพนักงาน"
+              allowClear
+            />
 
             <Field
               label="แผนก"
@@ -759,6 +760,7 @@ export function FinishedMoveDialog({
   colorOptions,
   tileProducts,
   employees,
+  rule,
   onClose,
   onSaved,
 }: {
@@ -768,13 +770,14 @@ export function FinishedMoveDialog({
   tileTypes: readonly TileTypeOption[];
   colorOptions: readonly ColorChartOption[];
   tileProducts: readonly TileProductOption[];
-  employees: readonly StockEmployee[];
+  employees: readonly (StockEmployee | SelectableEmployee)[];
+  rule?: SlotRuleSummary | null;
   onClose: () => void;
   onSaved: (message: string) => Promise<void>;
 }) {
   const formRef = useRef<HTMLFormElement>(null);
   const { toast } = useAlert();
-  const employeeMap = useMemo(() => buildEmployeeMap(employees), [employees]);
+  const pickerOptions = useMemo(() => employees.map((emp) => normalizeEmployeeOption(emp)), [employees]);
   const activeTypes = tileTypes.filter((t) => t.active || t.id === balance?.type_id);
 
   const [typeId, setTypeId] = useState(String(balance?.type_id ?? activeTypes[0]?.id ?? ""));
@@ -799,12 +802,9 @@ export function FinishedMoveDialog({
     }
   }
 
-  function handleEmployeeChange(nextId: string) {
-    setEmployeeId(nextId);
-    if (nextId) {
-      const emp = employeeMap.get(Number(nextId));
-      if (emp?.department) setDepartment(emp.department);
-    }
+  function handleEmployeeChange(nextId: number | null, emp: SelectableEmployee | null) {
+    setEmployeeId(nextId ? String(nextId) : "");
+    if (emp?.department) setDepartment(emp.department);
   }
 
   const parsedPieces = Number(pieces);
@@ -990,15 +990,15 @@ export function FinishedMoveDialog({
               />
             ) : null}
 
-            <label className="field">
-              <span>{mode === "out" ? "ผู้ขอเบิก" : "ผู้ตรวจนับ / ผู้รับผิดชอบ"}</span>
-              <select value={employeeId} onChange={(event) => handleEmployeeChange(event.target.value)}>
-                <option value="">ไม่ระบุพนักงาน</option>
-                {employees.map((emp) => (
-                  <option key={emp.id} value={emp.id}>{formatStockEmployee(emp)}</option>
-                ))}
-              </select>
-            </label>
+            <EmployeePicker
+              label={mode === "out" ? "ผู้ขอเบิก" : "ผู้ตรวจนับ / ผู้รับผิดชอบ"}
+              options={pickerOptions}
+              rule={rule ?? null}
+              value={employeeId}
+              onChange={handleEmployeeChange}
+              emptyLabel="ไม่ระบุพนักงาน"
+              allowClear
+            />
 
             <Field
               label="แผนก"

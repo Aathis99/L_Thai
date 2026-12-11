@@ -4,7 +4,7 @@ import { fail } from '../auth.js';
 import { all, audit, type Db } from '../database.js';
 import {
   addOrderGroupItems, createOrder, createOrderGroup, listOrderGroupsPaged, listOrders, listOrdersPaged,
-  listTypes, listWorkers, removeOrder, removeOrderGroup, removeType, saveType, updateOrderGroup, updateOrderTarget,
+  listTypes, listWorkersWithRule, removeOrder, removeOrderGroup, removeType, saveType, updateOrderGroup, updateOrderTarget,
 } from './catalog.js';
 import {
   adjustEntry, confirmOpeningReady, editEntry, listEntries, listEntriesPaged, listEntryAdjustments, listIssueReversals,
@@ -220,7 +220,19 @@ export async function handlePressingRoute(req: Request, res: Response, access: P
       res.json(await listOrdersPaged(access.db, req.query));
       return true;
     }
-    const list = { types: listTypes, orders: listOrders, workers: listWorkers }[resource as 'types' | 'orders' | 'workers'];
+    if (resource === 'workers') {
+      const { employees, rule } = await listWorkersWithRule(access.db);
+      const items = employees.map(({ id, code, prefix, first_name, last_name }) => ({
+        id,
+        code,
+        prefix,
+        first_name,
+        last_name,
+      }));
+      res.json({ items, selectableEmployees: employees, rule });
+      return true;
+    }
+    const list = { types: listTypes, orders: listOrders }[resource as 'types' | 'orders'];
     res.json({ items: await list(access.db) });
     return true;
   }

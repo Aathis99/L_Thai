@@ -3,6 +3,7 @@ import { all, audit, one, type Db } from '../database.js';
 import { integer } from '../pressing/catalog.js';
 import { formatEmployeeName } from '../employee-names.js';
 import { assertFinishedMovementNotLinkedToShipping } from '../shipping/guards.js';
+import { validateEmployeeForSlot } from '../employee-selection/service.js';
 
 type Body = Record<string, unknown>;
 type Actor = { id: number; username: string };
@@ -95,19 +96,31 @@ function validateClay(value: unknown): string {
 
 async function resolveEmployeeAndDepartment(
   db: Db,
+  movementType: 'opening' | 'out' | 'adjust',
   employeeIdInput: unknown,
   departmentInput: unknown,
+  skipSlotPolicyCheck = false,
 ): Promise<{ employeeId: number | null; department: string }> {
   const customDepartment = text(departmentInput, 'แผนก', false, 80);
   if (employeeIdInput === undefined || employeeIdInput === null || employeeIdInput === '') {
     return { employeeId: null, department: customDepartment };
   }
-  const employeeId = integer(employeeIdInput, 'พนักงาน');
-  const employee = await one(db, 'SELECT id, department, active, archived FROM employees WHERE id = $1', [employeeId]);
-  if (!employee || employee.archived) fail('ไม่พบพนักงานที่เลือก');
+  if (skipSlotPolicyCheck) {
+    const employeeId = integer(employeeIdInput, 'พนักงาน');
+    const employee = await one(db, 'SELECT id, department, active, archived FROM employees WHERE id = $1', [employeeId]);
+    if (!employee || employee.archived) fail('ไม่พบพนักงานที่เลือก');
+    return {
+      employeeId,
+      department: customDepartment || String(employee.department ?? ''),
+    };
+  }
+  const label = movementType === 'out' ? 'ผู้ขอเบิก' : 'ผู้ตรวจนับ / ผู้รับผิดชอบ';
+  const employee = await validateEmployeeForSlot(db, 'stock.finished.handler', employeeIdInput, label, {
+    required: false,
+  });
   return {
-    employeeId,
-    department: customDepartment || String(employee.department ?? ''),
+    employeeId: employee ? employee.id : null,
+    department: customDepartment || String(employee?.department ?? ''),
   };
 }
 
@@ -282,6 +295,7 @@ export async function recordFinishedMovement(
   db: Db,
   body: Body,
   actor: Actor,
+  options?: { skipEmployeeSlotPolicy?: boolean },
 ): Promise<{ id: number; balance_after: number }> {
   const movementType = body.movement_type;
   if (movementType !== 'opening' && movementType !== 'out' && movementType !== 'adjust') {
@@ -315,7 +329,13 @@ export async function recordFinishedMovement(
   const occurredAt = parseOccurredAt(body.occurred_at);
   const reference = text(body.reference, 'อ้างอิง/วัตถุประสงค์', false, 160);
   const note = text(body.note, 'หมายเหตุ', movementType === 'adjust', 500);
-  const { employeeId, department } = await resolveEmployeeAndDepartment(db, body.employee_id, body.department);
+  const { employeeId, department } = await resolveEmployeeAndDepartment(
+    db,
+    movementType,
+    body.employee_id,
+    body.department,
+    options?.skipEmployeeSlotPolicy ?? false,
+  );
 
   const sku = { product_id: productId, type_id: typeId, clay, color_id: colorId, color_name: colorName, grade };
   const current = await getFinishedSkuBalance(db, sku);

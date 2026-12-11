@@ -5,6 +5,7 @@ import { splitAlertCopy } from "../../lib/alerts";
 import { InlineAlert } from "../alert/inline-alert";
 import { useAlert } from "../alert/provider";
 import { count, pressingKpi, type OrdersSummary, type PressingData } from "../../lib/pressing";
+import type { SlotRuleSummary } from "../../lib/employee-selection";
 import type { CatalogState } from "../../lib/tile-catalog";
 import type { Api, SessionUser } from "../../lib/types";
 import Inventory from "./inventory";
@@ -146,10 +147,12 @@ export default function PressingPanel({
       return (await api<{ items: PressingData[K] }>(`/pressing/${path}`)).items;
     };
     try {
-      const [types, activeOrdersRes, workers, entrySummaryRes, stockRes, colors, catalog] = await Promise.all([
+      const [types, activeOrdersRes, workersRes, entrySummaryRes, stockRes, colors, catalog] = await Promise.all([
         list("types"),
         api<{ items: PressingData["orders"]; summary?: OrdersSummary }>("/pressing/orders?page=1&pageSize=100"),
-        stockOnly ? Promise.resolve([] as PressingData["workers"]) : list("workers"),
+        stockOnly
+          ? Promise.resolve({ items: [] as PressingData["workers"], selectableEmployees: [] as PressingData["workers"], rule: null as SlotRuleSummary | null })
+          : api<{ items: PressingData["workers"]; selectableEmployees?: PressingData["workers"]; rule?: SlotRuleSummary }>("/pressing/workers"),
         stockOnly
           ? Promise.resolve(null)
           : api<{ items: PressingData["entries"]; summary?: EntriesSummary }>("/pressing/entries?page=1&pageSize=1"),
@@ -165,7 +168,8 @@ export default function PressingPanel({
         setData({
           types,
           orders: activeOrdersRes.items,
-          workers,
+          workers: workersRes.selectableEmployees ?? workersRes.items,
+          workerRule: workersRes.rule ?? null,
           entries: [],
           stock: stockRes.items,
           issues: [],

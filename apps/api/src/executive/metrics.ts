@@ -1,4 +1,5 @@
 import { compareLedgerPosition, kg, type Allocation as RawClayAllocation, type Document as RawClayDocument, type Merge as RawClayMerge } from '../raw-clay/model.js';
+import type { MillingDocument } from '../raw-clay/milling-model.js';
 import type { Model as KilnModel } from '../kiln-prototype/model.js';
 import { bangkokDateParts, formatBangkokIso, type ResolvedTimeRange, type TimeMode } from './time.js';
 
@@ -6,12 +7,15 @@ export type CanonicalClay = 'แดง' | 'ขาว' | 'ศิลาแลง' 
 export type ExecutiveClayFilter = 'all' | CanonicalClay;
 
 export const EXPERIMENTAL_NOTICE =
-  'ส่วนงานผู้บริหาร (รุ่นทดลอง 1.1) — สรุปปริมาณจากข้อมูลหน้างานจริง ใช้ทดลองใช้งานและปรับปรุงต่อยอดในอนาคต (ยังไม่รวมสต็อกดินโม่แล้วและข้อมูลการเงิน)';
+  'ส่วนงานผู้บริหาร (รุ่นทดลอง 1.1) — สรุปปริมาณจากข้อมูลหน้างานจริงครบ 8 ขั้นตอน ใช้ทดลองใช้งานและปรับปรุงต่อยอดในอนาคต (ยังไม่รวมข้อมูลการเงิน)';
 
 export interface TrendBucket {
   key: string;
   label: string;
   rawClayKg: number;
+  rawClayIssuedKg: number;
+  milledOutputKg: number;
+  milledToPressingKg: number;
   pressedPieces: number;
   qcPassedPieces: number;
   deliveredPieces: number;
@@ -79,6 +83,44 @@ export interface RawClayDrillRow {
   issuedKg: number;
   closingKg: number;
   liveBalanceKg: number;
+}
+
+export interface MillingPileDrillRow {
+  key: string;
+  clay: CanonicalClay;
+  clayColorName: string | null;
+  openingKg: number;
+  rawIssuedInKg: number;
+  batchOutputKg: number;
+  varianceNetKg: number;
+  adjustmentNetKg: number;
+  issuedToPressingKg: number;
+  closingPendingKg: number;
+  closingMilledKg: number;
+  closingTotalKg: number;
+  livePendingKg: number;
+  liveMilledKg: number;
+}
+
+export interface MillingBatchDrillRow {
+  batchId: number;
+  batchNumber: string;
+  occurredAt: string;
+  clay: CanonicalClay;
+  clayColorName: string | null;
+  sourceIssueNumbers: string[];
+  sourceSuppliers: string[];
+  sourceIssuers: string[];
+  millerName: string;
+  inputKg: number;
+  outputKg: number;
+  varianceKg: number;
+  varianceReason: string;
+}
+
+export interface MillingDrilldown {
+  piles: MillingPileDrillRow[];
+  batches: MillingBatchDrillRow[];
 }
 
 export interface PressingDrillRow {
@@ -186,7 +228,7 @@ export interface ExecutiveShippingItemInput {
 }
 
 export interface WasteSummaryItem {
-  stageKey: 'pressing_in_glazing' | 'glazing' | 'qc_waste' | 'qc_repair';
+  stageKey: 'pressing_in_glazing' | 'bisque_waste' | 'glazing' | 'qc_waste' | 'qc_repair';
   label: string;
   pieces: number;
   basePieces: number;
@@ -284,9 +326,53 @@ export interface ExecutiveOverviewResponse {
   charts: ExecutiveChartsPayload;
   stages: {
     rawClay: StageMetric<{ adjustmentNetKg: number; receiptDocs: number; issueDocs: number }>;
-    pressing: StageMetric<{ pressedOnly: number; openingAdded: number; toGlazing: number; toKilnBreeze: number; liveResting: number; liveReady: number }>;
-    glazing: StageMetric<{ issuedGross: number; reversed: number; pressingWaste: number; glazingWaste: number; glazedGood: number; waitingGlaze: number; waitingKiln: number; waitingConfirmPieces: number }>;
-    kiln: StageMetric<{ fromGlazing: number; fromBreeze: number; fromRepair: number; breezeWaiting: number; repairWaiting: number; kilnStatus: { idle: number; firing: number; paused: number; disabled: number } }>;
+    milling: StageMetric<{
+      pendingMillingKg: number;
+      milledReadyKg: number;
+      closingPendingKg: number;
+      closingMilledKg: number;
+      batchInputKg: number;
+      batchOutputKg: number;
+      varianceNetKg: number;
+      adjustmentNetKg: number;
+      batchDocs: number;
+      issueToPressingDocs: number;
+      pendingIssueDocs: number;
+    }>;
+    pressing: StageMetric<{
+      pressedOnly: number;
+      openingAdded: number;
+      toGlazing: number;
+      toKilnBreeze: number;
+      toBisque: number;
+      toUnglazedKiln: number;
+      liveResting: number;
+      liveReady: number;
+    }>;
+    glazing: StageMetric<{
+      issuedGross: number;
+      reversed: number;
+      fromPressing: number;
+      fromBisque: number;
+      pressingWaste: number;
+      glazingWaste: number;
+      glazedGood: number;
+      waitingGlaze: number;
+      waitingKiln: number;
+      waitingConfirmPieces: number;
+    }>;
+    kiln: StageMetric<{
+      fromGlazing: number;
+      fromBreeze: number;
+      fromBisque: number;
+      fromUnglazed: number;
+      fromRepair: number;
+      bisqueGood: number;
+      bisqueWaste: number;
+      breezeWaiting: number;
+      repairWaiting: number;
+      kilnStatus: { idle: number; firing: number; paused: number; disabled: number };
+    }>;
     qc: StageMetric<{ passedGood: number; aPlus: number; otherGrades: number; waste: number; underfired: number; touchup: number; toOrder: number; toStock: number; draftPieces: number; passRatePct: number | null; meshCompleted: number; meshWaiting: number }>;
     finishedStock: StageMetric<{ fromQc: number; opening: number; adjustNet: number; dispatched: number }>;
     shipping: StageMetric<{
@@ -303,6 +389,7 @@ export interface ExecutiveOverviewResponse {
   };
   drilldowns: {
     rawClay: RawClayDrillRow[];
+    milling: MillingDrilldown;
     pressing: PressingDrillRow[];
     glazing: GlazingDrillRow[];
     kiln: KilnDrillRow[];
@@ -324,9 +411,11 @@ export interface ExecutiveOverviewResponse {
 
 export interface ExecutiveOverviewInput {
   clayTypes: { id: number; code: string; name: string }[];
+  clayColors?: { id: number; code: string; name: string }[];
   suppliers: { id: number; name: string }[];
   rawClayDocuments: RawClayDocument[];
   rawClayMerges: RawClayMerge[];
+  millingDocuments?: MillingDocument[];
   pressingTypes: { id: number; name: string; clay: string; piecesPerSqm: number | null; destination: string }[];
   pressingOrders: {
     id: number;
@@ -766,6 +855,367 @@ function computeRawClayWindow(
   };
 }
 
+function computeMillingWindow(
+  input: ExecutiveOverviewInput,
+  win: PeriodWindow,
+  clayFilter: ExecutiveClayFilter,
+) {
+  const clayById = new Map<number, CanonicalClay>();
+  for (const ct of input.clayTypes) {
+    const mapped = normalizeExecutiveClay(ct.code) ?? normalizeExecutiveClay(ct.name);
+    if (mapped) clayById.set(ct.id, mapped);
+  }
+  const colorById = new Map<number, string>(
+    (input.clayColors ?? []).map((c) => [c.id, c.name]),
+  );
+  const millingDocs = input.millingDocuments ?? [];
+
+  // Count currently unclaimed raw clay issues matching clayFilter
+  const claimedRawIssueIds = new Set<number>();
+  for (const doc of millingDocs) {
+    if (doc.kind !== 'batch' || doc.status === 'cancelled') continue;
+    for (const sid of doc.data.sourceIssueIds ?? []) {
+      claimedRawIssueIds.add(Number(sid));
+    }
+  }
+  let pendingIssueDocs = 0;
+  for (const doc of input.rawClayDocuments) {
+    if (doc.status !== 'confirmed' || doc.kind !== 'issue') continue;
+    const clay = clayById.get(Number(doc.data.clayTypeId)) ?? null;
+    if (!clay || !matchesClay(clay, clayFilter)) continue;
+    if (!claimedRawIssueIds.has(doc.id)) pendingIssueDocs++;
+  }
+
+  type MillingEvent =
+    | {
+        kind: 'raw_issue';
+        orderRank: 0;
+        at: string;
+        sequence: number;
+        clay: CanonicalClay;
+        clayColorId: number | null;
+        clayColorName: string | null;
+        amountG: number;
+      }
+    | {
+        kind: 'milling_batch';
+        orderRank: 1;
+        at: string;
+        sequence: number;
+        clay: CanonicalClay;
+        clayColorId: number | null;
+        clayColorName: string | null;
+        inputG: number;
+        outputG: number;
+        doc: MillingDocument;
+      }
+    | {
+        kind: 'milling_issue';
+        orderRank: 2;
+        at: string;
+        sequence: number;
+        clay: CanonicalClay;
+        clayColorId: number | null;
+        clayColorName: string | null;
+        amountG: number;
+      }
+    | {
+        kind: 'milling_adjustment';
+        orderRank: 3;
+        at: string;
+        sequence: number;
+        clay: CanonicalClay;
+        clayColorId: number | null;
+        clayColorName: string | null;
+        countedG: number;
+      };
+
+  const events: MillingEvent[] = [];
+
+  for (const doc of input.rawClayDocuments) {
+    if (doc.status !== 'confirmed' || doc.kind !== 'issue') continue;
+    const clay = clayById.get(Number(doc.data.clayTypeId)) ?? null;
+    if (!clay || !matchesClay(clay, clayFilter)) continue;
+    const clayColorId = doc.data.clayColorId ? Number(doc.data.clayColorId) : null;
+    const clayColorName = clayColorId
+      ? String(doc.data.clayColorName || colorById.get(clayColorId) || `#${clayColorId}`)
+      : null;
+    events.push({
+      kind: 'raw_issue',
+      orderRank: 0,
+      at: String(doc.data.occurredAt || ''),
+      sequence: doc.sequence ?? doc.id,
+      clay,
+      clayColorId,
+      clayColorName,
+      amountG: kg(doc.data.quantityKg),
+    });
+  }
+
+  for (const doc of millingDocs) {
+    if (doc.status !== 'confirmed') continue;
+    const clay = clayById.get(Number(doc.data.clayTypeId)) ?? null;
+    if (!clay || !matchesClay(clay, clayFilter)) continue;
+    const clayColorId = doc.data.clayColorId ? Number(doc.data.clayColorId) : null;
+    const clayColorName = clayColorId
+      ? String(doc.data.clayColorName || colorById.get(clayColorId) || `#${clayColorId}`)
+      : null;
+    const at = String(doc.data.occurredAt || '');
+    const sequence = doc.sequence ?? doc.id;
+    if (doc.kind === 'batch') {
+      const outputG = kg(doc.data.outputKg);
+      const inputG = doc.data.inputKg ? kg(doc.data.inputKg) : outputG;
+      events.push({
+        kind: 'milling_batch',
+        orderRank: 1,
+        at,
+        sequence,
+        clay,
+        clayColorId,
+        clayColorName,
+        inputG,
+        outputG,
+        doc,
+      });
+    } else if (doc.kind === 'issue') {
+      events.push({
+        kind: 'milling_issue',
+        orderRank: 2,
+        at,
+        sequence,
+        clay,
+        clayColorId,
+        clayColorName,
+        amountG: kg(doc.data.quantityKg),
+      });
+    } else {
+      events.push({
+        kind: 'milling_adjustment',
+        orderRank: 3,
+        at,
+        sequence,
+        clay,
+        clayColorId,
+        clayColorName,
+        countedG: kg(doc.data.countedKg),
+      });
+    }
+  }
+
+  events.sort(
+    (a, b) =>
+      compareLedgerPosition(a.at, a.sequence, b.at, b.sequence) || a.orderRank - b.orderRank,
+  );
+
+  type PileState = {
+    key: string;
+    clay: CanonicalClay;
+    clayColorName: string | null;
+    openingPendingG: number;
+    openingMilledG: number;
+    rawIssuedInG: number;
+    batchInputG: number;
+    batchOutputG: number;
+    varianceNetG: number;
+    adjustmentNetG: number;
+    issuedToPressingG: number;
+    closingPendingG: number;
+    closingMilledG: number;
+    livePendingG: number;
+    liveMilledG: number;
+  };
+
+  const piles = new Map<string, PileState>();
+  const getPile = (clay: CanonicalClay, clayColorId: number | null, clayColorName: string | null) => {
+    const key = `${clay}:${clayColorId ?? 'null'}`;
+    let p = piles.get(key);
+    if (!p) {
+      p = {
+        key,
+        clay,
+        clayColorName,
+        openingPendingG: 0,
+        openingMilledG: 0,
+        rawIssuedInG: 0,
+        batchInputG: 0,
+        batchOutputG: 0,
+        varianceNetG: 0,
+        adjustmentNetG: 0,
+        issuedToPressingG: 0,
+        closingPendingG: 0,
+        closingMilledG: 0,
+        livePendingG: 0,
+        liveMilledG: 0,
+      };
+      piles.set(key, p);
+    } else if (!p.clayColorName && clayColorName) {
+      p.clayColorName = clayColorName;
+    }
+    return p;
+  };
+
+  let batchDocs = 0;
+  let issueToPressingDocs = 0;
+  const batches: MillingBatchDrillRow[] = [];
+
+  for (const ev of events) {
+    const evMs = parseMs(ev.at);
+    const p = getPile(ev.clay, ev.clayColorId, ev.clayColorName);
+    const isBefore = evMs < win.fromMs;
+    const isIn = evMs >= win.fromMs && evMs <= win.toMs;
+
+    if (ev.kind === 'raw_issue') {
+      p.livePendingG += ev.amountG;
+      if (isBefore) {
+        p.openingPendingG += ev.amountG;
+        p.closingPendingG += ev.amountG;
+      } else if (isIn) {
+        p.rawIssuedInG += ev.amountG;
+        p.closingPendingG += ev.amountG;
+      }
+    } else if (ev.kind === 'milling_batch') {
+      const varianceG = ev.outputG - ev.inputG;
+      p.livePendingG -= ev.inputG;
+      p.liveMilledG += ev.outputG;
+      if (isBefore) {
+        p.openingPendingG -= ev.inputG;
+        p.openingMilledG += ev.outputG;
+        p.closingPendingG -= ev.inputG;
+        p.closingMilledG += ev.outputG;
+      } else if (isIn) {
+        batchDocs++;
+        p.batchInputG += ev.inputG;
+        p.batchOutputG += ev.outputG;
+        p.varianceNetG += varianceG;
+        p.closingPendingG -= ev.inputG;
+        p.closingMilledG += ev.outputG;
+
+        const srcs = ev.doc.data.sources ?? [];
+        const sourceIssueNumbers = srcs.map((s) => s.issueNumber);
+        const sourceSuppliers = [...new Set(srcs.map((s) => s.supplierName).filter(Boolean))];
+        const sourceIssuers = [...new Set(srcs.map((s) => s.employeeName).filter(Boolean))];
+        batches.push({
+          batchId: ev.doc.id,
+          batchNumber: ev.doc.number,
+          occurredAt: ev.at,
+          clay: ev.clay,
+          clayColorName: ev.clayColorName,
+          sourceIssueNumbers,
+          sourceSuppliers,
+          sourceIssuers,
+          millerName: String(ev.doc.data.employeeName || `#${ev.doc.data.employeeId}`),
+          inputKg: round3(ev.inputG / 1000),
+          outputKg: round3(ev.outputG / 1000),
+          varianceKg: round3(varianceG / 1000),
+          varianceReason: String(ev.doc.data.varianceReason || ''),
+        });
+      }
+    } else if (ev.kind === 'milling_issue') {
+      p.liveMilledG -= ev.amountG;
+      if (isBefore) {
+        p.openingMilledG -= ev.amountG;
+        p.closingMilledG -= ev.amountG;
+      } else if (isIn) {
+        issueToPressingDocs++;
+        p.issuedToPressingG += ev.amountG;
+        p.closingMilledG -= ev.amountG;
+      }
+    } else {
+      const deltaG = ev.countedG - p.liveMilledG;
+      p.liveMilledG += deltaG;
+      if (isBefore) {
+        p.openingMilledG += deltaG;
+        p.closingMilledG += deltaG;
+      } else if (isIn) {
+        p.adjustmentNetG += deltaG;
+        p.closingMilledG += deltaG;
+      }
+    }
+  }
+
+  let openingG = 0;
+  let receivedG = 0;
+  let batchInputG = 0;
+  let batchOutputG = 0;
+  let varianceNetG = 0;
+  let adjustmentNetG = 0;
+  let transferredG = 0;
+  let closingPendingG = 0;
+  let closingMilledG = 0;
+  let livePendingG = 0;
+  let liveMilledG = 0;
+
+  const pileRows: MillingPileDrillRow[] = [];
+  for (const p of piles.values()) {
+    const pOpenG = p.openingPendingG + p.openingMilledG;
+    const pCloseG = p.closingPendingG + p.closingMilledG;
+    openingG += pOpenG;
+    receivedG += p.rawIssuedInG;
+    batchInputG += p.batchInputG;
+    batchOutputG += p.batchOutputG;
+    varianceNetG += p.varianceNetG;
+    adjustmentNetG += p.adjustmentNetG;
+    transferredG += p.issuedToPressingG;
+    closingPendingG += p.closingPendingG;
+    closingMilledG += p.closingMilledG;
+    livePendingG += p.livePendingG;
+    liveMilledG += p.liveMilledG;
+
+    pileRows.push({
+      key: p.key,
+      clay: p.clay,
+      clayColorName: p.clayColorName,
+      openingKg: round3(pOpenG / 1000),
+      rawIssuedInKg: round3(p.rawIssuedInG / 1000),
+      batchOutputKg: round3(p.batchOutputG / 1000),
+      varianceNetKg: round3(p.varianceNetG / 1000),
+      adjustmentNetKg: round3(p.adjustmentNetG / 1000),
+      issuedToPressingKg: round3(p.issuedToPressingG / 1000),
+      closingPendingKg: round3(p.closingPendingG / 1000),
+      closingMilledKg: round3(p.closingMilledG / 1000),
+      closingTotalKg: round3(pCloseG / 1000),
+      livePendingKg: round3(p.livePendingG / 1000),
+      liveMilledKg: round3(p.liveMilledG / 1000),
+    });
+  }
+
+  const deductedG = -(varianceNetG + adjustmentNetG);
+  const closingG = closingPendingG + closingMilledG;
+  const liveBalanceG = livePendingG + liveMilledG;
+
+  return {
+    opening: round3(openingG / 1000),
+    received: round3(receivedG / 1000),
+    deducted: round3(deductedG / 1000),
+    transferred: round3(transferredG / 1000),
+    closing: round3(closingG / 1000),
+    liveBalance: round3(liveBalanceG / 1000),
+    breakdown: {
+      pendingMillingKg: round3(livePendingG / 1000),
+      milledReadyKg: round3(liveMilledG / 1000),
+      closingPendingKg: round3(closingPendingG / 1000),
+      closingMilledKg: round3(closingMilledG / 1000),
+      batchInputKg: round3(batchInputG / 1000),
+      batchOutputKg: round3(batchOutputG / 1000),
+      varianceNetKg: round3(varianceNetG / 1000),
+      adjustmentNetKg: round3(adjustmentNetG / 1000),
+      batchDocs,
+      issueToPressingDocs,
+      pendingIssueDocs,
+    },
+    drilldown: {
+      piles: pileRows.sort(
+        (a, b) =>
+          b.rawIssuedInKg - a.rawIssuedInKg ||
+          b.liveMilledKg + b.livePendingKg - (a.liveMilledKg + a.livePendingKg),
+      ),
+      batches: batches.sort(
+        (a, b) => (b.occurredAt || '').localeCompare(a.occurredAt || '') || b.batchId - a.batchId,
+      ),
+    },
+  };
+}
+
 function computeTileStagesWindow(
   input: ExecutiveOverviewInput,
   win: PeriodWindow,
@@ -787,7 +1237,7 @@ function computeTileStagesWindow(
   };
 
   // ---------------- STAGE 2: PRESSING ----------------
-  let pOpen = 0, pRecv = 0, pPressedOnly = 0, pOpeningAdded = 0, pDeduct = 0, pTrans = 0, pToGlazing = 0, pToBreeze = 0;
+  let pOpen = 0, pRecv = 0, pPressedOnly = 0, pOpeningAdded = 0, pDeduct = 0, pTrans = 0, pToGlazing = 0, pToBreeze = 0, pToBisque = 0, pToUnglazedKiln = 0;
   let pOpenSqm = 0, pRecvSqm = 0, pPressedOnlySqm = 0, pDeductSqm = 0, pTransSqm = 0;
 
   // Track per-source live balance for liveResting / liveReady
@@ -884,7 +1334,7 @@ function computeTileStagesWindow(
   }
 
   // Pressing issues & reversals (event-time synchronized between Stage 2 and Stage 3!)
-  let gOpen = 0, gRecv = 0, gIssuedGross = 0, gReversed = 0, gDeduct = 0, gTrans = 0;
+  let gOpen = 0, gRecv = 0, gIssuedGross = 0, gReversed = 0, gFromPressing = 0, gFromBisque = 0, gDeduct = 0, gTrans = 0;
   let gOpenSqm = 0, gRecvSqm = 0, gDeductSqm = 0, gTransSqm = 0;
   let gPressingWaste = 0, gGlazingWaste = 0, gGlazedGood = 0, gGlazedTotal = 0;
 
@@ -945,6 +1395,8 @@ function computeTileStagesWindow(
         ensurePressDrill(meta.typeId, clay).toGlazing += line.pieces;
       } else {
         pToBreeze += line.pieces;
+        if (meta.destination === 'bisque') pToBisque += line.pieces;
+        else pToUnglazedKiln += line.pieces;
         ensurePressDrill(meta.typeId, clay).toKilnBreeze += line.pieces;
       }
     }
@@ -959,6 +1411,7 @@ function computeTileStagesWindow(
       } else if (pos === 'in') {
         gRecv += line.pieces;
         gIssuedGross += line.pieces;
+        gFromPressing += line.pieces;
         gRecvSqm += sqm;
         drill.receivedPieces += line.pieces;
         drill.closingPieces += line.pieces;
@@ -989,6 +1442,8 @@ function computeTileStagesWindow(
         ensurePressDrill(meta.typeId, clay).toGlazing -= rev.pieces;
       } else {
         pToBreeze -= rev.pieces;
+        if (meta.destination === 'bisque') pToBisque -= rev.pieces;
+        else pToUnglazedKiln -= rev.pieces;
         ensurePressDrill(meta.typeId, clay).toKilnBreeze -= rev.pieces;
       }
     }
@@ -1003,6 +1458,7 @@ function computeTileStagesWindow(
       } else if (pos === 'in') {
         gRecv -= rev.pieces;
         gReversed += rev.pieces;
+        gFromPressing -= rev.pieces;
         gRecvSqm -= sqm;
         drill.receivedPieces -= rev.pieces;
         drill.closingPieces -= rev.pieces;
@@ -1064,6 +1520,7 @@ function computeTileStagesWindow(
     } else if (pos === 'in') {
       gRecv += bo.goodPieces;
       gIssuedGross += bo.goodPieces;
+      gFromBisque += bo.goodPieces;
       gRecvSqm += sqm;
       drill.receivedPieces += bo.goodPieces;
       drill.closingPieces += bo.goodPieces;
@@ -1106,12 +1563,24 @@ function computeTileStagesWindow(
   }
 
   // ---------------- STAGE 4: KILN (WORKFLOW + LEGACY) ----------------
-  let kOpen = 0, kRecv = 0, kTrans = 0, kLive = 0;
-  let kOpenSqm = 0, kRecvSqm = 0, kTransSqm = 0, kLiveSqm = 0;
-  let kFromGlazing = 0, kFromBreeze = 0, kFromRepair = 0;
+  let kOpen = 0, kRecv = 0, kDeduct = 0, kTrans = 0, kLive = 0;
+  let kOpenSqm = 0, kRecvSqm = 0, kDeductSqm = 0, kTransSqm = 0, kLiveSqm = 0;
+  let kFromGlazing = 0, kFromBreeze = 0, kFromBisque = 0, kFromUnglazed = 0, kFromRepair = 0;
+  let kBisqueGood = 0, kBisqueWaste = 0, kBisqueUnloadedTotal = 0;
   let liveGlazingLoadedToKiln = 0;
   let liveBreezeLoadedToKiln = 0;
   let liveRepairLoadedToKiln = 0;
+
+  const bisqueByLoadId = new Map<number, { goodPieces: number; wastePieces: number }>();
+  for (const bo of input.bisqueOutputs ?? []) {
+    const prev = bisqueByLoadId.get(bo.loadId);
+    if (prev) {
+      prev.goodPieces += bo.goodPieces;
+      prev.wastePieces += bo.wastePieces;
+    } else {
+      bisqueByLoadId.set(bo.loadId, { goodPieces: bo.goodPieces, wastePieces: bo.wastePieces });
+    }
+  }
 
   const debitsByReservation = new Map<number, typeof input.kilnDebits>();
   for (const d of input.kilnDebits) {
@@ -1241,13 +1710,16 @@ function computeTileStagesWindow(
       roundMatchedPieces += load.pieces;
       roundMatchedSqm += sqm;
 
-      // Attribute kiln load origin: repair vs bisque vs glazing vs breeze
+      // Attribute kiln load origin: repair vs bisque vs glazing vs unglazed direct fire
       let glazingPieces = 0;
       let breezePieces = 0;
+      let bisquePieces = 0;
+      let unglazedPieces = 0;
       let repairPieces = 0;
       if (info.isRepair) {
         repairPieces = load.pieces;
       } else if (info.isBisque) {
+        bisquePieces = load.pieces;
         breezePieces = load.pieces;
       } else {
         const debits = debitsByReservation.get(load.reservationId) ?? [];
@@ -1258,7 +1730,10 @@ function computeTileStagesWindow(
             if (remaining <= 0) break;
             const take = Math.min(remaining, d.pieces);
             if (d.batchId !== null) glazingPieces += take;
-            else breezePieces += take;
+            else {
+              unglazedPieces += take;
+              breezePieces += take;
+            }
             remaining -= take;
           }
           if (remaining > 0) glazingPieces += remaining;
@@ -1266,8 +1741,12 @@ function computeTileStagesWindow(
           // Fallback if no debit rows exist
           const ord = info.orderId ? orderById.get(info.orderId) : undefined;
           const t = ord ? typeById.get(ord.typeId) : undefined;
-          if (t?.destination === 'kiln') breezePieces = load.pieces;
-          else glazingPieces = load.pieces;
+          if (t?.destination === 'kiln') {
+            unglazedPieces = load.pieces;
+            breezePieces = load.pieces;
+          } else {
+            glazingPieces = load.pieces;
+          }
         }
       }
 
@@ -1301,6 +1780,8 @@ function computeTileStagesWindow(
         kRecvSqm += sqm;
         kFromGlazing += glazingPieces;
         kFromBreeze += breezePieces;
+        kFromBisque += bisquePieces;
+        kFromUnglazed += unglazedPieces;
         kFromRepair += repairPieces;
       }
       if (round.unloadedAt) {
@@ -1312,9 +1793,20 @@ function computeTileStagesWindow(
             qOpenSqm += sqm;
           }
         } else if (unloadPos === 'in') {
-          kTrans += load.pieces;
-          kTransSqm += sqm;
-          if (!info.isBisque) {
+          if (info.isBisque) {
+            const bo = bisqueByLoadId.get(load.id);
+            const waste = bo ? Math.min(load.pieces, Math.max(0, bo.wastePieces)) : 0;
+            const good = load.pieces - waste;
+            kDeduct += waste;
+            kDeductSqm += toSqm(waste, info.rate);
+            kTrans += good;
+            kTransSqm += toSqm(good, info.rate);
+            kBisqueGood += good;
+            kBisqueWaste += waste;
+            kBisqueUnloadedTotal += load.pieces;
+          } else {
+            kTrans += load.pieces;
+            kTransSqm += sqm;
             qRecv += load.pieces;
             qRecvSqm += sqm;
             const qcKey = info.orderId !== null ? `o:${info.orderId}` : info.typeId !== null ? `t:${info.typeId}` : `l:${info.label}`;
@@ -1382,7 +1874,10 @@ function computeTileStagesWindow(
       kRecv += load.pieces;
       kRecvSqm += sqm;
       if (load.batchId !== null) kFromGlazing += load.pieces;
-      else kFromBreeze += load.pieces;
+      else {
+        kFromBreeze += load.pieces;
+        kFromUnglazed += load.pieces;
+      }
     }
     if (r.finishedOn) {
       if (unloadPos === 'before') {
@@ -1779,8 +2274,8 @@ function computeTileStagesWindow(
   openOrders.sort((a, b) => b.missingPieces - a.missingPieces);
 
   const repairWaiting = Math.max(0, liveRepairGenerated - liveRepairLoadedToKiln);
-  const kClosing = kOpen + kRecv - kTrans;
-  const kClosingSqm = kOpenSqm + kRecvSqm - kTransSqm;
+  const kClosing = kOpen + kRecv - kDeduct - kTrans;
+  const kClosingSqm = kOpenSqm + kRecvSqm - kDeductSqm - kTransSqm;
   const qClosing = qOpen + qRecv - qDeduct - qTrans;
   const qClosingSqm = qOpenSqm + qRecvSqm - qDeductSqm - qTransSqm;
   const qLive = qLiveUnloaded - qLiveDeducted - qLiveTransferred;
@@ -1815,6 +2310,13 @@ function computeTileStagesWindow(
       pieces: gPressingWaste,
       basePieces: gGlazedTotal,
       ratePct: gGlazedTotal > 0 ? Math.round((gPressingWaste / gGlazedTotal) * 1000) / 10 : null,
+    },
+    {
+      stageKey: 'bisque_waste',
+      label: 'เสียเผาบรีส (รอบ 1)',
+      pieces: kBisqueWaste,
+      basePieces: kBisqueUnloadedTotal,
+      ratePct: kBisqueUnloadedTotal > 0 ? Math.round((kBisqueWaste / kBisqueUnloadedTotal) * 1000) / 10 : null,
     },
     {
       stageKey: 'glazing',
@@ -1862,6 +2364,8 @@ function computeTileStagesWindow(
         openingAdded: pOpeningAdded,
         toGlazing: pToGlazing,
         toKilnBreeze: pToBreeze,
+        toBisque: pToBisque,
+        toUnglazedKiln: pToUnglazedKiln,
         liveResting: pLiveResting,
         liveReady: pLiveReady,
       },
@@ -1885,6 +2389,8 @@ function computeTileStagesWindow(
       breakdown: {
         issuedGross: gIssuedGross,
         reversed: gReversed,
+        fromPressing: gFromPressing,
+        fromBisque: gFromBisque,
         pressingWaste: gPressingWaste,
         glazingWaste: gGlazingWaste,
         glazedGood: gGlazedGood,
@@ -1897,14 +2403,14 @@ function computeTileStagesWindow(
     kiln: {
       opening: kOpen,
       received: kRecv,
-      deducted: 0,
+      deducted: kDeduct,
       transferred: kTrans,
       closing: kClosing,
       liveBalance: kLive,
       sqm: {
         opening: round2(kOpenSqm),
         received: round2(kRecvSqm),
-        deducted: 0,
+        deducted: round2(kDeductSqm),
         transferred: round2(kTransSqm),
         closing: round2(kClosingSqm),
         liveBalance: round2(kLiveSqm),
@@ -1912,7 +2418,11 @@ function computeTileStagesWindow(
       breakdown: {
         fromGlazing: kFromGlazing,
         fromBreeze: kFromBreeze,
+        fromBisque: kFromBisque,
+        fromUnglazed: kFromUnglazed,
         fromRepair: kFromRepair,
+        bisqueGood: kBisqueGood,
+        bisqueWaste: kBisqueWaste,
         breezeWaiting,
         repairWaiting,
         kilnStatus,
@@ -2112,6 +2622,9 @@ function computeChartsPayload(
         key,
         label: `${key}:00`,
         rawClayKg: 0,
+        rawClayIssuedKg: 0,
+        milledOutputKg: 0,
+        milledToPressingKg: 0,
         pressedPieces: 0,
         qcPassedPieces: 0,
         deliveredPieces: 0,
@@ -2131,6 +2644,9 @@ function computeChartsPayload(
         key,
         label: `${d} ${THAI_SHORT_MONTHS[m - 1]}`,
         rawClayKg: 0,
+        rawClayIssuedKg: 0,
+        milledOutputKg: 0,
+        milledToPressingKg: 0,
         pressedPieces: 0,
         qcPassedPieces: 0,
         deliveredPieces: 0,
@@ -2151,6 +2667,9 @@ function computeChartsPayload(
         key,
         label: `${THAI_SHORT_MONTHS[m - 1]}${y0 !== y1 ? ` ${String(y).slice(-2)}` : ''}`,
         rawClayKg: 0,
+        rawClayIssuedKg: 0,
+        milledOutputKg: 0,
+        milledToPressingKg: 0,
         pressedPieces: 0,
         qcPassedPieces: 0,
         deliveredPieces: 0,
@@ -2190,18 +2709,43 @@ function computeChartsPayload(
   const clayPressedTotals = new Map<CanonicalClay, number>(CANONICAL_CLAYS.map((c) => [c, 0]));
   const clayRawTotalsG = new Map<CanonicalClay, number>(CANONICAL_CLAYS.map((c) => [c, 0]));
 
-  // 1. Raw clay receipts
+  // 1. Raw clay receipts & issues to mill
   for (const doc of input.rawClayDocuments) {
-    if (doc.status !== 'confirmed' || doc.kind !== 'receipt') continue;
+    if (doc.status !== 'confirmed') continue;
+    if (doc.kind !== 'receipt' && doc.kind !== 'issue') continue;
     const clay = clayByTypeId.get(Number(doc.data.clayTypeId)) ?? null;
     if (!clay) continue;
     const occurredAt = String(doc.data.occurredAt || '');
     if (classifyTimestamp(occurredAt, win) !== 'in') continue;
-    const grams = kg(doc.data.netKg);
-    clayRawTotalsG.set(clay, (clayRawTotalsG.get(clay) ?? 0) + grams);
-    if (!matchesClay(clay, clayFilter)) continue;
+    if (doc.kind === 'receipt') {
+      const grams = kg(doc.data.netKg);
+      clayRawTotalsG.set(clay, (clayRawTotalsG.get(clay) ?? 0) + grams);
+      if (!matchesClay(clay, clayFilter)) continue;
+      const b = bucketForTimestamp(occurredAt);
+      if (b) b.rawClayKg = round3(b.rawClayKg + grams / 1000);
+    } else {
+      if (!matchesClay(clay, clayFilter)) continue;
+      const grams = kg(doc.data.quantityKg);
+      const b = bucketForTimestamp(occurredAt);
+      if (b) b.rawClayIssuedKg = round3(b.rawClayIssuedKg + grams / 1000);
+    }
+  }
+
+  // 1b. Milling batches & milled issues to pressing
+  for (const doc of input.millingDocuments ?? []) {
+    if (doc.status !== 'confirmed') continue;
+    if (doc.kind !== 'batch' && doc.kind !== 'issue') continue;
+    const clay = clayByTypeId.get(Number(doc.data.clayTypeId)) ?? null;
+    if (!clay || !matchesClay(clay, clayFilter)) continue;
+    const occurredAt = String(doc.data.occurredAt || '');
+    if (classifyTimestamp(occurredAt, win) !== 'in') continue;
     const b = bucketForTimestamp(occurredAt);
-    if (b) b.rawClayKg = round3(b.rawClayKg + grams / 1000);
+    if (!b) continue;
+    if (doc.kind === 'batch') {
+      b.milledOutputKg = round3(b.milledOutputKg + kg(doc.data.outputKg) / 1000);
+    } else {
+      b.milledToPressingKg = round3(b.milledToPressingKg + kg(doc.data.quantityKg) / 1000);
+    }
   }
 
   // 2. Pressing entries
@@ -2489,7 +3033,7 @@ function computeShippingWindow(
 
   return {
     opening: Math.max(0, totalReadyBefore - orderShippedBeforeWin),
-    received: receivedReadyInWindow + fromStockPieces + manualPieces,
+    received: Math.max(0, totalReadyUpTo - totalReadyBefore) + fromStockPieces + manualPieces,
     deducted: 0,
     transferred: dispatchedPieces,
     closing: Math.max(0, totalReadyUpTo - orderShippedUpToWin),
@@ -2519,6 +3063,9 @@ function computeShippingWindow(
 
   const currRaw = computeRawClayWindow(input, currWin, clayFilter, nowMs);
   const prevRaw = computeRawClayWindow(input, prevWin, clayFilter, nowMs);
+
+  const currMilling = computeMillingWindow(input, currWin, clayFilter);
+  const prevMilling = computeMillingWindow(input, prevWin, clayFilter);
 
   const currTiles = computeTileStagesWindow(input, currWin, clayFilter, nowDay);
   const prevTiles = computeTileStagesWindow(input, prevWin, clayFilter, nowDay);
@@ -2601,7 +3148,24 @@ function computeShippingWindow(
           transferredDeltaPct: computeDeltaPct(currRaw.transferred, prevRaw.transferred),
         },
         breakdown: currRaw.breakdown,
-        gapNote: 'ยังไม่มีการบันทึกสต็อกดินโม่แล้ว (กก.) — เริ่มนับเป็นแผ่นที่งานปั๊ม',
+      },
+      milling: {
+        unit: 'kg',
+        opening: currMilling.opening,
+        received: currMilling.received,
+        deducted: currMilling.deducted,
+        transferred: currMilling.transferred,
+        closing: currMilling.closing,
+        liveBalance: currMilling.liveBalance,
+        sqm: null,
+        comparison: {
+          receivedPrev: prevMilling.received,
+          receivedDeltaPct: computeDeltaPct(currMilling.received, prevMilling.received),
+          transferredPrev: prevMilling.transferred,
+          transferredDeltaPct: computeDeltaPct(currMilling.transferred, prevMilling.transferred),
+        },
+        breakdown: currMilling.breakdown,
+        gapNote: 'เบิกดินโม่ไปปั๊มเป็น กก. — เริ่มนับเป็นแผ่นที่งานปั๊ม (ไม่แปลง กก. ↔ แผ่นอัตโนมัติ)',
       },
       pressing: {
         unit: 'pieces',
@@ -2708,6 +3272,7 @@ function computeShippingWindow(
     },
     drilldowns: {
       rawClay: currRaw.drilldown,
+      milling: currMilling.drilldown,
       pressing: currTiles.pressing.drilldown,
       glazing: currTiles.glazing.drilldown,
       kiln: currTiles.kiln.drilldown,

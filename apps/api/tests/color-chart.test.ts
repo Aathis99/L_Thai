@@ -2,6 +2,8 @@ import {rawClayPermissions} from '../src/raw-clay/schema.js';
 import {stockPermissions} from '../src/stock/schema.js';
 import {shippingPermissions} from '../src/shipping/schema.js';
 import {executivePermissions} from '../src/executive/routes.js';
+import {sessionPermissions} from '../src/sessions/schema.js';
+import {employeeSelectionPermissions} from '../src/employee-selection/schema.js';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -79,7 +81,7 @@ test('color chart migration grants reserved admin access and catalog writes requ
   await migrate(pool);
 
   const adminPermissions = (await call('/me', 'GET', undefined, admin)).body.user.permissions;
-  assert.deepEqual(adminPermissions.sort(), [...previousPermissions, 'color_chart.read', 'color_chart.manage', ...Object.keys(finishingPermissions), ...Object.keys(rawClayPermissions), ...Object.keys(stockPermissions), ...Object.keys(shippingPermissions), ...Object.keys(executivePermissions)].sort());
+  assert.deepEqual(adminPermissions.sort(), [...previousPermissions, 'color_chart.read', 'color_chart.manage', ...Object.keys(finishingPermissions), ...Object.keys(rawClayPermissions), ...Object.keys(stockPermissions), ...Object.keys(shippingPermissions), ...Object.keys(executivePermissions), ...Object.keys(sessionPermissions), ...Object.keys(employeeSelectionPermissions)].sort());
   assert.deepEqual((await call('/me', 'GET', undefined, reader)).body.user.permissions, ['employees.read']);
   assert.equal((await call('/color-chart')).status, 401);
   assert.equal((await call('/color-chart', 'GET', undefined, reader)).status, 403);

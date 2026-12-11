@@ -8,6 +8,8 @@ import { filterQcSymptoms, symptomDisplayLabel } from '../../lib/qc-ui';
 import { InlineAlert } from '../alert/inline-alert';
 import { scrollFormToAlert, useAlert } from '../alert/provider';
 import { Field } from '../fields';
+import { EmployeeMultiPicker } from '../ui/employee-picker';
+import { normalizeEmployeeOption, type SlotRuleSummary } from '../../lib/employee-selection';
 import { FireTimeInput } from '../kiln-prototype/forms';
 import { type Command, qty } from '../kiln-prototype/types';
 import { Modal } from '../pressing/shared';
@@ -32,6 +34,7 @@ export default function EntryForm({
   report,
   unloadedAt,
   workers,
+  workerRule,
   entry,
   busy,
   error,
@@ -45,6 +48,7 @@ export default function EntryForm({
   report?: QcReport;
   unloadedAt: string;
   workers: QcWorker[];
+  workerRule?: SlotRuleSummary | null;
   entry?: QcDocumentEntry;
   busy: boolean;
   error: string;
@@ -57,7 +61,6 @@ export default function EntryForm({
   const formRef = useRef<HTMLFormElement>(null);
   const { toast, clearToasts } = useAlert();
   const [localError, setLocalError] = useState('');
-  const [workerQuery, setWorkerQuery] = useState('');
   const [selectedWorkers, setSelectedWorkers] = useState<number[]>(() => entry?.workers.map((w) => w.id) ?? []);
   const [note, setNote] = useState(entry?.note ?? '');
   const [reason, setReason] = useState('');
@@ -76,19 +79,38 @@ export default function EntryForm({
     [entry],
   );
 
-  const workerChoices = useMemo(
-    () => [
-      ...workers.filter((w) => w.active),
-      ...(entry?.workers.filter((w) => !workers.some((current) => current.id === w.id && current.active)) ?? []),
-    ],
-    [workers, entry],
+  const workerOptions = useMemo(
+    () =>
+      workers
+        .filter((w) => w.active)
+        .map((w) =>
+          normalizeEmployeeOption({
+            id: w.id,
+            code: w.code,
+            name: w.name,
+            department: w.department,
+            position_name: w.position_name,
+            active: w.active,
+          }),
+        ),
+    [workers],
   );
 
-  const filteredWorkers = useMemo(() => {
-    const q = workerQuery.trim().toLowerCase();
-    if (!q) return workerChoices;
-    return workerChoices.filter((w) => `${w.code} ${w.name}`.toLowerCase().includes(q));
-  }, [workerChoices, workerQuery]);
+  const historicalWorkers = useMemo(
+    () =>
+      (entry?.workers ?? []).map((w) =>
+        normalizeEmployeeOption({
+          id: w.id,
+          code: w.code,
+          name: w.name,
+          department: w.department,
+          position_name: w.position_name,
+          active: w.active,
+          historical: true,
+        }),
+      ),
+    [entry],
+  );
 
   // Compute input & already-confirmed totals per load so user sees live remaining count
   const loadStats = useMemo(() => {
@@ -267,40 +289,16 @@ export default function EntryForm({
 
           <FireTimeInput label="วัน–เวลาที่คัดจริง (เวลาไทย)" value={localQcTime(entry?.at || undefined)} />
 
-          {/* Searchable 2-column worker checkboxes */}
-          <fieldset className="qc-picker-box">
-            <legend>ผู้คัดจริง (เลือกแล้ว {selectedWorkers.length} คน)</legend>
-            <input
-              type="search"
-              className="qc-search-input"
-              placeholder="ค้นหารหัสหรือชื่อพนักงานคัด…"
-              value={workerQuery}
-              onChange={(e) => setWorkerQuery(e.target.value)}
-            />
-            <div className="qc-worker-grid">
-              {filteredWorkers.map((w) => {
-                const checked = selectedWorkers.includes(w.id);
-                return (
-                  <label key={w.id} className={`qc-worker-chip${checked ? ' is-selected' : ''}`}>
-                    <input
-                      type="checkbox"
-                      checked={checked}
-                      onChange={(e) => {
-                        setSelectedWorkers((prev) =>
-                          e.target.checked ? [...prev, w.id] : prev.filter((id) => id !== w.id),
-                        );
-                      }}
-                    />
-                    <span>
-                      <strong>{w.code}</strong> · {w.name}
-                      {!w.active ? ' (เดิม)' : ''}
-                    </span>
-                  </label>
-                );
-              })}
-            </div>
-            {filteredWorkers.length === 0 ? <p className="helper">ไม่พบพนักงานที่ตรงกับคำค้นหา</p> : null}
-          </fieldset>
+          <EmployeeMultiPicker
+            label="ผู้คัดจริง"
+            options={workerOptions}
+            rule={workerRule ?? null}
+            selectedIds={selectedWorkers}
+            onChange={setSelectedWorkers}
+            historicalWorkers={historicalWorkers}
+            required
+            searchPlaceholder="ค้นหารหัส ชื่อ นามสกุล หรือตำแหน่ง…"
+          />
 
           {/* Per-load counts + Chip Picker for 23 defects */}
           {loads.map((load) => {
