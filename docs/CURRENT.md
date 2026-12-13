@@ -1,6 +1,20 @@
 # สถานะงานล่าสุด
 
-อัปเดต: 11 ธันวาคม 2026
+อัปเดต: 13 ธันวาคม 2026
+
+## ขึ้นระบบทดลองบน Vercel แล้ว (`https://lthai-demo.vercel.app`) — Vercel Services (`web` + `api`), Neon Postgres (`neondb`), โหมดทดลอง (`DEMO_MODE=true`) และข้อมูลจำลองสมมติ 100% ย้อนหลัง 14 เดือนครบ 8 ขั้นตอน
+
+- พัฒนาและเตรียมโค้ดทั้งหมดบน branch **`new_feature`** (ยังไม่ merge เข้า `main` และไม่แตะระบบหลัก `lthai-docker` พอร์ต `3001`/`5434`) ตามข้อยุติ Q1–Q8 และ [ADR 0023](adr/0023-vercel-services-demo-deployment.md):
+  - **โครงสร้าง Vercel Services (`vercel.json`, `apps/api/src/{app,server,runtime-env,vercel}.ts`, `apps/api/package.json`):**
+    - รวม Frontend (`apps/web` Next.js 16) และ Backend (`apps/api` Express 5 + `@vercel/functions` `attachDatabasePool`) ภายใต้โปรเจกต์เดียวชื่อ **`lthai-demo`** (`https://lthai-demo.vercel.app`, Node.js 26 LTS, Fluid Compute, ปิด Vercel SSO Protection, ลบโปรเจกต์เก่า `lthai-demo-api` แล้ว)
+    - รองรับการรัน ESM (`build:vercel` สร้าง `dist/package.json` `"type": "module"`) และ lazy `export default` บน `apps/api/src/app.ts` โดยไม่กระทบการรัน Docker (`compose.docker.yaml`)
+    - เพิ่มเกราะโหมดทดลอง `DEMO_MODE=true` ใน `/api/setup` และ UI (`apps/web/src/lib/sessions.ts`, `apps/web/src/components/{auth,workspace}.tsx`, `apps/web/src/app/globals.css`, `apps/web/tests/demo-mode.test.ts`): แสดงแถบ `DEMO` และปุ่มเติมบัญชีทดลอง 2 บทบาท (`demo_admin` / `demo_staff`) เฉพาะเมื่อเปิด `DEMO_MODE=true` เท่านั้น
+  - **สคริปต์สร้างข้อมูลจำลองสมมติ 100% (`npm run demo:seed` — `apps/api/src/demo/{safety,seed-data,seed-command}.ts`, `apps/api/tests/demo-seed.test.ts`):**
+    - มีเกราะป้องกัน 2 ชั้น ห้ามรันใส่ฐาน `lthai` หรือพอร์ต `5434` และต้องระบุ `--confirm-db <ชื่อฐาน>` ให้ตรง
+    - สร้างข้อมูลสมมติ 100% ครบ 6 ตำแหน่ง, 30 พนักงาน (`DM-001..DM-030`), 4 ผู้ขาย, 4 ดินสี, 16 สีชาร์ตสี + ภาพ WebP, 6 ขนาดกล่อง, 12 แบบกระเบื้อง + ภาพ WebP, คลังทั่วไป 12 รายการ (มี 2 ใกล้หมด + 1 หมดสต็อก), และ 26 รอบผลิตย้อนหลัง 420 วันจนถึงชั่วโมงปัจจุบันครบทั้ง 8 ขั้นตอน × 5 เส้นทาง × 4 ประเภทดิน พร้อมเตากำลังเผา 2 เตา (`เตา 4`, `เตา 8`), ใบ QC ร่าง, และใบโอนร่าง
+    - เติมลงฐาน **Neon Postgres (`neon-cerise-harbor` / `neondb` โซน Singapore `ap-southeast-1`)** พร้อมตรวจสอบสมการทั้ง 8 ขั้นตอนผ่าน 100% ครบทั้ง 5 ช่วงเวลา (`today` 7/24 ชม., `week` 5/7 วัน, `month` 7/31 วัน, `quarter` 3/3 เดือน, `year` 12/12 เดือน) และดินทั้ง 4 ชนิด (`แดง`, `ขาว`, `ศิลาแลง`, `สี`)
+  - **ผลตรวจสอบสด:** `npm run check` (`0 errors`), `@lthai/api` build ผ่าน, `demo-seed.test.ts` (**3/3 PASS**), `demo-mode.test.ts` + 24h static guard (**PASS**), และทดสอบเบราว์เซอร์จริง E2E บน **`https://lthai-demo.vercel.app`** ผ่านครบทั้งหน้า Login โหมด DEMO, กราฟผู้บริหารทุกปุ่มช่วงเวลา (`วันนี้`/`สัปดาห์นี้`/`เดือนนี้`/`ไตรมาสนี้`/`ปีนี้`), การกรองโดนัทประเภทดิน 4 ชนิด, Drill-down 8 ขั้นตอน, โมดูลหลักทุกโมดูล, Dark Mode, Mobile `375×812` (`0` overflow), `0` AM/PM, สิทธิ์ `demo_staff`, และ `0` console/page/HTTP 5xx errors; ยืนยัน `lthai-docker` (`3001`/`5434`) และ branch `main` คงเดิม 100%
+- **ขั้นถัดไป:** เปิดใช้งานและตรวจกราฟทุกจุดได้ที่ **`https://lthai-demo.vercel.app`** ด้วยบัญชี `demo_admin` (`DemoAdmin!2026`) หรือ `demo_staff` (`DemoStaff!2026`); หากต้องการรีเซ็ตข้อมูลจำลองใหม่ในอนาคต สามารถรัน `npm run demo:seed -- --env .env.vercel.local --confirm-db neondb --reset` ได้ทุกเมื่อ; งานยังคงอยู่บน branch `new_feature` ยังไม่ merge เข้า `main` จนกว่าผู้ใช้จะสั่ง
 
 ## ขึ้นระบบหลักแล้ว (`lthai-docker` 3001) — ระบบจัดการเลือกพนักงาน 16 จุด (`ตั้งค่าเลือกพนักงาน`, `EmployeePicker`/`EmployeeMultiPicker`, ค้นหาบันทึก 8 โมดูล) และ งานบันทึกโม่ดิน 2 ขั้นตอน (`งานโม่และดินโม่แล้ว`, ภาพรวมผู้บริหาร 8 ขั้นตอน, `GAP-01..03`)
 
