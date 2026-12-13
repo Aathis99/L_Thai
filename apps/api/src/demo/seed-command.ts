@@ -1,9 +1,11 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import type { AddressInfo } from 'node:net';
+import { resolve } from 'node:path';
 import dotenv from 'dotenv';
 import sharp from 'sharp';
 import { createApplication } from '../app.js';
+import { workspaceRoot } from '../config.js';
 import { migrate, PERMISSIONS } from '../database.js';
 import { readExecutiveOverview } from '../executive/store.js';
 import { createPgPool, DEMO_ACCOUNTS } from '../runtime-env.js';
@@ -43,7 +45,7 @@ function parseCliArgs(argv: string[]): CliArgs {
     const token = argv[i];
     if (token === '--reset') {
       result.reset = true;
-    } else if (token === '--env-file' && argv[i + 1]) {
+    } else if ((token === '--env' || token === '--env-file') && argv[i + 1]) {
       result.envFile = argv[++i];
     } else if (token === '--confirm-db' && argv[i + 1]) {
       result.confirmDb = argv[++i];
@@ -84,9 +86,10 @@ async function makeTinyPngBase64(rgb: [number, number, number]): Promise<string>
 async function main() {
   const args = parseCliArgs(process.argv.slice(2));
   if (args.envFile) {
-    dotenv.config({ path: args.envFile, override: true, quiet: true });
+    const resolvedEnv = resolve(workspaceRoot, args.envFile);
+    dotenv.config({ path: resolvedEnv, override: true, quiet: true });
   } else {
-    dotenv.config({ quiet: true });
+    dotenv.config({ path: resolve(workspaceRoot, '.env'), quiet: true });
   }
 
   const dbUrl = process.env.DATABASE_URL_UNPOOLED || process.env.DATABASE_URL;
@@ -473,39 +476,40 @@ async function main() {
     }
 
     const cycles: CycleSpec[] = [];
-    // Months -14..-2: every 13 days from 420 down to 35 (~30 cycles)
+    // Months -14..-2: 14 chronological cycles spanning every month back 14 months (covering previous year & quarter deltas!)
     let cIdx = 0;
-    for (let d = 420; d >= 35; d -= 13) {
+    const historicalDays = [420, 390, 365, 340, 310, 280, 250, 220, 190, 160, 130, 100, 70, 42];
+    for (const d of historicalDays) {
       cycles.push({
         daysAgo: d,
         hour: 9 + (cIdx % 5),
-        allFourClays: cIdx % 5 === 0, // periodic 4-clay full pulse across every quarter/month!
+        allFourClays: d === 365 || d === 190 || d === 100 || d === 42,
         clayIndex: cIdx % 4,
-        includeRework: cIdx % 4 === 0,
+        includeRework: d === 190 || d === 42,
         includeStockOut: cIdx % 3 === 0,
         markReceived: true,
         tag: `H${String(cIdx + 1).padStart(2, '0')}`,
       });
       cIdx++;
     }
-    // Recent 30 days (days -30..-2): every 2 days (15 cycles covering last month, last week, this week!)
-    for (let d = 30; d >= 2; d -= 2) {
+    // Recent 30 days (days -30..-2): 8 cycles covering last month, last week, this week!
+    for (const d of [28, 22, 16, 12, 9, 6, 4, 2]) {
       cycles.push({
         daysAgo: d,
         hour: 9 + (cIdx % 6),
-        allFourClays: d === 28 || d === 14 || d === 8 || d === 4,
+        allFourClays: d === 22 || d === 9 || d === 4,
         clayIndex: cIdx % 4,
-        includeRework: d === 16 || d === 6,
+        includeRework: d === 12 || d === 4,
         includeStockOut: d % 4 === 0,
         markReceived: d >= 4,
         tag: `R${String(d).padStart(2, '0')}`,
       });
       cIdx++;
     }
-    // Yesterday (daysAgo = 1): 2 full cycles establishing opening balances for today
+    // Yesterday (daysAgo = 1): 1 full 4-clay cycle establishing opening balances for today
     cycles.push({
       daysAgo: 1,
-      hour: 9,
+      hour: 10,
       allFourClays: true,
       clayIndex: 0,
       includeRework: false,
@@ -513,24 +517,13 @@ async function main() {
       markReceived: true,
       tag: 'Y1',
     });
-    cycles.push({
-      daysAgo: 1,
-      hour: 14,
-      allFourClays: false,
-      clayIndex: 2,
-      includeRework: true,
-      includeStockOut: false,
-      markReceived: true,
-      tag: 'Y2',
-    });
 
-    // Today (daysAgo = 0): 4 hourly pulses strictly <= current Bangkok hour!
-    const maxSafeHour = Math.max(4, nowBkk.hour);
+    // Today (daysAgo = 0): 3 hourly pulses with >= 2 hours headroom before now & before midnight!
+    const maxStartHour = Math.max(0, Math.min(21, nowBkk.hour - 2));
     const todayHours = [
-      Math.max(0, Math.min(2, maxSafeHour - 3)),
-      Math.max(1, Math.min(Math.floor(maxSafeHour * 0.4), maxSafeHour - 2)),
-      Math.max(2, Math.min(Math.floor(maxSafeHour * 0.72), maxSafeHour - 1)),
-      Math.max(3, maxSafeHour),
+      Math.max(0, Math.min(2, maxStartHour)),
+      Math.max(0, Math.floor(maxStartHour * 0.55)),
+      maxStartHour,
     ];
     const uniqueTodayHours = [...new Set(todayHours)].sort((a, b) => a - b);
     uniqueTodayHours.forEach((h, idx) => {
@@ -563,15 +556,14 @@ async function main() {
     for (let idx = 0; idx < cycles.length; idx++) {
       const spec = cycles[idx];
       const ymd = bangkokDateShift(-spec.daysAgo, now);
-      const baseHour = Math.min(spec.hour, spec.daysAgo === 0 ? Math.max(0, nowBkk.hour) : 16);
+      const baseHour = spec.daysAgo === 0 ? Math.min(spec.hour, Math.max(0, nowBkk.hour - 2)) : Math.min(spec.hour, 16);
+      const maxTodayMin = Math.max(0, nowBkk.hour * 60 + nowBkk.minute - 1);
       const ts = (minuteOffset: number) => {
-        const totalMin = baseHour * 60 + minuteOffset;
-        const h = Math.min(23, Math.floor(totalMin / 60));
-        const m = totalMin % 60;
-        if (spec.daysAgo === 0 && (h > nowBkk.hour || (h === nowBkk.hour && m > nowBkk.minute))) {
-          return bangkokIso(ymd, nowBkk.hour, Math.max(0, nowBkk.minute - 1));
+        let totalMin = Math.min(23 * 60 + 59, baseHour * 60 + minuteOffset);
+        if (spec.daysAgo === 0 && totalMin > maxTodayMin) {
+          totalMin = maxTodayMin;
         }
-        return bangkokIso(ymd, h, m);
+        return bangkokIso(ymd, Math.floor(totalMin / 60), totalMin % 60);
       };
 
       const claysForCycle: Array<(typeof clayCodes)[number]> = spec.allFourClays
@@ -944,7 +936,13 @@ async function main() {
 
       // --- STAGE 6: QC CONFIRM + ALLOCATIONS + OPTIONAL REWORK + MESH ---
       const shipLines: Array<Record<string, unknown>> = [];
-      let firstReworkCandidate: { qcId: number; underfired: number; touchup: number } | null = null;
+      let firstReworkCandidate: {
+        qcId: number;
+        underfired: number;
+        touchup: number;
+        isStockOrder: boolean;
+        remainingOrderNeed: number;
+      } | null = null;
       const meshIds: number[] = [];
 
       for (const item of readyForFinalKiln) {
@@ -954,9 +952,8 @@ async function main() {
         const underfired = spec.includeRework || idx % 3 === 0 ? Math.max(2, Math.round(total * 0.03)) : 0;
         const touchup = spec.includeRework || idx % 4 === 0 ? Math.max(2, Math.round(total * 0.025)) : 0;
         const wasteTotal = Math.max(3, Math.round(total * (0.04 + rng() * 0.04)));
-        const gradeB = Math.max(0, Math.round(total * 0.03));
-        const aPlus = Math.max(10, total - underfired - touchup - wasteTotal - gradeB);
-        const adjWaste = total - aPlus - gradeB - underfired - touchup;
+        const aPlus = Math.max(10, total - underfired - touchup - wasteTotal);
+        const adjWaste = total - aPlus - underfired - touchup;
 
         const d1 = Math.ceil(adjWaste * 0.6);
         const d2 = adjWaste - d1;
@@ -980,7 +977,6 @@ async function main() {
           'A+': aPlus,
           underfired,
           touchup,
-          ...(gradeB > 0 ? { B: gradeB } : {}),
         };
         kfFinal = await km({
           op: 'qc-draft-save',
@@ -993,15 +989,11 @@ async function main() {
         kfFinal = await km({ op: 'qc-draft-confirm', documentId: doc.id, entryId });
         const qcRec = kfFinal.state.qcs.find((q: any) => q.loadId === load.id);
 
-        if (!firstReworkCandidate && (underfired > 0 || touchup > 0)) {
-          firstReworkCandidate = { qcId: qcRec.id, underfired, touchup };
-        }
-
         if (item.spec.route === 'stock') {
-          await km({ op: 'allocate', qcId: qcRec.id, grade: 'A+', destination: 'stock', pieces: aPlus, at: ts(64) });
-          if (gradeB > 0) {
-            await km({ op: 'allocate', qcId: qcRec.id, grade: 'B', destination: 'stock', pieces: gradeB, at: ts(64) });
+          if (!firstReworkCandidate && (underfired > 0 || touchup > 0)) {
+            firstReworkCandidate = { qcId: qcRec.id, underfired, touchup, isStockOrder: true, remainingOrderNeed: 0 };
           }
+          await km({ op: 'allocate', qcId: qcRec.id, grade: 'A+', destination: 'stock', pieces: aPlus, at: ts(64) });
           // Ship ~45% of stock receipt via shipping transfer
           const shipFromStock = Math.max(10, Math.round(aPlus * 0.45));
           const typeRow = (
@@ -1024,6 +1016,15 @@ async function main() {
         } else {
           const toOrder = Math.min(aPlus, item.spec.qty);
           const toStockSurplus = aPlus - toOrder;
+          if (!firstReworkCandidate && (underfired > 0 || touchup > 0)) {
+            firstReworkCandidate = {
+              qcId: qcRec.id,
+              underfired,
+              touchup,
+              isStockOrder: false,
+              remainingOrderNeed: Math.max(0, item.spec.qty - toOrder),
+            };
+          }
           let allocId: number | null = null;
           if (toOrder > 0) {
             const allocRes = await km({
@@ -1045,9 +1046,6 @@ async function main() {
               pieces: toStockSurplus,
               at: ts(65),
             });
-          }
-          if (gradeB > 0) {
-            await km({ op: 'allocate', qcId: qcRec.id, grade: 'B', destination: 'stock', pieces: gradeB, at: ts(65) });
           }
 
           let shippable = toOrder;
@@ -1170,7 +1168,19 @@ async function main() {
               const eId = draftRes.state.qcDocuments.find((d: any) => d.id === doc.id).entries.at(-1).id;
               const confRes = await km({ op: 'qc-draft-confirm', documentId: doc.id, entryId: eId });
               const rQc = confRes.state.qcs.find((q: any) => q.loadId === ld.id);
-              await km({ op: 'allocate', qcId: rQc.id, grade: 'A+', destination: 'stock', pieces: goodRep, at: ts(85) });
+              if (!firstReworkCandidate.isStockOrder && firstReworkCandidate.remainingOrderNeed > 0) {
+                const toOrdRep = Math.min(goodRep, firstReworkCandidate.remainingOrderNeed);
+                if (toOrdRep > 0) {
+                  await km({ op: 'allocate', qcId: rQc.id, grade: 'A+', destination: 'order', pieces: toOrdRep, at: ts(85) });
+                  firstReworkCandidate.remainingOrderNeed -= toOrdRep;
+                }
+                const toStkRep = goodRep - toOrdRep;
+                if (toStkRep > 0) {
+                  await km({ op: 'allocate', qcId: rQc.id, grade: 'A+', destination: 'stock', pieces: toStkRep, at: ts(85) });
+                }
+              } else {
+                await km({ op: 'allocate', qcId: rQc.id, grade: 'A+', destination: 'stock', pieces: goodRep, at: ts(85) });
+              }
             }
           }
         }
@@ -1251,8 +1261,8 @@ async function main() {
     });
     await rawCmd('confirm', { id: pendingRaw.document.id });
 
-    // 2 active firing kilns (Kiln 5 Rail 1 & Kiln 7 Rail 1)
-    for (const activeKiln of [5, 7]) {
+    // 2 active firing kilns (Kiln 4 Rail 1 & Kiln 8 Rail 1 — both active by default!)
+    for (const activeKiln of [4, 8]) {
       const grpLive = await mustOk(`live order K${activeKiln}`, '/pressing/order-groups', 'POST', {
         request_id: randomUUID(),
         purpose: 'customer',
@@ -1261,7 +1271,7 @@ async function main() {
         items: [
           {
             product_id: stdProducts[activeKiln % stdProducts.length].id,
-            clay_type_id: activeKiln === 5 ? clayByCode.WHITE.id : clayByCode.RED.id,
+            clay_type_id: activeKiln === 4 ? clayByCode.WHITE.id : clayByCode.RED.id,
             color_id: colorIds[activeKiln % colorIds.length],
             production_destination: 'color',
             customer_pieces: 150,
