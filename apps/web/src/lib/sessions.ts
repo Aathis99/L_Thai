@@ -55,10 +55,43 @@ export interface AdminSessionsResponse {
   policy: SessionPolicy;
 }
 
+export interface DemoAccountInfo {
+  username: string;
+  password: string;
+  roleLabel: string;
+  description: string;
+}
+
 export interface LoginConfig {
   required: boolean;
   remember_me_enabled: boolean;
   remember_me_days: number;
+  demo_mode?: boolean;
+  demo_accounts?: DemoAccountInfo[];
+}
+
+export function normalizeDemoLoginConfig(config: Partial<LoginConfig> | null | undefined): {
+  demoMode: boolean;
+  demoAccounts: DemoAccountInfo[];
+} {
+  const demoMode = config?.demo_mode === true;
+  if (!demoMode) {
+    return { demoMode: false, demoAccounts: [] };
+  }
+  const accounts = Array.isArray(config?.demo_accounts)
+    ? config.demo_accounts.filter(
+        (item): item is DemoAccountInfo =>
+          Boolean(
+            item &&
+              typeof item.username === 'string' &&
+              item.username.trim() &&
+              typeof item.password === 'string' &&
+              item.password.trim() &&
+              typeof item.roleLabel === 'string',
+          ),
+      )
+    : [];
+  return { demoMode: true, demoAccounts: accounts };
 }
 
 export interface AuthNotice {

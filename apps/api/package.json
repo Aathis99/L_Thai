@@ -1,7 +1,13 @@
 {
-  "name": "@lthai/api", "version": "0.2.0", "private": true, "type": "module",
+  "name": "@lthai/api",
+  "version": "0.2.0",
+  "private": true,
+  "type": "module",
   "scripts": {
-    "dev": "tsx watch src/server.ts", "start": "node dist/server.js", "build": "tsc", "typecheck": "tsc --noEmit",
+    "dev": "tsx watch src/server.ts",
+    "start": "node dist/server.js",
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "db:migrate": "tsx src/commands.ts schema",
     "data:migrate": "tsx src/commands.ts legacy",
@@ -9,8 +15,21 @@
     "color-chart:seed": "tsx src/color-chart/seed-command.ts",
     "catalog:import-images": "tsx src/tile-catalog/import-images-command.ts",
     "catalog:import-production-settings": "tsx src/tile-catalog/import-production-settings-command.ts",
-    "catalog:import-packaging": "tsx src/tile-catalog/import-packaging-command.ts"
+    "catalog:import-packaging": "tsx src/tile-catalog/import-packaging-command.ts",
+    "demo:seed": "tsx src/demo/seed-command.ts"
   },
-  "dependencies": { "express": "^5.1.0", "pg": "^8.16.0", "dotenv": "^17.2.0", "sharp": "0.35.5" },
-  "devDependencies": { "typescript": "^5.9.0", "tsx": "^4.20.0", "@types/node": "^24.0.0", "@types/express": "^5.0.0", "@types/pg": "^8.15.0" }
+  "dependencies": {
+    "@vercel/functions": "^4.0.0",
+    "dotenv": "^17.2.0",
+    "express": "^5.1.0",
+    "pg": "^8.16.0",
+    "sharp": "0.35.5"
+  },
+  "devDependencies": {
+    "@types/express": "^5.0.0",
+    "@types/node": "^24.0.0",
+    "@types/pg": "^8.15.0",
+    "tsx": "^4.20.0",
+    "typescript": "^5.9.0"
+  }
 }

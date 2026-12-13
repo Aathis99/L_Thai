@@ -28,7 +28,9 @@ import { RestoredFilterBanner } from "./ui/restored-filter-banner";
 import { visibleCategoryTabs, type CategoryTab } from "../lib/category";
 import {
   authNoticeFromCode,
+  normalizeDemoLoginConfig,
   type AuthNotice,
+  type DemoAccountInfo,
   type LoginConfig,
   type SessionMeta,
 } from "../lib/sessions";
@@ -262,9 +264,16 @@ export default function Workspace() {
     "loading",
   );
   const [setup, setSetup] = useState(false);
-  const [loginConfig, setLoginConfig] = useState<Pick<LoginConfig, "remember_me_enabled" | "remember_me_days">>({
+  const [loginConfig, setLoginConfig] = useState<{
+    remember_me_enabled: boolean;
+    remember_me_days: number;
+    demo_mode: boolean;
+    demo_accounts: DemoAccountInfo[];
+  }>({
     remember_me_enabled: true,
     remember_me_days: 7,
+    demo_mode: false,
+    demo_accounts: [],
   });
   const [authNotice, setAuthNotice] = useState<AuthNotice | null>(null);
   const [user, setUser] = useState<SessionUser | null>(null);
@@ -657,10 +666,13 @@ export default function Workspace() {
     if (savedNotice) setAuthNotice(savedNotice);
     try {
       const result = await api<LoginConfig>("/setup");
+      const demo = normalizeDemoLoginConfig(result);
       setSetup(result.required);
       setLoginConfig({
         remember_me_enabled: result.remember_me_enabled ?? true,
         remember_me_days: result.remember_me_days ?? 7,
+        demo_mode: demo.demoMode,
+        demo_accounts: demo.demoAccounts,
       });
       if (result.required) {
         setMode("auth");
@@ -939,6 +951,8 @@ export default function Workspace() {
         setup={setup}
         rememberMeEnabled={loginConfig.remember_me_enabled}
         rememberMeDays={loginConfig.remember_me_days}
+        demoMode={loginConfig.demo_mode}
+        demoAccounts={loginConfig.demo_accounts}
         notice={authNotice}
         api={api}
         onLogin={async (created) => {
@@ -1108,6 +1122,12 @@ export default function Workspace() {
           </div>
         </aside>
         <div className="main-wrap">
+          {loginConfig.demo_mode && (
+            <div className="demo-mode-banner" role="status" aria-live="polite">
+              <span className="demo-mode-pill">DEMO</span>
+              <span>โหมดทดลองระบบ (ข้อมูลจำลองสมมติ 100% ย้อนหลัง 14 เดือน · ทดลองบันทึกและตรวจสอบกราฟได้ทุกจุด)</span>
+            </div>
+          )}
           <header className="topbar">
             <div>
               <span className="breadcrumb">โรงงานกระเบื้อง</span>
@@ -1116,7 +1136,7 @@ export default function Workspace() {
             </div>
             <div className="topbar-right">
               <span className="local-label">
-                <i /> ระบบภายใน
+                <i /> {loginConfig.demo_mode ? "ระบบทดลอง (DEMO)" : "ระบบภายใน"}
               </span>
               <button
                 className="quiet"

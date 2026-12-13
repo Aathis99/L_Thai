@@ -37,6 +37,7 @@ import { handleKilnWorkflow } from "./kiln-workflow/routes.js";
 import { handleCatalogRoute, handleMeshRoute, TILE_PRODUCT_IMAGE_PATH } from "./tile-catalog/routes.js";
 import { handleClayRegistryRoute } from "./clay-registry/routes.js";
 import { normalizeEmployeeNameParts } from "./employee-names.js";
+import { DEMO_ACCOUNTS } from "./runtime-env.js";
 import {
   ApiError,
   fail,
@@ -54,6 +55,8 @@ type Options = {
   internalHosts?: string[];
   trustProxy?: boolean;
   cookieSameSite?: 'strict' | 'lax';
+  demoMode?: boolean;
+  allowVercelSameOrigin?: boolean;
 };
 export interface SessionRouteAccess {
   db: Db;
@@ -109,10 +112,18 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
       const apiSubpath = req.path.startsWith("/api/") ? req.path.slice("/api".length) : "";
       const imageUpload = req.method === "PUT" && apiSubpath !== "" &&
         (COLOR_CHART_IMAGE_PATH.test(apiSubpath) || STOCK_ITEM_IMAGE_PATH.test(apiSubpath) || TILE_PRODUCT_IMAGE_PATH.test(apiSubpath));
-      if (!hosts.has(new URL("http://" + req.get("host")).hostname))
+      const reqHostname = new URL("http://" + req.get("host")).hostname;
+      const isVercelAliasHost = Boolean(
+        options.allowVercelSameOrigin && /^[a-z0-9-]+\.vercel\.app$/i.test(reqHostname),
+      );
+      if (!hosts.has(reqHostname) && !isVercelAliasHost)
         fail("Host ไม่ได้รับอนุญาต", 403);
       if (!["GET", "HEAD"].includes(req.method)) {
-        if (req.get("origin") && !origins.has(req.get("origin")!))
+        const reqOrigin = req.get("origin");
+        const isSameVercelOrigin = Boolean(
+          isVercelAliasHost && reqOrigin && reqOrigin === `https://${reqHostname}`,
+        );
+        if (reqOrigin && !origins.has(reqOrigin) && !isSameVercelOrigin)
           fail("ไม่อนุญาตคำขอจากเว็บไซต์อื่น", 403);
         if (!imageUpload && req.method !== "DELETE" && !req.is("application/json"))
           fail("ต้องส่งข้อมูล JSON", 415);
@@ -182,10 +193,13 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
         setupRequired(pool),
         getSessionPolicy(pool),
       ]);
+      const demoMode = Boolean(options.demoMode);
       return void res.json({
         required,
         remember_me_enabled: policy.remember_me_enabled,
         remember_me_days: policy.remember_me_days,
+        demo_mode: demoMode,
+        ...(demoMode ? { demo_accounts: DEMO_ACCOUNTS } : {}),
       });
     }
     if (path === "/setup" && method === "POST") {

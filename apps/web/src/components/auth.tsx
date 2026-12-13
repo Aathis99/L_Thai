@@ -4,13 +4,15 @@ import { useState, type FormEvent } from "react";
 import { InlineAlert } from "./alert/inline-alert";
 import ThemeToggle from "./theme-toggle";
 import { Brand, Field } from "./fields";
-import type { AuthNotice } from "../lib/sessions";
+import type { AuthNotice, DemoAccountInfo } from "../lib/sessions";
 import type { Api } from "../lib/types";
 
 export default function Auth({
   setup,
   rememberMeEnabled = false,
   rememberMeDays = 7,
+  demoMode = false,
+  demoAccounts = [],
   notice = null,
   api,
   onLogin,
@@ -18,6 +20,8 @@ export default function Auth({
   setup: boolean;
   rememberMeEnabled?: boolean;
   rememberMeDays?: number;
+  demoMode?: boolean;
+  demoAccounts?: DemoAccountInfo[];
   notice?: AuthNotice | null;
   api: Api;
   onLogin: (created: boolean) => Promise<void>;
@@ -25,6 +29,8 @@ export default function Auth({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [rememberMe, setRememberMe] = useState(false);
+  const [usernameValue, setUsernameValue] = useState("");
+  const [passwordValue, setPasswordValue] = useState("");
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const data = Object.fromEntries(new FormData(event.currentTarget));
@@ -85,13 +91,45 @@ export default function Auth({
       <section className="auth-form">
         <div className="auth-theme-toggle"><ThemeToggle /></div>
         <div className="login-box w-full max-w-[360px]">
-          <span className="section-tag">PEOPLE &amp; ACCESS</span>
+          <span className="section-tag">
+            {demoMode ? "DEMO ENVIRONMENT · ทดลองระบบ" : "PEOPLE & ACCESS"}
+          </span>
           <h2>{setup ? "เริ่มต้นระบบของคุณ" : "ยินดีต้อนรับกลับ"}</h2>
           <p className="text-factory-muted">
             {setup
               ? "สร้างบัญชีผู้ดูแลคนแรก เพื่อเริ่มจัดการข้อมูลโรงงาน"
-              : "เข้าสู่ระบบเพื่อจัดการข้อมูลและทำงานต่อ"}
+              : demoMode
+                ? "ระบบทดลองพร้อมข้อมูลจำลอง 14 เดือน (สมมติ 100%) สามารถทดลองใช้งานและตรวจกราฟได้ครบทุกจุด"
+                : "เข้าสู่ระบบเพื่อจัดการข้อมูลและทำงานต่อ"}
           </p>
+          {demoMode && !setup && demoAccounts.length > 0 && (
+            <div className="auth-demo-card" role="region" aria-label="บัญชีทดลองระบบ">
+              <div className="auth-demo-head">
+                <strong>บัญชีทดลอง (คลิกเพื่อเติมข้อมูลเข้าสู่ระบบ)</strong>
+              </div>
+              <div className="auth-demo-list">
+                {demoAccounts.map((acc) => (
+                  <button
+                    key={acc.username}
+                    type="button"
+                    className="auth-demo-btn"
+                    disabled={busy}
+                    onClick={() => {
+                      setUsernameValue(acc.username);
+                      setPasswordValue(acc.password);
+                      setError("");
+                    }}
+                  >
+                    <span className="auth-demo-role">
+                      <strong>{acc.roleLabel}</strong>
+                      <code>{acc.username}</code>
+                    </span>
+                    <small>{acc.description}</small>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {!setup && notice && !error && (
             <InlineAlert
               tone={notice.tone}
@@ -114,6 +152,8 @@ export default function Auth({
               required
               autoComplete="username"
               placeholder="เช่น admin หรือรหัสพนักงาน"
+              value={usernameValue}
+              onChange={(event) => setUsernameValue(event.target.value)}
             />
             <Field
               name="password"
@@ -125,6 +165,8 @@ export default function Auth({
               placeholder={
                 setup ? "อย่างน้อย 10 ตัวอักษร" : "กรอกรหัสผ่านของคุณ"
               }
+              value={passwordValue}
+              onChange={(event) => setPasswordValue(event.target.value)}
             />
             {setup && (
               <Field
