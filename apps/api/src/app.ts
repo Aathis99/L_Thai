@@ -37,7 +37,8 @@ import { handleKilnWorkflow } from "./kiln-workflow/routes.js";
 import { handleCatalogRoute, handleMeshRoute, TILE_PRODUCT_IMAGE_PATH } from "./tile-catalog/routes.js";
 import { handleClayRegistryRoute } from "./clay-registry/routes.js";
 import { normalizeEmployeeNameParts } from "./employee-names.js";
-import { DEMO_ACCOUNTS } from "./runtime-env.js";
+import { attachDatabasePool } from "@vercel/functions";
+import { createPgPool, DEMO_ACCOUNTS, resolveAllowedOriginsAndHosts } from "./runtime-env.js";
 import {
   ApiError,
   fail,
@@ -744,3 +745,36 @@ export function createApplication(pool: pg.Pool, options: Options = {}) {
   });
   return { app, server: createServer(app) };
 }
+
+let cachedVercelApp: express.Express | null = null;
+
+function getVercelApp(): express.Express {
+  if (cachedVercelApp) return cachedVercelApp;
+  const pool = createPgPool(process.env);
+  attachDatabasePool(pool);
+  const { origins, internalHosts } = resolveAllowedOriginsAndHosts(process.env);
+  const { app } = createApplication(pool, {
+    origins,
+    internalHosts,
+    secureCookies: process.env.COOKIE_SECURE !== "false",
+    trustProxy: process.env.TRUST_PROXY !== "false",
+    cookieSameSite: process.env.COOKIE_SAMESITE === "strict" ? "strict" : "lax",
+    demoMode: process.env.DEMO_MODE === "true",
+    allowVercelSameOrigin: process.env.VERCEL === "1" || process.env.VERCEL === "true",
+  });
+  cachedVercelApp = app;
+  return cachedVercelApp;
+}
+
+const vercelDefaultApp = express();
+vercelDefaultApp.disable("x-powered-by");
+vercelDefaultApp.use((req, res, next) => {
+  try {
+    getVercelApp()(req, res, next);
+  } catch (error) {
+    console.error("Vercel API bootstrap error:", error instanceof Error ? error.message : String(error));
+    res.status(500).json({ error: "ระบบยังไม่พร้อมให้บริการ กรุณาตรวจสอบการตั้งค่าฐานข้อมูล" });
+  }
+});
+
+export default vercelDefaultApp;

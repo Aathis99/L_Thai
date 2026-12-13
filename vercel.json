@@ -9,7 +9,7 @@
       "root": "apps/api",
       "framework": "express",
       "entrypoint": "src/vercel.ts",
-      "buildCommand": ""
+      "buildCommand": "npm run build:vercel"
     }
   },
   "rewrites": [

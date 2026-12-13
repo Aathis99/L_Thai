@@ -7,6 +7,7 @@
     "dev": "tsx watch src/server.ts",
     "start": "node dist/server.js",
     "build": "tsc",
+    "build:vercel": "tsc && node -e \"import('node:fs').then(fs=>fs.writeFileSync('dist/package.json',JSON.stringify({type:'module'})+'\\n'))\"",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "db:migrate": "tsx src/commands.ts schema",
